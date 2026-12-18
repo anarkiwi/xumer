@@ -87,5 +87,9 @@ client recovers its drive (re-upload, or bus_reset).
    during a stream or sniff, which end by their own rules.
 5. enter_dfu is served before any other control request and needs nothing
    from the bus side.
-6. The ATN stop is the only time the adapter asserts ATN outside an IEC
+6. From reset, every bus output is released before USB is initialised or
+   any other work is done, and stays released until a host command asks
+   for a line. The adapter's own outputs (the second byte of the `lines`
+   request) read 0 at every point listed in guarantee 1.
+7. The ATN stop is the only time the adapter asserts ATN outside an IEC
    op. It lasts at most `atn_hold_max_us` (29 624 µs).
