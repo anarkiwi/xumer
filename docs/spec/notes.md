@@ -228,3 +228,10 @@ implemented; the specification side decides.
     not on v14, the tool restores v14 with dfu-programmer first, as in 0.5.
     0.4 requires 10 s or less for each direction. 0.6 measures from the
     reboot request to the bootloader's sysfs entry.
+50. **Device waits without udev (found at stage 0).** In a container
+    without udev, a libusb context never adds devices that appear after it
+    was created, so the tool's waits for 03eb:2ff0 and 1209:0001 timed out
+    although both devices were back within about 20 ms. The host library
+    now uses a new libusb context for every scan and every open, and does
+    not rely on hotplug events. Should the spec say that discovery must not
+    depend on udev or hotplug?

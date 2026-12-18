@@ -118,10 +118,11 @@ def call(usb1, ident, func, *args):
 class LibusbHandle(Handle):
     """A device opened through python-libusb1."""
 
-    def __init__(self, usb1, info, handle):
+    def __init__(self, usb1, info, handle, context=None):
         self._usb1 = usb1
         self.info = info
         self._handle = handle
+        self._context = context
 
     def _call(self, func, *args):
         return call(self._usb1, self.info.ident, func, *args)
@@ -155,21 +156,35 @@ class LibusbHandle(Handle):
         return self._call(self._handle.bulkWrite, endpoint, bytes(data), _ms(timeout))
 
     def close(self):
-        self._handle.close()
+        try:
+            self._handle.close()
+        finally:
+            if self._context is not None:
+                self._context.close()
+                self._context = None
 
 
 class LibusbBackend(Backend):
-    """Devices seen through libusb."""
+    """Devices seen through libusb.
+
+    Every scan and every open uses a new libusb context, so each one reads
+    the device list afresh; no udev or hotplug events are needed for a device
+    that appeared after the backend was made (for example in a container).
+    """
 
     def __init__(self, usb1=None):
         if usb1 is None:
             import usb1  # pylint: disable=import-outside-toplevel,redefined-outer-name
         self._usb1 = usb1
-        self._context = usb1.USBContext()
-        self._context.open()
 
-    def _iterate(self):
-        for device in self._context.getDeviceIterator(skip_on_error=True):
+    def _context(self):
+        context = self._usb1.USBContext()
+        context.open()
+        return context
+
+    @staticmethod
+    def _iterate(context):
+        for device in context.getDeviceIterator(skip_on_error=True):
             info = DeviceInfo(
                 device.getVendorID(),
                 device.getProductID(),
@@ -179,13 +194,21 @@ class LibusbBackend(Backend):
             yield info, device
 
     def devices(self):
-        return [info for info, _ in self._iterate()]
+        context = self._context()
+        try:
+            return [info for info, _ in self._iterate(context)]
+        finally:
+            context.close()
 
     def open(self, info):
-        for found, device in self._iterate():
-            if found == info:
-                return LibusbHandle(self._usb1, info, call(self._usb1, info.ident, device.open))
+        context = self._context()
+        try:
+            for found, device in self._iterate(context):
+                if found == info:
+                    handle = call(self._usb1, info.ident, device.open)
+                    return LibusbHandle(self._usb1, info, handle, context)
+        except BaseException:
+            context.close()
+            raise
+        context.close()
         raise Disconnected(f"{info.ident} at {info.bus}:{info.address} is gone")
-
-    def close(self):
-        self._context.close()

@@ -58,5 +58,28 @@ xumer verify --stage 0 --hex artifacts/firmware/minimal.hex \
 ```
 
 `xumer verify` writes a JSON lines record and a recorded USB session to
-`artifacts/`. Restoring the previous firmware:
+`artifacts/`.
+
+### Where to run `xumer verify`
+
+`verify` runs the v14 enter and check commands and `dfu-programmer` itself,
+in its own environment, so each must be runnable where `xumer` runs. Run it:
+
+- on the hardware host, after `pip install .`, with the v14 tools and
+  `dfu-programmer` installed there; or
+- in a container that has the v14 tools and `dfu-programmer` installed in it,
+  started with `--privileged -v /dev/bus/usb:/dev/bus/usb`.
+
+Do not pass `docker run ...` as `--v14-enter` or `--v14-check` from inside a
+container: the container has no Docker. On the host, wrappers that call
+Docker are fine. For example, on the host:
+
+```sh
+xumer verify --stage 0 --hex artifacts/firmware/minimal.hex \
+  --v14-hex /opt/v14/v14.hex --v14-tool /opt/v14/bin/TOOL \
+  --v14-enter "/opt/v14/bin/enter-dfu" --v14-check "/opt/v14/bin/check"
+```
+
+The tool rescans USB with a new libusb context at every poll, so it sees
+devices re-enumerate without udev, as in a container. Restoring the previous firmware:
 [hardware](spec/hardware.md#restore-to-the-previous-firmware).

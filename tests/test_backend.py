@@ -54,7 +54,7 @@ def make_usb1(raise_on=None):
     class Context:
         """The libusb context."""
 
-        closed = False
+        closed = 0
 
         def open(self):
             return self
@@ -64,7 +64,7 @@ def make_usb1(raise_on=None):
             return iter([FakeDevice()])
 
         def close(self):
-            Context.closed = True
+            Context.closed += 1
 
     module.USBContext = Context
     return module, calls, Context
@@ -90,8 +90,8 @@ def test_transfers():
     assert ("controlWrite", (0x40, 0xAF, 0x4446, 0, b"", 1)) in calls
     assert ("controlWrite", (0x02, 0x01, 0, 0x83, b"", 500)) in calls
     assert ("bulkWrite", (0x04, b"abc", 1000)) in calls
+    assert context.closed == 2
     backend.close()
-    assert context.closed
     with pytest.raises(errors.Disconnected):
         backend.open(DeviceInfo(1, 2, 3, 4))
 
