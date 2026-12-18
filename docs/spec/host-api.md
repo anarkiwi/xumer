@@ -246,7 +246,7 @@ Disk-changing operations are refused with `SafetyRefused` (a
 | `NotSupported` | `XumerError` | capability missing, protocol mismatch, unsupported model |
 | `DeviceNotPresent` | `XumerError` | `no_device` |
 | `TransferError` | `XumerError` | `frame`, `sync_lost`, `out_underrun`, `stream_end`; `.partial`, `.status` |
-| `BusBusy` | `XumerError` | `bus_busy` |
+| `BusBusy` | `XumerError` | `bus_busy`; its message says "bus unpowered: no pull-ups" when the status lines show ATN, CLK and DATA asserted ([hardware](hardware.md#no-pull-ups-on-the-board)) |
 | `SafetyRefused` | `XumerError`, `PermissionError` | safety rules |
 | `Disconnected` | `XumerError` | the device left the bus (watchdog, unplug, reboot) |
 | `InBootloader` | `XumerError` | only 03eb:2ff0 found |

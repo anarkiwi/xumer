@@ -40,6 +40,26 @@ Facts the firmware relies on:
   port D, so one read samples them together. ATN is on port C, a second
   read one clock later.
 
+## No pull-ups on the board
+
+Observed on the user's ZoomFloppy, running its current firmware with no
+drive attached: ATN, CLK and DATA all read asserted (input pin low),
+whether or not the adapter drives them. The board has no pull-up resistors
+on the bus lines. A released line reads released only when a powered drive
+is connected, because the pull-ups are the drive's.
+
+Consequences:
+
+- With no powered drive, the adapter cannot tell a released line from an
+  asserted one. Loopback, release times, stuck-line checks and every IEC
+  op need a powered drive on the bus.
+- ATN, CLK and DATA all reading asserted while the adapter asserts none of
+  them means "bus unpowered: no pull-ups". A powered drive never holds
+  ATN, and a second controller asserting ATN is not a supported setup, so
+  the pattern is reported as unpowered.
+- SRQ and RESET were not part of the observation. Stage 1 records them
+  ([verification](verification.md#stage-1-identify-selftest-lines-full-image)).
+
 ## USB identity
 
 A ZoomFloppy running xumer enumerates as 1209:0001, pid.codes' testing ID.
@@ -85,6 +105,9 @@ over DFU.
 On the ZoomFloppy, PD7/HWB is the IEC RESET input. IEC RESET held low at
 power-up should therefore start the DFU bootloader. This is derived from
 the facts above, has not been tried, and is not a step in any checklist.
+It sits uneasily with the missing pull-ups: if RESET read low with no
+drive, the adapter would start the bootloader at every power-up without a
+drive, which was not seen ([notes](notes.md#facts-checked-and-open)).
 
 ## Restore to the previous firmware
 

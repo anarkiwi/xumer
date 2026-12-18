@@ -47,24 +47,35 @@ does steps 1-2 without entering DFU.
 
 ## Selftest
 
-Needs no drive. Drives may stay connected and powered. Steps, in an order
-that leaves powered drives in their DOS idle state:
+Needs no drive. Drives may stay connected and powered. The board has no
+pull-ups ([hardware](hardware.md#no-pull-ups-on-the-board)), so what can
+be checked depends on whether a powered drive is on the bus. Steps, in an
+order that leaves powered drives in their DOS idle state:
 
 1. USB echo: sizes 0 to 4096 including every bank boundary (31, 32, 33,
    63, 64, 65 …), random data, compared. Rate reported.
-2. Stuck lines: with all outputs released, every input must read released.
+2. Bus power: with all outputs released, read the lines for 1 s. If ATN,
+   CLK and DATA read asserted throughout, report "bus unpowered: no
+   pull-ups" and skip steps 3 and 4, each reported as skipped for that
+   reason. This is not a failure.
+3. Stuck lines: with all outputs released, every input must read released.
    A line held asserted longer than 1 s fails and is named.
-3. Loopback per line, CLK, DATA and SRQ first: assert the output, the
+4. Loopback per line, CLK, DATA and SRQ first: assert the output, the
    input reads asserted, and no other input changes; release, and the
    input reads released within R (release_time). SRQ is pulsed at most 4
    times so idle fast-serial drives do not take it as a byte. ATN next: if
    DATA answers within 1 ms, drives are present, which is reported and is
    not an error. RESET last, skipped with `--no-reset`, followed by the
    settle wait when drives are present.
-4. Timer: a sniff of 10 s on the idle bus. TIME records are compared with
-   the host clock and must agree within 200 ppm.
-5. Report: per-line release time, stuck lines, cross-talk, drives seen,
-   clock error.
+5. Timer: a sniff of 10 s on the idle bus. TIME records are compared with
+   the host clock and must agree within 200 ppm. This needs no pull-ups.
+6. Report: bus powered or unpowered, the five line levels read in step 2,
+   and, when powered, per-line release time, stuck lines, cross-talk and
+   drives seen; clock error.
+
+Exit status 0 when every step that ran passed, whether or not the bus was
+powered. `--require-powered` makes "bus unpowered" a failure (exit 1);
+stage 2 uses it.
 
 ## udev
 

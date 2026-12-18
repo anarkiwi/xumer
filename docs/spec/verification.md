@@ -39,22 +39,31 @@ flashed.
 | 0.5 restore rehearsal | from minimal: enter DFU with xumer, then dfu-programmer erase, flash v14, start; v14 enumerates and its tools see it; then back to minimal through 0.2 and 0.3 |
 | 0.6 guarded boot | if the host allows it (root, sysfs `authorized_default`): new devices on the adapter's bus left unauthorized, `xumer reset --adapter --reboot`; 03eb:2ff0 appears 20-25 s later; authorize it and `--start-only`. Otherwise recorded as skipped |
 
-### Stage 1: identify, selftest, lines (full image, no drive needed)
+### Stage 1: identify, selftest, lines (full image)
+
+Stage 1 runs with or without a powered drive. The board has no pull-ups
+([hardware](hardware.md#no-pull-ups-on-the-board)), so steps marked
+"powered drive" need at least one powered drive on the bus. Without one
+they are recorded as skipped with the reason "bus unpowered: no pull-ups",
+which does not fail the stage; stage 2 runs them unconditionally.
 
 | Step | Pass when |
 |---|---|
 | 1.1 flash full image | as 0.3; identify shows image kind full and every capability bit of the build |
 | 1.2 DFU round trip | as 0.4 with the full image |
-| 1.3 selftest | all steps pass ([tool](tool.md#selftest)); every line's release time ≤ R with the drives as connected |
-| 1.4 lines | `xumer lines` with all outputs released matches the stuck-line result |
-| 1.5 sniff idle | 10 s sniff: TIME records continuous, no EDGE unless a drive boots, END duration |
-| 1.6 abort | abort during a lines_wait with a long timeout returns state 1 within 25 ms; the next echo succeeds |
-| 1.7 reboot and boot-loop | reboot re-enumerates with the same build id; the boot-loop counter is not advanced |
+| 1.3 selftest | `xumer selftest` exits 0 ([tool](tool.md#selftest)). Without a powered drive it reports "bus unpowered: no pull-ups" and runs only the checks that need no pull-ups |
+| 1.4 lines | with all outputs released, `xumer lines` reads the five lines. Without a powered drive: ATN, CLK and DATA read asserted, and SRQ and RESET are recorded. With one: every line reads released |
+| 1.5 loopback (powered drive) | selftest's loopback and release times: every line asserts, releases, and reads released within R |
+| 1.6 sniff idle | 10 s sniff: TIME records continuous, no EDGE unless a drive boots, END duration |
+| 1.7 abort | abort during a lines_wait with a long timeout, waiting for a value the bus does not show at the start (from a lines read), returns state 1 within 25 ms; the next echo succeeds |
+| 1.8 reboot and boot-loop | reboot re-enumerates with the same build id; the boot-loop counter is not advanced |
 
 ### Stage 2: IEC with drives
 
 Drives at their usual addresses (for example 1571 on 8, 1581 on 9,
-1541-II on 10), each with a readable DOS disk.
+1541-II on 10), each powered, with a readable DOS disk. Every stage 2 and
+3 step needs the drives' pull-ups; the stage refuses to start, and fails,
+when the bus reads unpowered.
 
 | Step | Pass when |
 |---|---|
@@ -66,9 +75,9 @@ Drives at their usual addresses (for example 1571 on 8, 1581 on 9,
 | 2.6 memory | `read_memory` of 0xFFFA-0xFFFF matches the identified ROM; write_memory and read_memory round trip in drive RAM, then restored; I/O reads are refused without `allow_io` |
 | 2.7 execute | `upload_and_run` of a single RTS returns, and status still reads |
 | 2.8 safety | every refused command in [host-api](host-api.md#safety) raises `SafetyRefused`, and the recorded session shows no bulk command for it |
-| 2.9 write protect | `write_protected()` returns a value for each drive (reported, not asserted) |
+| 2.9 write protect | `write_protected()` returns a value for each drive (reported, not asserted). The record names the register and bit read, so a 1581 result can be compared with its disk's tab |
 | 2.10 IEC timing | an active trace of a status read shows every bit cell and handshake within [iec](iec.md#adapter-obligations), checked from the records |
-| 2.11 release times | release_time on every line ≤ R with all drives powered |
+| 2.11 loopback and release times | selftest without "bus unpowered", and release_time on every line ≤ R with all drives powered |
 | 2.12 read_d64 | a 1541 or 1571 disk image read twice is identical; error info consistent |
 
 ### Stage 3: transports per drive model

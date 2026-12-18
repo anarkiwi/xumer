@@ -20,7 +20,8 @@ and an input pin:
 
 An output only asserts. Releasing a line means the adapter stops asserting
 it; the line reads released only when no other device asserts it and it
-has risen. The adapter treats a released line as reading released no
+has risen. The board has no pull-ups: with no powered drive on the bus,
+every line reads asserted ([hardware](hardware.md#no-pull-ups-on-the-board)). The adapter treats a released line as reading released no
 sooner than `budgets.rise_clocks` (1 µs) after its own release
 ([timing](timing.md#budgets)).
 
@@ -43,7 +44,9 @@ services USB between polls. The host's default settle bound is
 (see the derivation in [timing](timing.md#iec-constants)).
 
 If RESET reads asserted before the op starts (another device holds it),
-the op fails with `bus_busy` and asserts nothing.
+the op fails with `bus_busy` and asserts nothing. With no powered drive the
+settle wait cannot end, since CLK and DATA never read released, and ends
+with `timeout`.
 
 ## Byte transfer (bus facts)
 
@@ -169,7 +172,9 @@ assembly, and the cycle checker bounds them ([timing](timing.md)).
 | iec_atn bytes after | ATN: the bytes; then stay talker (0), turn around (1) or release CLK (2) |
 
 ATN in the ops is controller-asserted; if ATN reads asserted before an op
-starts, the op fails with `bus_busy`.
+starts, the op fails with `bus_busy`. On a bus with no powered drive this
+is what every IEC op gets; the host reports it as "bus unpowered: no
+pull-ups" when the status's bus lines show ATN, CLK and DATA asserted.
 
 ### Presence
 
