@@ -1,0 +1,210 @@
+# IEC bus
+
+## Lines
+
+The Commodore serial bus has five open-collector lines, each pulled up and
+pulled low (asserted) by any device: ATN, CLK, DATA, SRQ and RESET. A line
+reads asserted if any device asserts it. xumer masks use the `[lines]` bits
+(ATN 0, CLK 1, DATA 2, SRQ 3, RESET 4), 1 = asserted, whatever the pin
+polarity.
+
+On the ZoomFloppy ([hardware](hardware.md#pins)) each line has an output pin
+and an input pin:
+
+- **Output**: the pin drives an open-collector inverter whose input has a
+  pull-down. Pin high asserts the line. Pin low, or the pin as an input,
+  releases it. At reset every pin is an input, so the pull-downs keep every
+  line released until the firmware runs.
+- **Input**: the pin reads the bus line through a 4.7 kΩ series resistor.
+  It reads 0 when the line is asserted and 1 when it is released.
+
+An output only asserts. Releasing a line means the adapter stops asserting
+it; the line reads released only when no other device asserts it and it
+has risen. The board has no pull-ups: with no powered drive on the bus,
+every line reads asserted ([hardware](hardware.md#no-pull-ups-on-the-board)). The adapter treats a released line as reading released no
+sooner than `budgets.rise_clocks` (1 µs) after its own release
+([timing](timing.md#budgets)).
+
+The firmware never asserts ATN together with a timed transport, never
+asserts RESET except in bus_reset, raw ops and the self-test, and releases
+every output at the end of every command, error, abort, timeout and
+watchdog reset, except for the
+[held lines between commands](#held-lines-between-commands).
+
+## Bus reset
+
+bus_reset (op) asserts RESET for `hold_ms` (default `iec.reset_hold_ms`,
+100 ms), with every other output released, then releases it. If `settle_ms`
+is nonzero it then waits, asserting nothing, until CLK and DATA both read
+released. Drives assert CLK and DATA while their DOS boots, so this marks
+the end of the boot. `detail` is the settle time in ms. If the lines are
+still held at `settle_ms`, the status is `timeout` with the lines. The wait
+services USB between polls. The host's default settle bound is
+`iec.reset_settle_default_s` (30 s), longer than the slowest stock DOS boot
+(see the derivation in [timing](timing.md#iec-constants)).
+
+If RESET reads asserted before the op starts (another device holds it),
+the op fails with `bus_busy` and asserts nothing. With no powered drive the
+settle wait cannot end, since CLK and DATA never read released, and ends
+with `timeout`.
+
+## Byte transfer (bus facts)
+
+Roles: one talker, one or more listeners. Outside ATN the controller
+(the adapter) may be the talker or the listener. Under ATN the controller
+is always the talker. Bits go least significant first. DATA released = 1.
+
+Per byte:
+
+1. Between bytes the talker asserts CLK and the listeners assert DATA.
+2. The talker releases CLK: ready to send.
+3. Each listener releases DATA when ready to receive. DATA reads released
+   only when all have.
+4. Not EOI: the talker asserts CLK within T_NE (typically 40 µs, at most
+   200 µs) of DATA released.
+   EOI (last byte): the talker waits instead. A listener that sees no CLK
+   for more than 200 µs takes the byte as the last, asserts DATA for at
+   least T_EI (60 µs) and releases it. The talker then asserts CLK within
+   T_RY (at most 60 µs).
+5. For each of 8 bits: with CLK asserted the talker sets DATA to the bit,
+   waits at least T_S (20 µs), releases CLK (data valid), holds at least
+   T_V (20 µs), asserts CLK and releases DATA.
+6. Frame handshake: a listener asserts DATA within T_F (at most 1000 µs)
+   of the last bit. If none does, the talker reports a frame error.
+7. Between bytes at least T_BB (100 µs).
+
+### ATN and commands
+
+The controller asserts ATN and CLK and releases DATA. Every device present
+asserts DATA within T_AT (1000 µs). If DATA stays released, no device is
+present. The controller then sends command bytes as talker (never with
+EOI). After the last frame handshake it waits at least T_R (20 µs) and
+releases ATN.
+
+| Byte | Command |
+|---|---|
+| 0x20 + dev | LISTEN |
+| 0x3F | UNLISTEN |
+| 0x40 + dev | TALK |
+| 0x5F | UNTALK |
+| 0x60 + sa | secondary address (data channel) |
+| 0xE0 + sa | CLOSE |
+| 0xF0 + sa | OPEN |
+
+Talk turnaround: after TALK and its secondary address, the controller
+asserts DATA, releases CLK and then releases ATN. The addressed device
+asserts CLK within T_TK (at most 100 µs) and is then the talker. The
+controller is the listener.
+
+### Public timing
+
+Values from the serial bus timing table of the Commodore 64 Programmer's
+Reference Guide, chapter 6, page 365 (public transcription:
+<https://www.devili.iki.fi/Computers/Commodore/C64/Programmers_Reference/Chapter_6/page_365.html>;
+the timing diagrams are on page 364). Checked against it row by row;
+`[iec.public]` holds the values xumer uses.
+
+| Symbol | Meaning | Min | Typ | Max (µs) |
+|---|---|---|---|---|
+| T_AT | ATN response (required) ¹ | | | 1000 |
+| T_H | listener hold-off | 0 | | none |
+| T_NE | non-EOI response to ready-for-data ² | | 40 | 200 |
+| T_S | bit set-up, talker ⁴ | 20 | 70 | |
+| T_V | data valid | 20 | 20 | |
+| T_F | frame handshake ³ | 0 | 20 | 1000 |
+| T_R | frame to ATN release | 20 | | |
+| T_BB | between bytes | 100 | | |
+| T_YE | EOI response | 200 | 250 | |
+| T_EI | EOI response hold ⁵ | 60 | | |
+| T_RY | talker response limit | 0 | 30 | 60 |
+| T_PR | byte acknowledge ⁴ | 20 | 30 | |
+| T_TK | talk-attention release | 20 | 30 | 100 |
+| T_DC | talk-attention acknowledge | 0 | | |
+| T_DA | talk-attention acknowledge hold | 80 | | |
+| T_FR | EOI acknowledge | 60 | | |
+
+Notes of the table: ¹ past the maximum, device not present; ² past the
+maximum, an EOI response is required; ³ past the maximum, frame error;
+⁴ T_V and T_PR must be at least 60 µs for an external device (one other
+than the computer) to be a talker; ⁵ T_EI must be at least 80 µs for an
+external device to be a listener.
+
+### Adapter obligations
+
+The adapter's own values (`[iec]`), by one rule: for its own actions the
+adapter takes the table's typical value where there is one (what the C64
+does, and so what drives are built for) and twice the minimum where there
+is only a minimum; for waits on another device it takes the table's
+maximum. Notes 4 and 5 override where they ask for more.
+
+| Constant | Value | Rule | Derivation |
+|---|---|---|---|
+| atn_response_max_us | 1000 | wait for DATA after asserting ATN, else `no_device` | T_AT |
+| talker_bit_setup_us | 70 | DATA set to CLK release | T_S typical |
+| talker_data_valid_us | 60 | CLK released time per bit | T_V typical is 20, but note 4 asks 60 µs of a talker other than the computer, which the adapter is |
+| between_bytes_us | 200 | frame handshake to next ready | 2 × T_BB |
+| frame_to_atn_release_us | 40 | last frame handshake to ATN release | 2 × T_R |
+| ready_to_clk_max_us | 40 | as talker, DATA released to CLK asserted (non-EOI) | T_NE typical, well under 200 |
+| frame_ack_wait_max_us | 1000 | as talker, wait for the frame handshake, else `frame` | T_F max |
+| eoi_detect_us | 250 | as listener, no CLK for this long after ready = EOI | above T_NE max 200, at T_YE typical |
+| eoi_ack_hold_us | 120 | as listener, DATA asserted to acknowledge EOI | 2 × T_EI, and above note 5's 80 µs |
+| eoi_talker_resume_max_us | 30 | as talker, EOI acknowledge to CLK asserted | T_RY typical |
+| turnaround_wait_max_us | 100 | after turnaround, wait for the device's CLK, else `no_device` | T_TK max |
+| listener_frame_ack_max_us | 20 | as listener, 8th bit to DATA asserted | T_F typical |
+| bit_wait_max_us | 1000 | longest wait for any edge inside a byte, else `frame` | the table gives no maximum for a talker's bit edges; its largest maximum (T_AT, T_F) |
+
+Waits outside a byte that have no bus maximum (a listener holding off, a
+talker preparing data) are bounded only by the command's timeout. They
+service USB between polls. Minima are enforced with the hardware timer,
+never with instruction counts. The paths with response maxima
+(ready_to_clk, eoi_talker_resume, listener_frame_ack) are timed sections in
+assembly, and the cycle checker bounds them ([timing](timing.md)).
+
+### Op semantics
+
+| Op | Bus sequence |
+|---|---|
+| iec_listen dev sa | ATN: LISTEN dev, then 0x60+sa unless sa = 0xFF. Release ATN, stay talker (CLK asserted) |
+| iec_talk dev sa | ATN: TALK dev, 0x60+sa (unless 0xFF). Turnaround: wait up to turnaround_wait_max_us for CLK, else `no_device` |
+| iec_unlisten | ATN: UNLISTEN; release ATN and CLK |
+| iec_untalk | ATN: UNTALK; release ATN and CLK (the controller was the listener; it releases DATA too) |
+| iec_open dev sa name | ATN: LISTEN dev, 0xF0+sa; release ATN; send name with EOI on its last byte (none if empty); ATN: UNLISTEN |
+| iec_close dev sa | ATN: LISTEN dev, 0xE0+sa; ATN: UNLISTEN |
+| iec_write data | as talker, send data; EOI on the last byte if `eoi_last` |
+| iec_read | as listener, receive until EOI (status flag EOI) or in_len bytes |
+| iec_atn bytes after | ATN: the bytes; then stay talker (0), turn around (1) or release CLK (2) |
+
+ATN in the ops is controller-asserted; if ATN reads asserted before an op
+starts, the op fails with `bus_busy`. On a bus with no powered drive this
+is what every IEC op gets; the host reports it as "bus unpowered: no
+pull-ups" when the status's bus lines show ATN, CLK and DATA asserted.
+
+### Presence
+
+A device is present if, after iec_talk dev 15, it asserts CLK within
+`turnaround_wait_max_us` (100 µs, T_TK max). The host probe reads the
+status channel to EOI and sends UNTALK
+([host-api](host-api.md#dos-helpers)).
+
+## Raw line access
+
+| Op | Behaviour |
+|---|---|
+| lines_set mask value | for each line in mask, assert (1) or release (0) the adapter's output. Others unchanged. Outputs stay as set after the command |
+| lines_wait mask value | poll until `(bus & mask) == value`, servicing USB between polls, or `timeout` |
+| release_time line hold_us | assert the line, hold hold_us, release, count clocks until the input reads released (a poll every `poll_clocks`, 6), up to 4096 µs |
+| lines (management) | bus lines and adapter outputs, read between timed sections |
+
+Raw ops are refused by the host library unless the adapter was opened with
+`raw=True` ([host-api](host-api.md)). The firmware does not gate them.
+
+## Held lines between commands
+
+Two cases leave an adapter output asserted after a command: lines_set, and
+an open handshake session, where the adapter holds CLK
+([transports](transports.md#handshake)). Every other command starts by
+releasing raw assertions, so it never inherits a leftover raw line. While a
+handshake session is open, only hs ops, lines_set, lines_wait and the
+management requests are accepted; any other op gets `bus_busy`. abort,
+reboot, enter_dfu and a watchdog reset end the session and release
+everything.

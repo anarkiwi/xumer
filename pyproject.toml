@@ -1,0 +1,28 @@
+[project]
+name = "xumer-spec-tools"
+version = "0.1.0"
+description = "Checks for the xumer specification"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-n auto --cov=tools --cov-report=term-missing --cov-fail-under=85"
+
+[tool.pylint.main]
+py-version = "3.12"
+source-roots = ["."]
+
+[tool.pylint."messages control"]
+disable = ["missing-function-docstring"]
+
+[tool.pylint.format]
+max-line-length = 100
+
+[tool.black]
+line-length = 100
+
+[tool.pysayme]
+roots = ["tools", "tests"]
+dists = ["pytest"]
