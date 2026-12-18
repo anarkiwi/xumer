@@ -1,6 +1,7 @@
 # Host library
 
-Package `xumer`: Python ≥ 3.12, Linux only, Apache-2.0, on PyPI. It talks
+Package `xumer`: Python ≥ 3.12, Linux only, Apache-2.0, installed from
+this repository. It talks
 to the device through libusb 1.0 via `python-libusb1`. Byte buffers are
 `bytes` or numpy `uint8` arrays. Bulk payloads, trace records and stream
 parsing are numpy-first, and the decoding loops are numba-compatible. All
@@ -58,15 +59,16 @@ class Adapter:
                    progress: Progress | None = None) -> StreamResult: ...
 ```
 
-- `open` selects the device by USB serial (or the only one), claims the
-  interface, sends identify with the library's protocol version, refuses a
+- `open` considers only devices that match the ID and product string
+  ([usb](usb.md#identifying-the-device)), selects one by USB serial (or
+  the only one), claims the interface, sends identify with the library's protocol version, refuses a
   protocol major mismatch (`NotSupported`, with the device's identity
   attached so the tool can still flash) and warns on a spec digest
   mismatch. If no application is present but a 03eb:2ff0 bootloader is,
   it raises `InBootloader`.
 - `Identity`: protocol (major, minor), firmware (major, minor, patch),
   image kind, board, clock, build id (hex), spec digest, serial,
-  dirty/development flags, reset cause.
+  dirty flag, reset cause.
 - `Lines`: `enum.IntFlag` ATN, CLK, DATA, SRQ, RESET (1 = asserted).
 - `close` aborts a running command, ends a handshake session, releases
   every line and releases the interface.

@@ -9,16 +9,42 @@ All multi-byte fields are little endian. Codes and sizes are in
 | Field | Value |
 |---|---|
 | speed | full speed (12 Mbit/s), bcdUSB 2.00 |
-| VID:PID, development | 1209:0001 (pid.codes test PID). Never in a release |
-| VID:PID, release | 1209 and a PID to be allocated by pid.codes. `usb.pid_release = 0` means none yet; release builds fail while it is 0 |
+| VID:PID | 1209:0001 (`usb.vid`, `usb.pid`): pid.codes' testing ID, see below |
 | device class | 0 (per interface) |
 | bcdDevice | firmware major.minor |
 | strings | manufacturer `xumer`, product `xumer ZoomFloppy`, serial = the 10-byte unique serial from the signature row (bytes 0x0E-0x18, datasheet §23.8.10) as 20 upper-case hex digits |
 | configurations | one; bus powered, 100 mA |
 | interface | one, class 0xFF, subclass 0, protocol 0 |
 
-The host tool installs a udev rule for the development and release IDs and
-for the DFU bootloader (03eb:2ff0) ([tool](tool.md#udev)).
+### The ID is not allocated
+
+xumer is a local implementation, not a product. 1209:0001 is the testing
+ID that pid.codes reserves for in-house testing; it is not allocated to
+xumer, and other test devices may use it too. It must be changed before
+any distribution of a device running xumer. pid.codes' terms for it say
+that it must not be used on a device that will be redistributed, sold or
+manufactured.
+
+It differs from the ID of the upstream xum1541 firmware, 16d0:0504
+(`usb.upstream_vid`, `usb.upstream_pid`), so stock xum1541 tools never
+claim a device running xumer, and from the DFU bootloader's 03eb:2ff0.
+
+### Identifying the device
+
+Because the ID is shared, the host and tool never rely on it alone. A
+device is xumer only when all three hold:
+
+1. VID:PID is `usb.vid`:`usb.pid`;
+2. the product string is `usb.product` (`xumer ZoomFloppy`);
+3. the identify request ([negotiation](#negotiation)) answers with magic
+   `XUMR` and a 64-byte block. The protocol major decides what the host
+   may do with it.
+
+A device that fails 2 is skipped without any request. One that fails 3 is
+reported as "not xumer" and left alone.
+
+The host tool installs a udev rule for this ID and for the DFU bootloader
+(03eb:2ff0) ([tool](tool.md#udev)).
 
 ## Endpoints
 
@@ -171,7 +197,7 @@ Identify block (64 bytes):
 | 57 | 1 | OUT bank bytes |
 | 58 | 1 | banks per bulk endpoint |
 | 59 | 1 | reset cause: MCUSR as read at start |
-| 60 | 1 | build flags: bit 0 the tree was dirty, bit 1 development VID:PID |
+| 60 | 1 | build flags: bit 0 the tree was dirty; bits 1-7 reserved, 0 |
 | 61 | 3 | reserved, 0 |
 
 The host warns when the spec digest differs from its own and refuses when

@@ -25,11 +25,13 @@ flash_bytes = 32768
 app_max_bytes = 28672
 sram_bytes = 1024
 
+# vid:pid is pid.codes' testing ID, not allocated to xumer: local use only,
+# and it must be changed before any distribution (docs/spec/usb.md#identity).
 [usb]
-vid_dev = 0x1209
-pid_dev = 0x0001
-vid_release = 0x1209
-pid_release = 0x0000
+vid = 0x1209
+pid = 0x0001
+upstream_vid = 0x16D0
+upstream_pid = 0x0504
 manufacturer = "xumer"
 product = "xumer ZoomFloppy"
 interface_class = 0xFF

@@ -40,6 +40,16 @@ Facts the firmware relies on:
   port D, so one read samples them together. ATN is on port C, a second
   read one clock later.
 
+## USB identity
+
+A ZoomFloppy running xumer enumerates as 1209:0001, pid.codes' testing ID.
+The ID is not allocated to xumer and must be changed before any
+distribution ([usb](usb.md#the-id-is-not-allocated)). The upstream
+firmware's 16d0:0504 and the bootloader's 03eb:2ff0 are both different, so
+the three states of the board are told apart by ID, and xumer itself by ID,
+product string and identify together
+([usb](usb.md#identifying-the-device)).
+
 ## Fuses
 
 Factory values (datasheet Tables 25-3 to 25-5):

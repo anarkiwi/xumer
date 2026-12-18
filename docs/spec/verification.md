@@ -7,7 +7,6 @@
 | spec generator | `[derived.*]` match the formulas in [timing](timing.md). Generated firmware header and host constants are current | build, CI |
 | cycle checker | every timed section meets its constraints in the linked ELF | firmware build, CI |
 | image size | the application fits 0x0000-0x6FFF. A minimal image is built alongside the full one | firmware build |
-| release ID guard | a release build with `pid_release = 0` or with 1209:0001 fails | release job |
 | firmware unit tests | the portable C modules (command parsing, framing, status, stream unit packing, trace record packing) compiled for the host and tested there | CI |
 | host tests | API, framing, errors, safety refusals, record and replay, stream and trace parsing, against `FakeAdapter`; flash flow against the fake bootloader | CI |
 | replay tests | recorded hardware sessions (from the stages below) replay without mismatch | CI |
@@ -103,7 +102,8 @@ clock that the model supports:
   build, cycle checker, firmware unit tests, host tests with xdist,
   coverage gate, lint. Dependabot watches pip, GitHub Actions and Docker
   base images.
-- **Releases** (tags `vX.Y.Z`): GitHub release with the full and minimal
-  hex, `spec/xumer.toml`, the cycle checker report and SHA256SUMS. The
-  host package goes to PyPI. The release job refuses the development
-  VID:PID.
+- **Tags** (`vX.Y.Z`) mark builds that passed the hardware stages. CI
+  keeps the full and minimal hex, `spec/xumer.toml`, the cycle checker
+  report and SHA256SUMS as build artifacts of the tag. xumer is not
+  distributed as a product: its USB ID is not allocated
+  ([usb](usb.md#the-id-is-not-allocated)).

@@ -104,4 +104,6 @@ item names what is uncertain and what this spec does for now.
 23. **execute and upload_and_run** have no safety gate: uploaded code can
     do anything, including writing the disk. Whether to require an extra
     flag is open.
-24. **No pid.codes PID yet.** Releases are blocked until one is allocated.
+24. **Local USB ID.** xumer uses pid.codes' testing ID 1209:0001 and is
+    not distributed ([usb](usb.md#the-id-is-not-allocated)). Distributing
+    it would first need an allocated ID.

@@ -36,8 +36,9 @@ progress on stderr with count and rate.
    the application area, blank-check, write the image, read it back and
    compare.
 5. Start the application ("start application", jump to 0).
-6. Wait for the xumer VID:PID (`bootloader.app_wait_ms`, 10 s), identify,
-   and require the build id and image kind of the hex.
+6. Wait for a device that matches the ID and product string
+   (`bootloader.app_wait_ms`, 10 s; [usb](usb.md#identifying-the-device)),
+   identify it, and require the build id and image kind of the hex.
 
 Each step reports its result. Any failure stops with the adapter left in
 the bootloader, from which `xumer flash` or dfu-programmer can continue
@@ -71,6 +72,7 @@ that leaves powered drives in their DOS idle state:
 `/etc/udev/rules.d/60-xumer.rules` and reloads udev. It grants the
 logged-in user (`TAG+="uaccess"`) and group `plugdev` access to:
 
-- the development ID 1209:0001;
-- the release ID once allocated (the rule is generated from the toml);
+- 1209:0001 with the product string `xumer ZoomFloppy` only, so the rule
+  does not open other devices that use the same testing ID (the rule is
+  generated from the toml);
 - the DFU bootloader 03eb:2ff0, needed by `flash`.
