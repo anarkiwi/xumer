@@ -1,0 +1,389 @@
+# xumer: the single source of truth for versions, identifiers, capabilities and
+# timing constants. docs/spec/ explains every value and its derivation.
+# Firmware headers and host constants are generated from this file or checked
+# against it; a mismatch fails the build.
+#
+# Units are in the key names: _clocks are ATmega32U2 clocks at 16 MHz,
+# _cycles are drive CPU cycles, _us microseconds, _ms milliseconds.
+# Sections marked owner = "nybulah" carry drive-side values that the firmware
+# is built against; their source files are named in `source`.
+
+[spec]
+version = "0.1.0"
+status = "draft"
+
+[protocol]
+major = 0
+minor = 1
+
+[board]
+id = 1
+name = "ZoomFloppy"
+mcu = "ATmega32U2"
+cpu_hz = 16000000
+flash_bytes = 32768
+app_max_bytes = 28672
+sram_bytes = 1024
+
+[usb]
+vid_dev = 0x1209
+pid_dev = 0x0001
+vid_release = 0x1209
+pid_release = 0x0000
+manufacturer = "xumer"
+product = "xumer ZoomFloppy"
+interface_class = 0xFF
+max_power_ma = 100
+dpram_bytes = 176
+ep0_size = 32
+ep_in = 0x83
+ep_out = 0x04
+bank_bytes = 32
+banks = 2
+command_max_bytes = 28
+command_header_bytes = 20
+params_max_bytes = 8
+status_bytes = 16
+identify_bytes = 64
+abort_reply_bytes = 8
+command_magic = 0x4358
+status_magic = 0x5358
+identify_magic = "XUMR"
+
+[usb.requests]
+identify = 0xA0
+lines = 0xA1
+abort = 0xA2
+reboot = 0xA3
+enter_dfu = 0xAF
+reboot_magic = 0x5242
+dfu_magic = 0x4446
+
+[usb.timing]
+control_service_max_ms = 25
+enumeration_guard_ms = 20000
+detach_hold_ms = 10
+bootloop_limit = 3
+watchdog_ms = 500
+
+[image_kind]
+minimal = 0
+full = 1
+
+[caps]
+dfu_entry = 0
+echo = 1
+bus_reset = 2
+raw = 3
+iec = 4
+handshake = 5
+x = 6
+x2 = 7
+xb = 8
+xb2 = 9
+srq = 10
+srq2 = 11
+stream = 12
+trace_active = 13
+trace_sniff = 14
+release_time = 15
+minimal_image = ["dfu_entry"]
+
+[ops]
+echo = 0x01
+bus_reset = 0x02
+lines_set = 0x10
+lines_wait = 0x11
+release_time = 0x12
+iec_listen = 0x20
+iec_talk = 0x21
+iec_unlisten = 0x22
+iec_untalk = 0x23
+iec_open = 0x24
+iec_close = 0x25
+iec_write = 0x26
+iec_read = 0x27
+iec_atn = 0x28
+hs_open = 0x30
+hs_close = 0x31
+hs_write = 0x32
+hs_read = 0x33
+x_open = 0x40
+x_close = 0x41
+x_read = 0x42
+x_write = 0x43
+xb_read = 0x44
+xb_write = 0x45
+srq_read = 0x50
+srq_write = 0x51
+srq_stream = 0x52
+sniff = 0x60
+
+[flags]
+clk2 = 0
+eoi_last = 1
+trace = 7
+
+[status]
+ok = 0x00
+timeout = 0x01
+no_device = 0x02
+frame = 0x03
+bad_request = 0x04
+not_supported = 0x05
+bus_busy = 0x06
+out_underrun = 0x07
+sync_lost = 0x08
+not_identified = 0x09
+version = 0x0A
+stream_end = 0x0B
+aborted = 0x0C
+
+[status_flags]
+eoi = 0
+trace_overrun = 1
+retracted = 2
+
+[lines]
+atn = 0
+clk = 1
+data = 2
+srq = 3
+reset = 4
+
+[pins]
+clk_out = "PD0"
+clk_in = "PD1"
+data_in = "PD2"
+data_out = "PD3"
+srq_out = "PD4"
+srq_in = "PD5"
+reset_out = "PD6"
+reset_in = "PD7"
+atn_out = "PC7"
+atn_in = "PC6"
+led = "PC2"
+unused_hiz = ["PB0", "PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7", "PC4", "PC5"]
+output_asserts_when = "high"
+input_asserted_reads = "low"
+
+[bootloader]
+dfu_vid = 0x03EB
+dfu_pid = 0x2FF0
+boot_byte_address = 0x7000
+boot_bytes = 4096
+fuse_ext = 0xF4
+fuse_high = 0xD9
+fuse_low = 0x5E
+dfu_wait_ms = 30000
+app_wait_ms = 10000
+
+# Adapter budgets: owned by xumer.
+[budgets]
+rise_clocks = 16
+poll_clocks = 6
+sync_clocks = 1
+found_clocks = 4
+go_release_read_x_clocks = 2
+go_release_burst_clocks = 6
+grace_cycles = 32
+slice_ms = 20
+srq_poll_clocks = 5
+srq_encode_clocks = 3
+stream_fall_poll_clocks = 6
+stream_gap_us = 20000
+atn_hold_min_us = 8624
+atn_quiet_us = 1000
+atn_hold_max_us = 50000
+burst_bytes = 64
+ppm_design = 200
+hs_sample_after_release_clocks = 16
+
+[iec]
+reset_hold_ms = 100
+reset_settle_default_s = 30
+atn_response_max_us = 1000
+talker_bit_setup_us = 70
+talker_data_valid_us = 60
+between_bytes_us = 200
+frame_to_atn_release_us = 40
+ready_to_clk_max_us = 40
+frame_ack_wait_max_us = 1000
+eoi_detect_us = 250
+eoi_ack_hold_us = 120
+eoi_talker_resume_max_us = 30
+turnaround_wait_max_us = 1000
+listener_frame_ack_max_us = 20
+bit_wait_max_us = 1000
+listen = 0x20
+unlisten = 0x3F
+talk = 0x40
+untalk = 0x5F
+second = 0x60
+close = 0xE0
+open = 0xF0
+
+# Public Commodore serial bus timing (microseconds); docs/spec/iec.md.
+[iec.public]
+t_at_max = 1000
+t_ne_typ = 40
+t_ne_max = 200
+t_s_min = 20
+t_s_typ = 70
+t_v_min = 20
+t_f_max = 1000
+t_r_min = 20
+t_bb_min = 100
+t_ye_min = 200
+t_ye_typ = 250
+t_ei_min = 60
+t_ry_max = 60
+t_pr_min = 20
+t_tk_max = 100
+t_da_min = 80
+t_fr_min = 60
+
+# Drive schedules: owned by nybulah.
+[drive]
+owner = "nybulah"
+go_to_sync_max_cycles = 18
+watchdog_busy_ms = 1000
+watchdog_idle_ms = 10000
+source = "drive/monitor.s, drive/proto_x.inc"
+
+[drive.x]
+owner = "nybulah"
+send_cycles = [0, 13, 25, 35, 47, 57]
+recv_cycles = [0, 6, 12, 21, 34, 43]
+send_pairs = [[1, 3], [5, 7], [0, 2], [4, 6]]
+recv_pairs = [[0, 2], [1, 3], [4, 6], [5, 7]]
+source = "drive/proto_x.inc; nybulah/simx.py SEND_SCHEDULE RECV_SCHEDULE SEND_PAIRS RECV_PAIRS"
+
+[drive.xb]
+owner = "nybulah"
+send_cycles = [14, 26, 50, 62, 74]
+send_period_cycles = 67
+recv_cycles = [6, 12, 20, 30, 38]
+recv_period_cycles = 52
+send_pairs = [[1, 3], [5, 7], [0, 2], [4, 6]]
+recv_pairs = [[5, 7], [4, 6], [1, 3], [0, 2]]
+burst_bytes = 64
+source = "drive/proto_xb.inc, drive/burst.inc; nybulah/simx.py XB_SEND XB_RECV XB_*_PERIOD XB_*_PAIRS XB_BURST"
+
+[drive.srq]
+owner = "nybulah"
+cnt_phase_cycles = 2
+first_fall_to_last_rise_cycles = 30
+gap_min_cycles = 7
+gap_max_cycles = 14
+cia_flag_max_cycles = 39
+sr_period_cycles = 40
+recv_loop_cycles = 39
+recv_empty_polls = 255
+meta_clk_sample_window_cycles = [4, 14]
+source = "drive/proto_srq.inc, drive/stream.s, drive/mfmstream.s; nybulah/simsrq.py SRQ_U SRQ_LAST SRQ_GMIN SRQ_GMAX CIA_FLAG_MAX SRQ_SEND SRQ_RLOOP"
+
+[drive.stream]
+owner = "nybulah"
+keepalive_bound_us = 20000
+atn_check_bound = "256 bytes at the slowest zone-0 cell and 285 rpm"
+source = "drive/stream.s; drive/mfmstream.s ADAPTER_GAP_US; nybulah/simsrq.py STREAM_*"
+
+# In-band stream framing (nybulah/stream.py).
+[stream]
+esc = 0x00
+meta_start = 0x04
+meta_index = 0x08
+meta_end = 0x40
+meta_end_noindex = 0x44
+meta_end_atn = 0x48
+drive_end = [0x40, 0x44, 0x48]
+a_done = 0x80
+a_overrun = 0x84
+a_framing = 0x88
+a_timeout = 0x8C
+a_truncated = 0x90
+in_len_multiple = 32
+in_len_min = 64
+
+[trace]
+record_bytes = 4
+tick_ns = 62.5
+sniff_sample_max_clocks = 12
+sniff_after_event_max_clocks = 40
+active_sample_max_clocks = 16
+kind_edge = 0
+kind_time = 1
+kind_data = 2
+kind_end = 3
+end_done = 0
+end_overrun = 1
+end_duration = 2
+driver_unknown = -1
+driver_adapter = 0
+sniff_duration_max_ms = 600000
+
+[host.defaults]
+control_timeout_s = 1.0
+command_timeout_s = 5.0
+dos_command_timeout_s = 30.0
+stream_inflight = 8
+stream_transfer_bytes = 4096
+progress_interval_s = 0.5
+
+# Derived adapter offsets: the generator recomputes these from the sections
+# above with the formulas in docs/spec/timing.md and fails on any mismatch.
+# f is adapter clocks per drive cycle: 16 at 1 MHz, 8 at 2 MHz.
+[derived.x.f16]
+sample_clocks = [309, 485, 661, 837]
+change_clocks = [4, 252, 428, 604, 752]
+send_slack_us = [5.312, 4.312, 5.312, 4.312]
+recv_slack_us = [4.5, 3.312, 5.312, 3.312]
+
+[derived.x.f8]
+sample_clocks = [157, 245, 333, 421]
+change_clocks = [4, 120, 208, 296, 376]
+send_slack_us = [2.312, 1.812, 2.312, 1.812]
+recv_slack_us = [1.75, 1.312, 2.312, 1.312]
+
+[derived.xb.f16]
+sample_clocks = [325, 613, 901, 1093]
+change_clocks = [4, 244, 388, 532, 804, 672]
+send_period_clocks = 1072
+recv_period_clocks = 832
+min_slack_us = [5.312, 2.812]
+min_slack_200ppm_us = [4.455, 2.149]
+
+[derived.xb.f8]
+sample_clocks = [165, 309, 453, 549]
+change_clocks = [4, 116, 188, 260, 396, 336]
+send_period_clocks = 536
+recv_period_clocks = 416
+min_slack_us = [2.312, 1.062]
+min_slack_200ppm_us = [1.884, 0.731]
+
+[derived.srq.f16]
+sample_clocks = [37, 101, 165, 229, 293, 357, 421, 485]
+next_start_clocks = 541
+next_polls = 137
+sigma_clocks = 5
+bit_clocks = 83
+low_clocks = 33
+byte_period_clocks = 664
+first_clocks = 7
+min_read_slack_us = 1.312
+write_slack_us = [1.062, 1.125, 0.5]
+
+[derived.srq.f8]
+sample_clocks = [21, 53, 85, 117, 149, 181, 213, 245]
+next_start_clocks = 273
+next_polls = 69
+sigma_clocks = 5
+bit_clocks = 50
+low_clocks = 21
+byte_period_clocks = 400
+first_clocks = 7
+min_read_slack_us = 0.312
+write_slack_us = [0.312, 0.312, 4.0]
+stream_frame_check_clocks = [256, 306]
+stream_first_fall_poll_max_clocks = 306

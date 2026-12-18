@@ -1,0 +1,271 @@
+# Host library
+
+Package `xumer`: Python ≥ 3.12, Linux only, Apache-2.0, on PyPI. It talks
+to the device through libusb 1.0 via `python-libusb1`. Byte buffers are
+`bytes` or numpy `uint8` arrays. Bulk payloads, trace records and stream
+parsing are numpy-first, and the decoding loops are numba-compatible. All
+constants come from a module generated from `spec/xumer.toml`.
+
+## Layers
+
+| Layer | Objects |
+|---|---|
+| adapter | `Adapter`, `Identity`, `Caps`, `Lines`, `Trace` |
+| IEC | `Iec` (bus ops) |
+| DOS | `Dos` (drives, files, sectors, memory, execution) |
+| transports | `Handshake`, `X`, `XB`, `Srq`, `stream` |
+| support | `FakeAdapter`, record and replay, errors |
+
+## Adapter
+
+```python
+class Adapter:
+    @classmethod
+    def open(cls, serial: str | None = None, *, raw: bool = False,
+             record: str | os.PathLike | None = None,
+             replay: str | os.PathLike | None = None,
+             backend: "Backend | None" = None,
+             timeout: float = 1.0) -> "Adapter": ...
+    def __enter__(self) -> "Adapter": ...
+    def __exit__(self, *exc) -> None: ...        # close()
+    def close(self) -> None: ...
+
+    identity: Identity                           # from identify, read at open
+    caps: Caps                                   # enum.IntFlag over [caps]
+
+    def reset_bus(self, *, hold_ms: int = 100, settle: float | None = 30.0,
+                  timeout: float | None = None) -> ResetResult: ...
+    def lines(self) -> Lines: ...                # raw=True only
+    def set_lines(self, assert_: Lines = Lines(0), release: Lines = Lines(0),
+                  *, timeout: float | None = None) -> Lines: ...   # raw=True only
+    def wait_lines(self, mask: Lines, value: Lines, *, timeout: float) -> Lines: ...  # raw=True only
+    def release_time(self, line: Lines, *, hold_us: int = 100,
+                     timeout: float | None = None) -> float: ...   # µs; raw=True only
+    def sniff(self, duration: float, *, max_bytes: int = 1 << 22,
+              progress: Progress | None = None) -> Trace: ...
+    def traced(self) -> ContextManager[Trace]: ...  # active trace of ops inside
+    def abort(self) -> AbortResult: ...
+    def reboot(self) -> None: ...
+    def enter_dfu(self) -> None: ...
+
+    iec: Iec
+    dos: Dos
+    handshake: Handshake
+    def x(self, clock: int = 1) -> X: ...         # clock 1 or 2 (MHz)
+    def xb(self, clock: int = 1) -> XB: ...
+    def srq(self, clock: int = 1) -> Srq: ...
+    def srq_stream(self, max_bytes: int, *, timeout: float,
+                   progress: Progress | None = None) -> StreamResult: ...
+```
+
+- `open` selects the device by USB serial (or the only one), claims the
+  interface, sends identify with the library's protocol version, refuses a
+  protocol major mismatch (`NotSupported`, with the device's identity
+  attached so the tool can still flash) and warns on a spec digest
+  mismatch. If no application is present but a 03eb:2ff0 bootloader is,
+  it raises `InBootloader`.
+- `Identity`: protocol (major, minor), firmware (major, minor, patch),
+  image kind, board, clock, build id (hex), spec digest, serial,
+  dirty/development flags, reset cause.
+- `Lines`: `enum.IntFlag` ATN, CLK, DATA, SRQ, RESET (1 = asserted).
+- `close` aborts a running command, ends a handshake session, releases
+  every line and releases the interface.
+- One process owns an adapter at a time. A claimed interface raises
+  `Busy`.
+- Each method that needs a capability raises `NotSupported` if the bit is
+  clear, before sending anything.
+
+## IEC
+
+```python
+class Iec:
+    def listen(self, dev: int, sa: int | None = None, *, timeout: float | None = None) -> None: ...
+    def talk(self, dev: int, sa: int | None = None, *, timeout: float | None = None) -> None: ...
+    def unlisten(self, *, timeout=None) -> None: ...
+    def untalk(self, *, timeout=None) -> None: ...
+    def open(self, dev: int, sa: int, name: bytes = b"", *, timeout=None) -> None: ...
+    def close(self, dev: int, sa: int, *, timeout=None) -> None: ...
+    def write(self, data: bytes, *, eoi: bool = True, timeout=None) -> int: ...
+    def read(self, max_len: int = 65536, *, timeout=None) -> tuple[bytes, bool]: ...  # (data, eoi)
+    def atn(self, commands: bytes, *, after: str = "talker", timeout=None) -> None: ...
+```
+
+dev 4-30, sa 0-15. `open` and `write` apply the [safety rules](#safety)
+when the target is a disk drive's command channel or a write channel.
+
+## DOS helpers
+
+```python
+class Dos:
+    def drives(self, devices: Iterable[int] = range(8, 31), *, hash_rom: bool = True,
+               progress: Progress | None = None, timeout: float | None = None) -> list[DriveInfo]: ...
+    def status(self, dev: int, *, timeout=None) -> DosStatus: ...          # code, text, track, sector
+    def command(self, dev: int, cmd: str | bytes, *, allow_disk_write: bool = False,
+                confirm: bool = False, timeout=None) -> DosStatus: ...
+    def directory(self, dev: int, *, timeout=None) -> Directory: ...
+    def read_file(self, dev: int, name: str | bytes, *, progress=None, timeout=None) -> bytes: ...
+    def read_sector(self, dev: int, track: int, sector: int, *, timeout=None) -> bytes: ...
+    def read_d64(self, dev: int, *, progress: Progress | None = None,
+                 error_info: bool = True, timeout=None) -> D64Result: ...
+    def write_protected(self, dev: int, *, timeout=None) -> bool: ...
+    def read_memory(self, dev: int, addr: int, length: int, *, allow_io: bool = False,
+                    progress=None, timeout=None) -> bytes: ...
+    def write_memory(self, dev: int, addr: int, data: bytes, *, allow_io: bool = False,
+                     allow_disk_write: bool = False, confirm: bool = False, timeout=None) -> None: ...
+    def execute(self, dev: int, addr: int, *, timeout=None) -> None: ...
+    def upload_and_run(self, dev: int, addr: int, code: bytes, *, entry: int | None = None,
+                       timeout=None) -> None: ...
+```
+
+- `drives()`: for each device, a presence probe (talk to channel 15, read
+  the status to EOI, untalk; see [iec](iec.md#presence)). With `hash_rom`,
+  it reads the drive's ROM over memory-read and compares the SHA-256 with
+  the digests in `vagrant_moses.roms.DRIVE_ROMS`, reading the top `size`
+  bytes ending at 0xFFFF for each candidate size. `DriveInfo`: device,
+  status at probe, ROM name or `None`, sha256, model (from the matched ROM).
+  Standard IEC memory-read moves a few hundred bytes per second, so a
+  16 KiB ROM takes tens of seconds. `progress` reports it. Results are
+  cached for the adapter session, keyed by device and the SHA-256 of the
+  ROM's last 256 bytes, so later calls take one page read per drive.
+- `status`: DOS status codes 0-19 are not errors. 20 and up raise
+  `DriveError(code, text)` only where an operation needs success
+  (`read_file`, `read_sector`, `command`). `status` itself returns them.
+- `directory`: header name, id, entries (blocks, name, type, closed,
+  locked), blocks free. Load of `$` on secondary 0.
+- `read_sector`: opens a `#` buffer and reads one 256-byte sector with the
+  DOS block-read user command. Never writes.
+- `read_d64`: 1541 and 1571 single-sided images, 35 tracks / 683 sectors.
+  Per-sector DOS status gives the error-info table. A 1581 raises
+  `NotSupported`.
+- `read_memory`: memory-read in chunks. Refuses ranges that touch the
+  drive's I/O space unless `allow_io=True`, because reading some I/O
+  registers clears their flags:
+
+| Model | I/O ranges |
+|---|---|
+| 1541 | any address with A15 = 0 and A11 or A12 set (VIA1 0x1800, VIA2 0x1C00, their mirrors and open bus) |
+| 1571 | 0x0800-0x5FFF (VIAs, WD1770 at 0x2000, CIA at 0x4000) |
+| 1581 | 0x4000-0x7FFF (CIA 0x4000, WD177x 0x6000) |
+
+  The model comes from `drives()`. An unknown model counts as the union.
+  The VIA range 0x1800-0x1C0F, read with `allow_io=True`, is the common
+  case.
+- `write_memory`: RAM only by default (1541/1571 0x0000-0x07FF, 1581
+  0x0000-0x1FFF). Other addresses need `allow_io=True`. The DOS job queue
+  and its buffers can make the drive write the disk, so writes to the job
+  queue need `allow_disk_write=True, confirm=True`.
+- `execute`: memory-execute at addr. `upload_and_run`: write_memory of
+  `code` at `addr`, then execute at `entry` (default `addr`). Uploaded code
+  is the caller's responsibility. These two do not inspect it.
+
+## Transports
+
+```python
+class Handshake:
+    def open(self, *, timeout: float) -> None: ...
+    def read(self, n: int, *, timeout: float) -> bytes: ...
+    def write(self, data: bytes, *, timeout: float) -> None: ...
+    def close(self) -> None: ...
+
+class X:            # also XB and Srq, same shape; XB/Srq split into 64-byte bursts
+    def open(self, *, timeout: float) -> None: ...       # x_open
+    def close(self, *, timeout: float) -> None: ...      # x_close
+    def read(self, n: int, *, timeout: float, progress=None) -> bytes: ...
+    def write(self, data: bytes, *, timeout: float, progress=None) -> None: ...
+
+def stream.parse(raw: np.ndarray | bytes) -> StreamResult: ...
+```
+
+- Transports move bytes only. Drive code, command formats and block checks
+  belong to the client.
+- A failed transfer raises `XumerTimeout` or `TransferError` with
+  `.partial` (the bytes moved) and `.status`.
+- `StreamResult`: raw bytes, data bytes (`uint8` array), metadata
+  positions and values, the adapter end code name, and the drive end name.
+  The parser follows [transports](transports.md#framing-on-usb) and is
+  numba-compatible.
+
+## Safety
+
+Disk-changing operations are refused with `SafetyRefused` (a
+`PermissionError`) unless the call has both `allow_disk_write=True` and
+`confirm=True`. Nothing is sent to the bus before the check.
+
+| Refused without both flags | How it is recognised |
+|---|---|
+| DOS commands that change a disk | command channel strings starting `N`, `S`, `R`, `C`, `V`, `B-W`, `B-A`, `B-F`, `U2`, `UB`, `M-W` into the job queue, `&` |
+| opening a file for writing | `open` name containing `,W`, `,A` or `,M`, a leading `@`, secondary address 1, or a `#` buffer followed by a block-write |
+| writes to the job queue | `write_memory` as above |
+
+- Before any allowed disk write, the library reads the drive's
+  write-protect sense. If it is protected, it raises
+  `DriveError(26, "WRITE PROTECT ON")` without writing. `write_protected()`
+  exposes the same check (1541/1571: VIA2 port B bit 4, 0 = protected;
+  1581: its CIA's write-protect input). The read uses `allow_io`
+  internally.
+- Every call has a timeout. The defaults come from `[host.defaults]`.
+- No silent retries of anything that changes state. Read-only helpers may
+  re-read a block only when the caller passes `retries=`.
+- Long operations take a `progress` callback, `Callable[[int, int | None],
+  None]` (done, total), called at least every `progress_interval_s`.
+
+## Errors
+
+| Exception | Base | When |
+|---|---|---|
+| `XumerError` | `Exception` | base |
+| `XumerTimeout` | `XumerError`, `TimeoutError` | status `timeout`, or no status in time; `.partial` |
+| `DriveError(code, text)` | `XumerError` | DOS status ≥ 20 where success was needed |
+| `NotSupported` | `XumerError` | capability missing, protocol mismatch, unsupported model |
+| `DeviceNotPresent` | `XumerError` | `no_device` |
+| `TransferError` | `XumerError` | `frame`, `sync_lost`, `out_underrun`, `stream_end`; `.partial`, `.status` |
+| `BusBusy` | `XumerError` | `bus_busy` |
+| `SafetyRefused` | `XumerError`, `PermissionError` | safety rules |
+| `Disconnected` | `XumerError` | the device left the bus (watchdog, unplug, reboot) |
+| `InBootloader` | `XumerError` | only 03eb:2ff0 found |
+| `Busy` | `XumerError` | interface claimed elsewhere |
+| `ProtocolError` | `XumerError` | bad magic, tag mismatch, malformed reply |
+| `ReplayMismatch` | `XumerError` | replay saw a request that differs from the recording |
+
+## Record and replay
+
+`Adapter.open(record=path)` writes every USB exchange to a session file.
+`Adapter.open(replay=path)` serves a recorded session without hardware.
+
+- Format: JSON lines. The first line is a header: format name
+  `xumer-session`, format version 1, library version, spec digest, the
+  identify block (hex), and the start time. Then one line per exchange:
+  monotonic time offset (s), kind (`ctrl_in`, `ctrl_out`, `bulk_out`,
+  `bulk_in`), request fields (bRequest, wValue, wIndex, wLength, or
+  endpoint and length), payload (hex), and result (bytes or error name).
+- Replay matches each request against the next recorded one (kind,
+  request fields, OUT payload). Any difference raises `ReplayMismatch`.
+  Timing is not reproduced.
+- Recording never changes behaviour.
+
+## FakeAdapter
+
+`FakeAdapter` is a `Backend` that runs the device side of this protocol
+against a simulated bus of vagrant-moses drives, so the whole host stack
+(framing, status, errors, safety, DOS helpers) runs in tests without
+hardware. Contract:
+
+1. **Same backend interface** as the libusb backend: control IN/OUT and
+   bulk IN/OUT with timeouts. It answers identify with a configurable
+   identity and capability set.
+2. **Bus**: vagrant-moses drives on one simulated IEC bus, with the
+   adapter's outputs and inputs as in [iec](iec.md#lines). Standard IEC,
+   raw ops, bus_reset and the handshake run against the drives at line
+   level, with the timing minima of [iec](iec.md).
+3. **Timed transports** (X, XB, SRQ, stream) are served by pluggable models
+   registered per op. Without a model, the matching capability bits are
+   clear. nybulah's adapter models are expected to move to vagrant-moses
+   and register here. The fake defines only the plug-in interface:
+   `model(op, flags, out_data, in_len, bus) -> (in_data, status)`.
+4. **Deterministic**: a virtual clock and a seed. No wall-clock sleeps.
+5. **Fault injection**: drop or delay a status, stall OUT, force any status
+   code, hold a line, unplug (raises `Disconnected`), watchdog reset, and
+   boot into "bootloader" (answers as 03eb:2ff0 with DFU requests
+   recorded), so the flash flow is testable.
+6. **Trace**: active traces and sniff produce records from the simulated
+   bus edges, in the [trace](trace.md) format.
