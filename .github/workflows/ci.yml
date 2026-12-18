@@ -9,16 +9,40 @@ permissions:
   contents: read
 
 jobs:
-  spec:
+  check:
     runs-on: ubuntu-latest
+    env:
+      GIT_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.GIT_COMMIT }}
       - uses: docker/setup-buildx-action@v3
-      - name: Check the spec, lint and test the checker
+      - name: Firmware, spec and generator checks, lint, firmware and host tests
         uses: docker/build-push-action@v6
         with:
           context: .
           target: check
           push: false
+          build-args: |
+            GIT_COMMIT=${{ env.GIT_COMMIT }}
+            GIT_DIRTY=0
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Export the firmware
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: firmware-out
+          push: false
+          build-args: |
+            GIT_COMMIT=${{ env.GIT_COMMIT }}
+            GIT_DIRTY=0
+          outputs: type=local,dest=artifacts/firmware
+          cache-from: type=gha
+      - name: SHA256SUMS
+        run: cd artifacts/firmware && sha256sum minimal.hex minimal.elf | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ env.GIT_COMMIT }}
+          path: artifacts/firmware/

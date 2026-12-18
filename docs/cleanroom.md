@@ -112,4 +112,11 @@ its source is not needed.
 
 | Date | Source | Version or commit | Purpose |
 |---|---|---|---|
-| | | | |
+| 2026-12-18 | `docs/cleanroom.md`, `docs/spec/*.md`, `spec/xumer.toml` | xumer main 6d433f9 | the specification: stage 0 scope |
+| 2026-12-18 | `tools/speccheck.py`, `tests/test_speccheck.py`, `Dockerfile`, `.github/` | xumer main 6d433f9 | the existing build and CI to extend |
+| 2026-12-18 | Atmel USB DFU Bootloader Datasheet (doc 7618), from ww1.microchip.com | 7618C-AVR-07/08, PDF SHA-256 42cc7cc9...a676d0 | DFU requests, status, command frames for the flash flow |
+| 2026-12-18 | ATmega8U2/16U2/32U2 datasheet (doc 7799), from ww1.microchip.com | 7799D-AVR-11/10, PDF SHA-256 182d44b3...a5d03a | signature row serial (§23.8.10), watchdog (§10, Tables 10-1 to 10-3), clock prescaler, MCUSR |
+| 2026-12-18 | LUFA source: `LUFA/Version.h`, `Drivers/USB/Core/` (`USBTask.c`, `DeviceStandardReq.c`, `AVR8/USBController_AVR8.c`, `AVR8/USBInterrupt_AVR8.c`, endpoint and device headers), `Build/` | LUFA-210130, commit fa2cc3e1c3abab7c971506bd86ca4e28ecc7d288 (MIT) | polled device mode without the USB interrupt |
+| 2026-12-18 | Alpine package index (`apk search`) for `gcc-avr`, `avr-libc`, `binutils-avr` | Alpine 3.23-3.25, edge | toolchain choice and pins |
+| 2026-12-18 | PyPI version lists and `pysayme --help` | current | dependency pins |
+| 2026-12-18 | GitHub tag list of abcminiuser/lufa | current | LUFA release pin |
