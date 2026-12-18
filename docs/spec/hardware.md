@@ -100,6 +100,26 @@ over DFU.
 - Proven on the user's adapter: software entry to 03eb:2ff0 and return to
   the application with "start application".
 
+### DFU details proven on hardware
+
+The Atmel DFU document (doc 7618) leaves some details open. xumer's flash
+uses the following, and each is proven by stage 0 on the user's adapter:
+a full erase, write, read-back compare and start of the minimal image
+(step 0.3), three enter and start round trips (0.4), and the restore
+rehearsal (0.5) ([results](verification.md#stage-0-results)).
+
+- Addresses in DFU commands are sent high byte first.
+- Each DNLOAD of program data carries one 256-byte block (two 128-byte
+  flash pages), followed by the 16-byte suffix, all zeros. The document
+  gives no transfer size; 256 bytes is what was proven.
+- Start is the "start application" command with a jump to address 0,
+  followed by a zero-length DNLOAD. The device leaves the bus while that
+  last request completes, so the host ignores an error on it.
+- Start is accepted without an erase first. The document's §5 says that
+  only a chip erase is allowed after connecting; the bootloader on this
+  board nevertheless starts the application without one, and
+  `xumer flash --start-only` relies on that.
+
 ### Derived, untested (documentation only)
 
 On the ZoomFloppy, PD7/HWB is the IEC RESET input. IEC RESET held low at

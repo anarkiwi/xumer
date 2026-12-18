@@ -7,7 +7,7 @@
 | spec check | `tools/speccheck.py`: the toml parses, every constant named in docs/spec is a key with the value given there, `[derived.*]` match the formulas in [timing](timing.md), and the layout rules hold. Runs now, in Docker, on every PR | CI |
 | spec generator | generated firmware header and host constants are current | build, CI |
 | cycle checker | every timed section meets its constraints in the linked ELF | firmware build, CI |
-| image size | the application fits 0x0000-0x6FFF. A minimal image is built alongside the full one | firmware build |
+| image size | the application fits 0x0000-0x6FFF. The minimal image and the two guard test images ([0.6b](#step-06b-guard-test-images-optional)) are built alongside the full one | firmware build |
 | firmware unit tests | the portable C modules (command parsing, framing, status, stream unit packing, trace record packing) compiled for the host and tested there | CI |
 | host tests | API, framing, errors, safety refusals, record and replay, stream and trace parsing, against `FakeAdapter`; flash flow against the fake bootloader | CI |
 | replay tests | recorded hardware sessions (from the stages below) replay without mismatch | CI |
@@ -31,6 +31,18 @@ endpoints answer every command with `not_supported`, and it never touches
 an IEC pin. It must pass this stage before any image with bus code is
 flashed.
 
+Inputs to `xumer verify --stage 0`: the v14 hex, the v14 tools to
+inventory, a command that puts v14 into DFU, and a command that exits 0
+when v14's tools see the adapter. If step 0.2 starts with the adapter not
+on v14, it first restores v14 with dfu-programmer, as in 0.5.
+
+**Guard requirement.** Before any image with bus code is flashed, the
+enumeration guard ([usb](usb.md#guarded-boot)) must have been proven on
+the adapter, by step 0.6 or, on a host without root, by step 0.6b. The
+guard is the only way back to the bootloader for an image that cannot
+enumerate, other than the untested HWB path
+([hardware](hardware.md#derived-untested-documentation-only)).
+
 | Step | Pass when |
 |---|---|
 | 0.1 inventory | the v14 hex and its tools are present on the host; their SHA-256 is recorded |
@@ -38,7 +50,72 @@ flashed.
 | 0.3 flash minimal | `xumer flash minimal.hex` from the bootloader: erase, write, read-back compare, start; 1209:0001 within 10 s; identify shows the hex's build id, image kind minimal, caps `dfu_entry` |
 | 0.4 round trip × 3 | `xumer flash --enter-only` gives 03eb:2ff0 within 10 s; `xumer flash --start-only` gives 1209:0001 and the same build id |
 | 0.5 restore rehearsal | from minimal: enter DFU with xumer, then dfu-programmer erase, flash v14, start; v14 enumerates and its tools see it; then back to minimal through 0.2 and 0.3 |
-| 0.6 guarded boot | if the host allows it (root, sysfs `authorized_default`): new devices on the adapter's bus left unauthorized, `xumer reset --adapter --reboot`; 03eb:2ff0 appears 20-25 s later; authorize it and `--start-only`. Otherwise recorded as skipped |
+| 0.6 guarded boot | needs root (a privileged container is fine); see [below](#step-06-guarded-boot). Guard hold: after the reboot the adapter's hub port is held disabled for `enumeration_guard_ms` + `enumeration_guard_slack_ms` (together 25 s) and then enabled; 03eb:2ff0 appears and 1209:0001 does not. Control hold: the same with `enumeration_guard_control_ms` (10 s); 1209:0001 appears with the same build id. Then `--start-only` back to the application. Without root: recorded as skipped, and 0.6b is required instead |
+
+#### Step 0.6: guarded boot
+
+The test keeps the host from configuring the adapter by disabling the
+adapter's own port on its hub, so nothing else on the host is touched:
+
+1. Find the adapter's hub and port in sysfs (the device's path
+   `<hub>-<port>`, with the port's control at
+   `/sys/bus/usb/devices/<hub>:1.0/<hub>-port<port>/disable`).
+2. `xumer reset --adapter --reboot`, and at once write 1 to the port's
+   `disable`. The adapter restarts with no host to configure it, so the
+   guard is armed and not disarmed.
+3. Hold for `enumeration_guard_ms` + `enumeration_guard_slack_ms`
+   (25 s), write 0 to `disable`, and wait for a device
+   (`bootloader.dfu_wait_ms`). Pass: 03eb:2ff0, and 1209:0001 never seen.
+4. `xumer flash --start-only`; the application comes back with the same
+   build id.
+5. Control: repeat 2 and 3 with a hold of `enumeration_guard_control_ms`
+   (10 s), shorter than the guard. Pass: 1209:0001 with the same build
+   id, and no 03eb:2ff0. This shows that the bootloader in step 3 came
+   from the guard's time-out and not from disabling the port.
+
+The port is enabled again on every exit path, including failures.
+
+#### Step 0.6b: guard test images (optional)
+
+For a host without root. Not needed once 0.6 has passed. Two images are
+built from the minimal image's source, each with one build-time switch
+that the full image build never sets; their identify blocks carry their
+own image kinds, so no tool can take either for a usable image:
+
+| Image | `image_kind` | Differs from minimal |
+|---|---|---|
+| guard no-disarm | `guard_no_disarm` (2) | enumerates and answers as the minimal image, but SET_CONFIGURATION does not disarm the guard |
+| guard no-USB | `guard_no_usb` (3) | never initialises the USB controller or attaches; it only waits for the guard |
+
+Run in this order; each part needs only the ordinary udev access:
+
+1. Flash guard no-disarm (steps 1-5 of [flash](tool.md#flash)). Pass:
+   1209:0001 appears and identifies with image kind `guard_no_disarm`, then
+   leaves, and 03eb:2ff0 appears between `enumeration_guard_ms` and
+   `enumeration_guard_ms` + `enumeration_guard_slack_ms` (20-25 s) after
+   the start request. If the guard does not fire, the image still answers
+   enter_dfu, so this part cannot lose the adapter.
+2. Only after part 1 passed: flash guard no-USB. Pass: 1209:0001 never
+   appears, and 03eb:2ff0 appears in the same window. This proves the path
+   that matters, an image that never enumerates. Its only risk, the guard
+   failing without USB, is narrowed by part 1, which runs the same timer
+   and bootloader jump.
+3. Flash the minimal image again (0.3).
+
+### Stage 0 results
+
+Run on the user's adapter with xumer main 839a6fe.
+
+| Step | Result | Observed |
+|---|---|---|
+| 0.1 inventory | passed | |
+| 0.2 enter DFU from v14 | passed | |
+| 0.3 flash minimal | passed | 5632 bytes verified; identify: protocol 0.1, firmware 0.1.0, image kind minimal, caps `dfu_entry` |
+| 0.4 round trip × 3 | passed | 3 round trips, about 1.8 s each |
+| 0.5 restore rehearsal | passed | v14 restored with dfu-programmer and seen by its own tool, then back to minimal |
+| 0.6 guarded boot | passed | run as root in a privileged container with the port-disable method: port held 25 s gave 03eb:2ff0; held 10 s (control) gave 1209:0001 |
+
+The guard requirement is met by 0.6; 0.6b was not needed.
 
 ### Stage 1: identify, selftest, lines (full image)
 
@@ -83,19 +160,20 @@ when the bus reads unpowered.
 
 ### Stage 3: transports per drive model
 
-Drive code comes from a nybulah build (`--drive-code DIR`): its handshake,
-XB and SRQ monitors and stream programs for each model. Per drive and
-clock that the model supports:
+Drive code comes from a nybulah build (`--drive-code DIR`): its XB monitor
+for the 1541, its SRQ monitors for the 1571 and 1581, and its stream
+programs. Each transport is verified only on the drives it serves
+([transports](transports.md#one-transport-per-drive)): no XB step on the
+1571 or 1581, and no SRQ or stream step on the 1541.
 
 | Step | Pass when |
 |---|---|
-| 3.1 handshake | open; read the drive ROM and compare with its image; write and read back 2 KiB of RAM; close; status still reads |
-| 3.2 XB (1541, 1571 at 1 and 2 MHz, 1581) | 100 blocks of 8 KiB each way: no check mismatch; rate ≥ 0.8 × drive-bound ([timing](timing.md#drive-bound-rates)); every length 1-4096 across bank boundaries once |
-| 3.3 SRQ (1571 at 1 and 2 MHz, 1581) | as 3.2; UNLISTEN after the session; DOS idle drives still answer status |
-| 3.4 stream (1571 at 2 MHz) | one-revolution and five-revolution streams of a DOS track: terminal status done, terminal counts match the decode, drive end done, START first, INDEX count = revolutions, data between sync marks parses as GCR sectors that match `read_sector` |
-| 3.5 stream (1581) | a Read Address list: done/done, records frame their data |
-| 3.6 stream stop | stop draining mid-stream: terminal status overrun; the drive returns to DOS and answers status; if a second adapter is attached, its sniff shows ATN held for 8624 µs to 29 624 µs |
-| 3.7 timeouts | a transfer with the drive code not running ends with `timeout` and lines released; the drive is still in DOS |
+| 3.1 XB (1541) | 100 blocks of 8 KiB each way: no check mismatch; rate ≥ 0.8 × drive-bound ([timing](timing.md#drive-bound-rates)); every length 1-4096 across bank boundaries once |
+| 3.2 SRQ (1571 at 1 and 2 MHz, 1581) | as 3.1; UNLISTEN after the session; DOS idle drives still answer status |
+| 3.3 stream (1571 at 2 MHz) | one-revolution and five-revolution streams of a DOS track: terminal status done, terminal counts match the decode, drive end done, START first, INDEX count = revolutions, data between sync marks parses as GCR sectors that match `read_sector` |
+| 3.4 stream (1581) | a Read Address list: done/done, records frame their data |
+| 3.5 stream stop | stop draining mid-stream: terminal status overrun; the drive returns to DOS and answers status; if a second adapter is attached, its sniff shows ATN held for 8624 µs to 29 624 µs |
+| 3.6 timeouts | a transfer with the drive code not running ends with `timeout` and lines released; the drive is still in DOS |
 
 ## Build and CI
 

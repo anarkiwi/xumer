@@ -2,7 +2,7 @@
 
 # pylint: disable=line-too-long
 
-SPEC_DIGEST = bytes.fromhex("aa190781cc51d9c7")
+SPEC_DIGEST = bytes.fromhex("b2b5c60f5a2d6971")
 
 SPEC = {
     "spec": {
@@ -12,6 +12,9 @@ SPEC = {
     "protocol": {
         "major": 0,
         "minor": 1,
+    },
+    "firmware": {
+        "version": "0.1.0",
     },
     "board": {
         "id": 1,
@@ -46,6 +49,8 @@ SPEC = {
         "command_magic": 17240,
         "status_magic": 21336,
         "identify_magic": "XUMR",
+        "timeout_min_ms": 1,
+        "timeout_max_ms": 3600000,
         "requests": {
             "identify": 160,
             "lines": 161,
@@ -59,6 +64,8 @@ SPEC = {
             "control_service_max_ms": 25,
             "service_pass_max_ms": 4,
             "enumeration_guard_ms": 20000,
+            "enumeration_guard_slack_ms": 5000,
+            "enumeration_guard_control_ms": 10000,
             "detach_hold_ms": 1,
             "bootloop_limit": 2,
             "watchdog_ms": 64,
@@ -67,6 +74,8 @@ SPEC = {
     "image_kind": {
         "minimal": 0,
         "full": 1,
+        "guard_no_disarm": 2,
+        "guard_no_usb": 3,
     },
     "caps": {
         "dfu_entry": 0,
@@ -74,15 +83,12 @@ SPEC = {
         "bus_reset": 2,
         "raw": 3,
         "iec": 4,
-        "handshake": 5,
-        "xb": 6,
-        "xb2": 7,
-        "srq": 8,
-        "srq2": 9,
-        "stream": 10,
-        "trace_active": 11,
-        "trace_sniff": 12,
-        "release_time": 13,
+        "xb": 5,
+        "srq": 6,
+        "stream": 7,
+        "trace_active": 8,
+        "trace_sniff": 9,
+        "release_time": 10,
         "minimal_image": ["dfu_entry"],
     },
     "ops": {
@@ -100,18 +106,14 @@ SPEC = {
         "iec_write": 38,
         "iec_read": 39,
         "iec_atn": 40,
-        "hs_open": 48,
-        "hs_close": 49,
-        "hs_write": 50,
-        "hs_read": 51,
-        "fast_open": 64,
-        "fast_close": 65,
-        "xb_read": 66,
-        "xb_write": 67,
-        "srq_read": 80,
-        "srq_write": 81,
-        "srq_stream": 82,
-        "sniff": 96,
+        "fast_open": 48,
+        "fast_close": 49,
+        "xb_read": 50,
+        "xb_write": 51,
+        "srq_read": 64,
+        "srq_write": 65,
+        "srq_stream": 66,
+        "sniff": 80,
     },
     "flags": {
         "clk2": 0,
@@ -186,7 +188,6 @@ SPEC = {
         "atn_hold_max_us": 29624,
         "burst_bytes": 64,
         "ppm_design": 200,
-        "hs_sample_after_release_clocks": 16,
     },
     "iec": {
         "reset_hold_ms": 100,
@@ -344,14 +345,6 @@ SPEC = {
                 "recv_period_clocks": 832,
                 "min_slack_us": [5.312, 2.812],
                 "min_slack_200ppm_us": [4.455, 2.149],
-            },
-            "f8": {
-                "sample_clocks": [165, 309, 453, 549],
-                "change_clocks": [2, 116, 188, 260, 396, 336],
-                "send_period_clocks": 536,
-                "recv_period_clocks": 416,
-                "min_slack_us": [2.312, 1.062],
-                "min_slack_200ppm_us": [1.884, 0.731],
             },
         },
         "srq": {

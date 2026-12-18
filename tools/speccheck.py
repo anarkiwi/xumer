@@ -340,8 +340,12 @@ def budget_rules(spec):
             bud["slice_ms"] + timing["service_pass_max_ms"] <= timing["control_service_max_ms"],
         ),
         (
-            "handshake sample waits the rise",
-            bud["hs_sample_after_release_clocks"] == bud["rise_clocks"],
+            "guard control hold ends before the guard",
+            timing["enumeration_guard_control_ms"] < timing["enumeration_guard_ms"],
+        ),
+        (
+            "command timeout range is positive",
+            0 < usb["timeout_min_ms"] <= usb["timeout_max_ms"],
         ),
         ("watchdog covers twice the longest stretch", timing["watchdog_ms"] >= 2 * stretch),
     ]

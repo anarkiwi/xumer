@@ -12,16 +12,38 @@ idle (a DOS drive enters its bus code only on ATN). Inside drive code the
 drive keeps its ATN acknowledge output in the state that leaves DATA
 released while ATN is released.
 
-| Transport | Lines | Clocking | Drives | Caps |
+| Transport | Lines | Clocking | Drives | Cap |
 |---|---|---|---|---|
-| handshake | CLK, DATA | every bit acknowledged | 1541, 1571, 1581 | handshake |
-| XB | CLK, DATA | drive schedule per burst of ≤ 64 bytes | 1541, 1571, 1581 | xb, xb2 |
-| SRQ | SRQ, DATA (+ CLK for go and SYNC) | drive CIA shift register | 1571, 1581 | srq, srq2 |
+| XB | CLK, DATA | drive schedule per burst of ≤ 64 bytes | 1541 (1 MHz) | xb |
+| SRQ | SRQ, DATA (+ CLK for go and SYNC) | drive CIA shift register | 1571 (1 and 2 MHz), 1581 | srq |
 | SRQ stream | SRQ, DATA, CLK (metadata) | drive CIA shift register, no flow control | 1571 at 2 MHz, 1581 | stream |
 
-The `clk2` flag selects the 2 MHz schedule (f = 8). A 1581 always runs at
-2 MHz. A 1571 runs at whichever clock its DOS left it at, which the client
-reads and passes.
+The `clk2` flag selects the 2 MHz schedule (f = 8) for SRQ and the stream.
+A 1581 always runs at 2 MHz. A 1571 runs at whichever clock its DOS left
+it at, which the client reads and passes. XB has only the 1 MHz schedule:
+`clk2` on an XB op gets `not_supported`.
+
+## One transport per drive
+
+Rule: each drive model gets only the latest transport its client uses.
+Standard IEC ([iec](iec.md)) and raw line access
+([iec](iec.md#raw-line-access)) are the base for every drive. There is no
+older transport kept beside a newer one, and no compatibility layer.
+
+| Drive | Base | Transport kept | Dropped, and why |
+|---|---|---|---|
+| 1541 | IEC, raw | XB at 1 MHz | handshake: superseded by XB, which moves any length from 1 byte with one go and SYNC per 64 bytes. SRQ and the stream: the 1541 has no fast-serial hardware (no shift register wired to the bus). XB at 2 MHz: the 1541 runs only at 1 MHz |
+| 1571 | IEC, raw | SRQ at 1 and 2 MHz; SRQ stream at 2 MHz | handshake: superseded. XB: SRQ is the 1571's latest transport, and at the same clock it reads a byte every 40 cycles against XB's 67 ([drive-bound rates](timing.md#drive-bound-rates)) |
+| 1581 | IEC, raw | SRQ at 2 MHz; SRQ stream | handshake: superseded. XB: as for the 1571 |
+
+Already out of scope before this rule: nybulah's per-byte X transport
+(below) and its ATN-strobed two-wire transport
+([overview](overview.md#out-of-scope)).
+
+XB stays drive-agnostic in the protocol: no op or field names a drive
+model, and the adapter does not check which drive it talks to. It is
+supported, verified and advertised only for the 1541. SRQ and the stream
+likewise are verified only on the 1571 and 1581.
 
 There is no per-byte timed transport. nybulah's X transport
 (`drive/proto_x.inc`, one go and SYNC per byte) runs on the same drives
@@ -84,62 +106,6 @@ Used by XB, SRQ and the stream:
 The adapter never retries a byte on its own. A partial transfer reports
 its count, and the IN data so far is delivered.
 
-## Handshake
-
-Drive side: `drive/proto_s1.inc`, built for 1541/1571 and with `M1581` for
-the 1581. Self-clocked: every bit is acknowledged, so there are no adapter
-schedules and the transport works at any drive clock. While the session is
-open the adapter holds CLK between commands
-([iec](iec.md#held-lines-between-commands)).
-
-Idle (session open): adapter asserts CLK, drive asserts DATA.
-
-**hs_open** (the drive has just started its code):
-
-1. Wait for CLK asserted with DATA released. A DOS drive never asserts CLK
-   alone, so this is the drive saying it is ready.
-2. Assert DATA.
-3. Wait for CLK released (the drive dropped it).
-4. Assert CLK, then release DATA.
-5. Wait for DATA asserted (the drive took it). The session is open.
-
-**hs_write**, per byte, most significant bit first. Per bit:
-
-1. Set the adapter's DATA output to the bit (asserted = 1), then release
-   CLK.
-2. The drive sees CLK released, releases its DATA, samples DATA 4 cycles
-   later (asserted = 1) and asserts CLK.
-3. Wait for CLK asserted, then invert the adapter's DATA output.
-4. The drive sees DATA differ from its sample and releases CLK.
-5. Wait for CLK released, then assert CLK and release DATA.
-6. Wait for DATA asserted (the drive saw CLK and took DATA).
-
-Step 2 needs DATA released by the adapter (bit 0) to read released within 4
-drive cycles of the drive's release: 2 µs at 2 MHz, which the 1 µs rise
-budget covers.
-
-**hs_read**, per byte, least significant bit first. Per bit:
-
-1. The drive, seeing CLK asserted, releases DATA and asserts its CLK if
-   the bit is 1, in one write.
-2. Wait for DATA released. Release CLK, wait `hs_sample_after_release_clocks`
-   (16, the rise budget), then sample CLK: asserted = 1.
-3. Assert DATA (acknowledge).
-4. The drive inverts its CLK.
-5. Wait for CLK to read the opposite of the sample, then release DATA.
-   This confirms the sample: a wrong sample leaves the wait unsatisfied
-   and the command times out.
-6. The drive sees DATA released and asserts DATA, releasing CLK.
-7. Wait for DATA asserted, then assert CLK.
-
-**hs_close**: release CLK and DATA. The client sends its quit command
-first, and the drive releases its lines on exit.
-
-Waits poll the lines and service USB between polls. They are bounded only
-by the command timeout. The sample in hs_read step 2 is the only timed
-point. It is a short assembly section, and the checker verifies that the
-sample comes at least 16 clocks after the release.
-
 ## Open and close
 
 Drive side: `drive/proto_x.inc` (`open`, `close`), shared by nybulah's XB
@@ -180,19 +146,18 @@ Drive schedule (drive cycles after the SYNC write; byte i adds i periods):
 
 **xb_read**, per burst of n: both IN banks free; assert go; detect; release
 DATA at `found_clocks` (2); for byte i sample at
-`sample_clocks[k] + i × send_period_clocks` (f = 16: 325 613 901 1093,
-period 1072; f = 8: 165 309 453 549, period 536).
+`sample_clocks[k] + i × send_period_clocks` (325 613 901 1093, period
+1072).
 
 **xb_write**, per burst of n: bytes buffered; assert go; detect; P0 of byte
 0 at `change_clocks[0]` (2); for byte i, P1-P3 at `change_clocks[1..3] +
 i × recv_period_clocks`, P0 of byte i + 1 at `change_clocks[4] + i ×
 period`, and after the last byte release both at `change_clocks[5] + (n-1)
-× period` (f = 16: 2 244 388 532 804 672, period 832; f = 8: 2 116 188 260
-396 336, period 416).
+× period` (2 244 388 532 804 672, period 832).
 
-Smallest slack (read / write): f = 16 5.31 / 2.81 µs; f = 8 2.31 / 1.06 µs.
-With the adapter clock off by `ppm_design` (200 ppm) over a 64-byte burst:
-4.45 / 2.15 µs and 1.88 / 0.73 µs.
+All offsets are at f = 16 (`[derived.xb.f16]`). Smallest slack (read /
+write): 5.31 / 2.81 µs; with the adapter clock off by `ppm_design`
+(200 ppm) over a 64-byte burst, 4.45 / 2.15 µs.
 
 ## SRQ
 
