@@ -182,8 +182,9 @@ pull-ups" when the status's bus lines show ATN, CLK and DATA asserted.
 ### Presence
 
 A device is present if, after iec_talk dev 15, it asserts CLK within
-turnaround_wait_max_us (T_TK max, 100 µs). The host probe reads the status channel to EOI and
-sends UNTALK ([host-api](host-api.md#dos-helpers)).
+`turnaround_wait_max_us` (100 µs, T_TK max). The host probe reads the
+status channel to EOI and sends UNTALK
+([host-api](host-api.md#dos-helpers)).
 
 ## Raw line access
 
@@ -191,7 +192,7 @@ sends UNTALK ([host-api](host-api.md#dos-helpers)).
 |---|---|
 | lines_set mask value | for each line in mask, assert (1) or release (0) the adapter's output. Others unchanged. Outputs stay as set after the command |
 | lines_wait mask value | poll until `(bus & mask) == value`, servicing USB between polls, or `timeout` |
-| release_time line hold_us | assert the line, hold hold_us, release, count clocks until the input reads released (poll ≤ 6 clocks), up to 4096 µs |
+| release_time line hold_us | assert the line, hold hold_us, release, count clocks until the input reads released (a poll every `poll_clocks`, 6), up to 4096 µs |
 | lines (management) | bus lines and adapter outputs, read between timed sections |
 
 Raw ops are refused by the host library unless the adapter was opened with

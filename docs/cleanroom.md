@@ -51,6 +51,27 @@ The agent that drafted this version read only:
 It did not read OpenCBM, xum1541, the fork (`scratch/opencbm-ro`,
 `scratch/fork-files`) or `nybulah/opencbm.py`.
 
+The agent that revised it (stream framing, fact checks, budgets, CI) read
+only:
+
+- nybulah, branch `stack-drives`: `drive/stream.s`, `drive/mfmstream.s`
+  (first 200 lines), `drive/mfm.inc`, the headers of `drive/track.s`,
+  `drive/sense.s` and `drive/proto_x.inc`, `drive/Makefile`, and
+  `nybulah/stream.py`; search hits in `nybulah/simsrq.py` and
+  `drive/monitor.s`. A search for write-protect symbols also showed single
+  lines of `nybulah/r1581.py`, `disk1581.py`, `nibbler.py`,
+  `vicebench.py` and `jitcache.py`; nothing from them was used;
+- the ATmega32U2 datasheet (doc 7799);
+- public documents: the USB 2.0 specification (§7.1.7, Table 7-13,
+  §9.2.6), the C64 Programmer's Reference Guide serial bus timing pages
+  (chapter 6, pages 364-365), the 1541 memory map at sta.c64.org, pages of
+  the 1541 and 1571 service manuals and the 1581 service manual, and
+  pid.codes' pages on VID 1209 and its test PID;
+- the pysayme package (to configure it).
+
+It did not read OpenCBM, xum1541, the fork, `nybulah/opencbm.py` or
+nybulah's `docs/protocol.md`.
+
 ## Implementation side
 
 ### Allowed sources
@@ -69,7 +90,9 @@ It did not read OpenCBM, xum1541, the fork (`scratch/opencbm-ro`,
   for the meaning of the drive's metadata bytes only. Its USB framing is
   superseded by [transports](spec/transports.md#framing-on-usb);
 - vagrant-moses (Apache-2.0) for the FakeAdapter and ROM digests;
-- the USB 2.0 specification, the Commodore IEC bus as public facts,
+- the USB 2.0 specification, the Commodore IEC bus as public facts
+  (including the C64 Programmer's Reference Guide's serial bus timing
+  table), the drives' public memory maps and service manuals,
   python-libusb1 and libusb documentation.
 
 ### Forbidden sources

@@ -45,7 +45,7 @@ Used by XB, SRQ and the stream:
 
 1. The adapter makes sure it can complete the whole burst without
    USB (below), disables interrupts and asserts go.
-2. It polls the SYNC line at most every `poll_clocks` (6): first for
+2. It polls the SYNC line every `poll_clocks` (6): first for
    released, then for asserted. That poll is detection.
 3. If there is no detection within `slice_ms` (20 ms), it releases go and
    keeps polling for `grace_cycles` (21) drive cycles. A drive that read go
