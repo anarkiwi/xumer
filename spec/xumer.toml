@@ -286,25 +286,35 @@ source = "drive/proto_srq.inc, drive/stream.s, drive/mfmstream.s; nybulah/simsrq
 [drive.stream]
 owner = "nybulah"
 keepalive_bound_us = 20000
-atn_check_bound = "256 bytes at the slowest zone-0 cell and 285 rpm"
-source = "drive/stream.s; drive/mfmstream.s ADAPTER_GAP_US; nybulah/simsrq.py STREAM_*"
-
-# In-band stream framing (nybulah/stream.py).
-[stream]
-esc = 0x00
 meta_start = 0x04
-meta_index = 0x08
-meta_end = 0x40
-meta_end_noindex = 0x44
-meta_end_atn = 0x48
+meta_index_1571 = 0x08
 drive_end = [0x40, 0x44, 0x48]
-a_done = 0x80
-a_overrun = 0x84
-a_framing = 0x88
-a_timeout = 0x8C
-a_truncated = 0x90
-in_len_multiple = 32
-in_len_min = 64
+atn_check_bound = "256 bytes at the slowest zone-0 cell and 285 rpm"
+source = "drive/stream.s M_START M_INDEX M_END END_NOINDEX END_ATN; drive/mfmstream.s ADAPTER_GAP_US M_END END_TIMEOUT END_ATN; nybulah/simsrq.py STREAM_*"
+
+# Capture stream framing on USB: 64-byte units; docs/spec/transports.md.
+[stream]
+unit_bytes = 64
+payload_bytes = 56
+bitmap_offset = 56
+bitmap_bytes = 7
+tag_offset = 63
+tag_end = 0xFF
+in_len_multiple = 64
+in_len_min = 128
+
+[stream.end]
+done = 0
+overrun = 1
+framing = 2
+timeout = 3
+truncated = 4
+
+[stream.end_unit]
+status_offset = 0
+payload_count_offset = 4
+meta_count_offset = 8
+units_offset = 12
 
 [trace]
 record_bytes = 4

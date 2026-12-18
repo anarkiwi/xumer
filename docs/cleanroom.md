@@ -65,7 +65,9 @@ It did not read OpenCBM, xum1541, the fork (`scratch/opencbm-ro`,
   `nybulah/simx.py`, `nybulah/simsrq.py`, `nybulah/stream.py`.
   These files mention upstream constant and file names in comments. Treat
   those as pointers you do not follow, and take only the numbers and
-  behaviour stated in the files themselves;
+  behaviour stated in the files themselves. `nybulah/stream.py` is allowed
+  for the meaning of the drive's metadata bytes only. Its USB framing is
+  superseded by [transports](spec/transports.md#framing-on-usb);
 - vagrant-moses (Apache-2.0) for the FakeAdapter and ROM digests;
 - the USB 2.0 specification, the Commodore IEC bus as public facts,
   python-libusb1 and libusb documentation.

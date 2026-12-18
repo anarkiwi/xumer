@@ -271,10 +271,10 @@ SRQ assertion of the burst, release DATA.
 ## SRQ capture stream
 
 Drive side: `drive/stream.s` (1571 at 2 MHz) and `drive/mfmstream.s`
-(1581). Model: `nybulah/simsrq.py` (`srq2_stream`, `UsbIn`). Framing:
-`nybulah/stream.py`. The drive sends every byte it reads from the disk
-through the shift register as it arrives, with no flow control. The
-adapter forwards it to USB. f = 8 only (`clk2` required).
+(1581). Model: `nybulah/simsrq.py` (`srq2_stream`). The USB framing is
+xumer's own ([below](#framing-on-usb)). The drive sends every byte it
+reads from the disk through the shift register as it arrives, with no flow
+control. The adapter forwards it to USB. f = 8 only (`clk2` required).
 
 ### Line behaviour
 
@@ -302,18 +302,60 @@ adapter forwards it to USB. f = 8 only (`clk2` required).
 
 ### Framing on USB
 
-The IN data is a byte stream. Bank hand-offs happen only when a bank is
-full:
+The IN data is a sequence of 64-byte **units** (`[stream]`). Each unit is
+two banks, written in order and handed to USB when full. A unit is either a
+data unit or the terminal unit, which is always the last.
 
-| Wire | USB |
-|---|---|
-| data byte b ≠ 0x00 | b |
-| data byte 0x00 | `ESC 0x00` |
-| metadata byte m (never 0x00) | `ESC m` |
-| end | `ESC code` |
+Data unit:
 
-ESC = 0x00. Metadata values (from the drive code; the host decodes them,
-and the adapter only looks for the ends):
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 56 | payload: drive bytes in arrival order, data and metadata mixed |
+| 56 | 7 | metadata bitmap: bit i (byte 56 + i // 8, bit i % 8, least significant first) is 1 when payload byte i is a metadata byte |
+| 63 | 1 | tag: the number of valid payload bytes, 1-56 |
+
+Every data unit holds 56 valid payload bytes except the last data unit
+before the terminal unit, which may hold fewer. Its unused payload bytes
+and bitmap bits are 0.
+
+Terminal unit (all fields little endian):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | status (`[stream.end]`, below) |
+| 1 | 3 | reserved, 0 |
+| 4 | 4 | payload count: valid payload bytes in all data units |
+| 8 | 4 | metadata count: bitmap bits set in all data units |
+| 12 | 4 | data units sent before this one |
+| 16 | 47 | reserved, 0 |
+| 63 | 1 | tag `stream.tag_end` (0xFF) |
+
+Tags 0 and 57-254 are never sent. A metadata byte's position is the
+number of data bytes before it in the stream.
+
+Terminal status (`[stream.end]`):
+
+| Code | Name | Condition |
+|---|---|---|
+| 0 | done | a drive end metadata byte (`drive.stream.drive_end`: 0x40, 0x44, 0x48) was delivered |
+| 1 | overrun | a byte needed a new bank and both banks were still with USB. That byte is lost |
+| 2 | framing | SRQ still asserted at the framing check. That byte is not delivered |
+| 3 | timeout | no SRQ fall within `stream_gap_us` (20 ms) after a byte |
+| 4 | truncated | a byte needed a new data unit and only the terminal unit's room was left in `in_len`. That byte is not delivered |
+
+On any end the adapter completes the current data unit if it holds any
+payload (unused bytes 0, tag = its count), then sends the terminal unit.
+This tail is not timed: after an overrun it waits for banks with USB
+serviced. `in_len` is a multiple of `stream.in_len_multiple` (64) and at
+least `stream.in_len_min` (128), one data unit and the terminal unit;
+otherwise `bad_request`. The IN data then ends as any IN data does: a ZLP,
+since it is a multiple of 32, unless it is exactly `in_len`. Then the status
+block: code `ok` when the terminal status is done, `stream_end` otherwise;
+detail = the terminal status; count = IN bytes sent, units × 64. If no
+first fall arrives within the command timeout: `timeout`, no units at all.
+
+Metadata values come from the drive code. The host decodes them; the
+adapter only compares metadata bytes with `drive.stream.drive_end`:
 
 | Value | Meaning |
 |---|---|
@@ -322,21 +364,42 @@ and the adapter only looks for the ends):
 | 0x08 | index (1571); 1581 records use 0x0C, 0x14, 0x1C and `%dddddd01` chunks |
 | 0x40 / 0x44 / 0x48 | drive end: done / no index (1571) or command timeout (1581) / ATN seen |
 
-Adapter end codes (`[stream]`):
+#### Decoding
 
-| Code | Name | Condition |
-|---|---|---|
-| 0x80 | done | a drive end metadata byte (0x40, 0x44, 0x48) was forwarded |
-| 0x84 | overrun | a byte needed a new bank and both banks were still with USB |
-| 0x88 | framing | SRQ still asserted at the framing check |
-| 0x8C | timeout | no SRQ fall within 20 ms |
-| 0x90 | truncated | the next unit plus the 2-byte end would exceed in_len |
+The host decodes a stream with whole-array operations and no per-byte
+loop: view the IN data as rows of 64; the last row is the terminal unit
+(tag 0xFF), every other row a data unit (tag 1-56, only the last of them
+below 56). Unpack the seven bitmap bytes of each row into 56 flags, least
+significant bit first. A payload byte is valid when its column is below its
+row's tag. The valid payload bytes in row order are the drive's bytes;
+their flags split them into data and metadata. A metadata byte's position
+is the running count of data flags before it. The terminal unit's counts
+check the result: payload count = sum of tags, metadata count = flags set,
+units = data rows.
 
-If the output ends with an ESC that opened a pair the overrun cut off, the
-end code is that pair's second byte, so the stream always parses. After the
-end the IN data ends with a short packet or ZLP, then the status block:
-`ok` for done, `stream_end` otherwise, with detail = the end code. If no
-first fall arrives within the command timeout: `timeout`, no data.
+#### Design
+
+- **Bitmap, not escapes.** The adapter's work per byte is the same
+  whatever the byte: store it, shift the CLK sample into the bitmap. No
+  byte expands, so every path through the byte loop has one length, which
+  the cycle checker requires ([timing](timing.md#cycle-checker)). MFM data
+  from a 1581 holds long runs of 0x00 that an escape scheme doubles.
+- **Fixed cost.** 8 bytes of every 64 are framing, so the USB rate is 8/7
+  of the drive's: at most 57 143 bytes/s for one byte per 40 cycles at
+  2 MHz, whatever the data.
+- **Trailer, not header.** The endpoint FIFO is written in order, and a
+  unit's bitmap is known only after its last byte. Putting it last lets
+  bytes go to the FIFO as they arrive, with no staging in the 1 KiB of
+  SRAM.
+- **64 bytes.** One unit is both banks (`usb.banks` × `usb.bank_bytes`),
+  the 64-byte burst of the other transports. 56 payload bytes need exactly
+  7 bitmap bytes, which leaves one byte for the tag. The bank hand-off
+  after payload byte 31, and the trailer and hand-off after payload byte
+  55, run between the byte's last sample and its framing check, and the
+  checker verifies them on every path.
+- **Separate terminal unit.** It keeps every unit the same size, ends the
+  stream at a known place (the last row), and carries counts that check
+  the decode.
 
 ### Stop
 
@@ -350,13 +413,15 @@ then sends its ATN end, restores its CIA and port state, and returns to the
 client. The hold is not a timed section, and USB is serviced during it.
 
 The host stops a stream early by ceasing to drain IN: the adapter ends
-with overrun within two bank times and stops the drive. The stream does
+with overrun within two bank times (56 bytes, 1.12 ms at one byte per
+20 µs) and stops the drive. The stream does
 not service control requests while it runs, so abort waits for that end.
 
 ### Host side
 
 The host keeps `stream_inflight` (8) bulk IN transfers of
-`stream_transfer_bytes` queued so the two banks never wait for the host.
-Transfers complete in order. The one that ends with the short packet or ZLP
-ends the stream, the next holds the 16-byte status, and the remaining
-queued transfers are cancelled.
+`stream_transfer_bytes` (a multiple of 64) queued so the two banks never
+wait for the host. Transfers complete in order. The one that ends with the
+ZLP, or reaches `in_len`, ends the stream; its last unit is the terminal
+unit. The next holds the 16-byte status, and the remaining queued transfers
+are cancelled.

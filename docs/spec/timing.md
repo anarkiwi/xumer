@@ -39,7 +39,7 @@ and fails if the stored values differ.
 | ATN hold min | 8624 µs | 256 bytes × 8 cells × 4 µs (zone 0) × 300/285 (slowest speed) = 8623.2 µs, rounded up: the drive checks ATN at least once per 256 bytes |
 | ATN quiet | 1000 µs | 25 byte periods at 2 MHz with SRQ released: the drive's shift register has stopped |
 | ATN hold max | 50 ms | bounds the stop when a drive keeps clocking |
-| bank, burst | 32, 64 bytes | [usb](usb.md#endpoints) |
+| bank, burst, stream unit | 32, 64, 64 bytes | [usb](usb.md#endpoints), [transports](transports.md#framing-on-usb) |
 | ppm_design | 200 | two crystals at ±100 ppm; slack is checked with it over a 64-byte burst |
 | handshake sample | 16 clocks | = R |
 
@@ -135,7 +135,7 @@ and in CI.
 | xb_read_f16 | loop → loop | = on every path, bank hand-off included | `send_period_clocks` |
 | srq_read_f8 | detect → sample0..7; detect → first next-fall poll; fall poll period | =, =, ≤ | `sample_clocks`, `next_start_clocks`, `srq_poll_clocks` |
 | srq_write_f16 | detect → first SRQ assertion; assertion → release; bit period; byte period | = | `first_clocks`, `low_clocks`, `bit_clocks`, `byte_period_clocks` |
-| stream | detect → frame; frame within; fall poll period | =, in, ≤ | `stream_frame_check_clocks`, `stream_fall_poll_clocks` |
+| stream | detect → frame; detect → first fall poll; fall poll period, on every path including bank hand-offs and the unit trailer | in, ≤, ≤ | `stream_frame_check_clocks`, `stream_first_fall_poll_max_clocks`, `stream_fall_poll_clocks` |
 | any | SYNC poll loop period | ≤ | `poll_clocks` |
 | sniff | loop period; event → next sample | ≤ | 12, 40 |
 | hs_read | release → sample | ≥ | `hs_sample_after_release_clocks` |

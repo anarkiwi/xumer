@@ -117,7 +117,7 @@ bytes of OUT data before it sends the status.
 | x_read / x_write | none; flag `clk2` | / bytes | bytes / | | x (x2 with clk2) |
 | xb_read / xb_write | none; flag `clk2` | / bytes | bytes / | bursts run | xb (xb2) |
 | srq_read / srq_write | none; flag `clk2` | / bytes | bytes / | bursts run | srq (srq2) |
-| srq_stream | none; `clk2` required | | escaped stream, in_len a multiple of 32, at least 64 | adapter end code | stream |
+| srq_stream | none; `clk2` required | | 64-byte units, in_len a multiple of 64, at least 128 | terminal status | stream |
 | sniff | duration_ms u32 | | trace records | records sent | trace_sniff |
 
 An op whose capability bit is clear returns `not_supported`. The `trace`

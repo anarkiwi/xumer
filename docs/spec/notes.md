@@ -6,13 +6,15 @@ item names what is uncertain and what this spec does for now.
 
 ## Fact or expression
 
-1. **Stream framing.** The in-band encoding (ESC = 0x00, metadata pairs,
-   end codes 0x80-0x90) is taken from nybulah's `stream.py`, the user's own
-   code. nybulah's model was written to match the forked upstream firmware's
-   stream, so the encoding may first have appeared there. Keeping it lets
-   nybulah's parser run unchanged. If it counts as upstream expression, a
-   new encoding is needed. That is a small change confined to
-   [transports](transports.md#framing-on-usb) and `[stream]`.
+1. **Stream framing.** The capture stream's USB framing is newly designed
+   for xumer: 64-byte units with a metadata bitmap and tag, and a terminal
+   unit ([transports](transports.md#framing-on-usb), `[stream]`). It
+   replaces an escape encoding taken from nybulah's `stream.py`, which had
+   been written to match the forked upstream firmware's stream. What the
+   drive sends, and CLK marking metadata, are unchanged: they come from
+   nybulah's drive code. nybulah's parser (`stream.py`) and its adapter
+   model (`simsrq.py`) change to match. The earlier framing is restorable
+   by reverting the commit that introduced this one.
 2. **Adapter offset formulas.** The centring formulas (sample in the middle
    of each drive window, less rise and poll) come from nybulah's `simx.py`
    and `simsrq.py`. They follow from the drive schedules and stated budgets,

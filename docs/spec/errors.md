@@ -15,7 +15,7 @@
 | 0x08 | sync_lost | SRQ read: the next byte's fall was not seen within its polls |
 | 0x09 | not_identified | bulk command before identify |
 | 0x0A | version | host protocol major differs |
-| 0x0B | stream_end | the stream ended with an adapter code other than done (detail) |
+| 0x0B | stream_end | the stream's terminal status is other than done (detail) |
 | 0x0C | aborted | reserved for the abort reply's state; never in a status block |
 
 Every error status carries `count` (bytes moved) and the bus lines. IN data

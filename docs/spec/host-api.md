@@ -181,9 +181,11 @@ def stream.parse(raw: np.ndarray | bytes) -> StreamResult: ...
 - A failed transfer raises `XumerTimeout` or `TransferError` with
   `.partial` (the bytes moved) and `.status`.
 - `StreamResult`: raw bytes, data bytes (`uint8` array), metadata
-  positions and values, the adapter end code name, and the drive end name.
-  The parser follows [transports](transports.md#framing-on-usb) and is
-  numba-compatible.
+  positions and values, the terminal status name, the terminal unit's
+  counts, and the drive end name. The parser follows
+  [transports](transports.md#decoding): whole-array numpy operations, no
+  per-byte loop. A missing or inconsistent terminal unit raises
+  `ProtocolError`.
 
 ## Safety
 
