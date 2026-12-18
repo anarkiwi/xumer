@@ -11,5 +11,7 @@ Status: specification draft. No code yet.
 - Machine-readable constants (single source of truth): [spec/xumer.toml](spec/xumer.toml)
 - Clean-room process and allowed sources: [docs/cleanroom.md](docs/cleanroom.md)
 - Open questions: [docs/spec/notes.md](docs/spec/notes.md)
+- Spec check: `python tools/speccheck.py`; CI runs it with its tests in
+  Docker (`docker build --target check .`)
 
 License: Apache-2.0.

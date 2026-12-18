@@ -4,7 +4,8 @@
 
 | Check | What it proves | Where |
 |---|---|---|
-| spec generator | `[derived.*]` match the formulas in [timing](timing.md). Generated firmware header and host constants are current | build, CI |
+| spec check | `tools/speccheck.py`: the toml parses, every constant named in docs/spec is a key with the value given there, `[derived.*]` match the formulas in [timing](timing.md), and the layout rules hold. Runs now, in Docker, on every PR | CI |
+| spec generator | generated firmware header and host constants are current | build, CI |
 | cycle checker | every timed section meets its constraints in the linked ELF | firmware build, CI |
 | image size | the application fits 0x0000-0x6FFF. A minimal image is built alongside the full one | firmware build |
 | firmware unit tests | the portable C modules (command parsing, framing, status, stream unit packing, trace record packing) compiled for the host and tested there | CI |
