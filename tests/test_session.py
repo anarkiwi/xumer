@@ -1,0 +1,99 @@
+"""Recording a session and replaying it."""
+
+import json
+
+import pytest
+
+from xumer.adapter import Adapter, make_backend
+from xumer.constants import Op
+from xumer.errors import ProtocolError, ReplayMismatch, XumerTimeout
+from xumer.session import ReplayBackend
+
+
+def record(backend, path, board):
+    with Adapter.open(backend=backend, record=path) as adapter:
+        adapter.command(Op.echo, out=b"\x01\x02", in_len=2)
+        board.faults.add("drop_status")
+        with pytest.raises(XumerTimeout):
+            adapter.command(Op.echo)
+        board.faults.discard("drop_status")
+
+
+def test_record_then_replay(backend, board, tmp_path):
+    path = tmp_path / "s.jsonl"
+    record(backend, path, board)
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    assert lines[0]["format"] == "xumer-session"
+    assert lines[0]["identify"].startswith("58554d52")
+    kinds = [line["kind"] for line in lines[1:]]
+    assert kinds[:2] == ["open", "ctrl_in"]
+    assert "bulk_out" in kinds and lines[-1]["kind"] == "ctrl_in"
+    assert any(line.get("error") == "XumerTimeout" for line in lines[1:])
+    replay = ReplayBackend(path)
+    with Adapter.open(backend=replay, replay=None) as adapter:
+        _, status = adapter.command(Op.echo, out=b"\x01\x02", in_len=2)
+        assert status.name == "not_supported"
+        with pytest.raises(XumerTimeout):
+            adapter.command(Op.echo)
+    assert replay.finished()
+    assert not replay.devices()
+
+
+def test_replay_mismatch(backend, board, tmp_path):
+    path = tmp_path / "s.jsonl"
+    record(backend, path, board)
+    with Adapter.open(replay=path) as adapter:
+        with pytest.raises(ReplayMismatch):
+            adapter.command(Op.bus_reset)
+
+
+def test_replay_rejects_other_files(tmp_path):
+    path = tmp_path / "x.jsonl"
+    path.write_text('{"format": "other"}\n')
+    with pytest.raises(ProtocolError):
+        ReplayBackend(path)
+    path.write_text('{"format": "xumer-session", "version": 9}\n')
+    with pytest.raises(ProtocolError):
+        ReplayBackend(path)
+
+
+def test_unknown_error_names_replay_as_base(tmp_path):
+    path = tmp_path / "x.jsonl"
+    open_line = {
+        "kind": "open",
+        "device": "1209:0001",
+        "request": {"vid": 0x1209, "pid": 1, "bus": 1, "address": 2},
+        "payload": "",
+        "result": "",
+        "product": "xumer ZoomFloppy",
+    }
+    ctrl = {
+        "kind": "ctrl_in",
+        "device": "1209:0001",
+        "request": {
+            "bmRequestType": 0xC0,
+            "bRequest": 0xA0,
+            "wValue": 1,
+            "wIndex": 0,
+            "wLength": 64,
+        },
+        "payload": "",
+        "error": "SystemExit",
+    }
+    path.write_text(
+        "\n".join(
+            json.dumps(x) for x in [{"format": "xumer-session", "version": 1}, open_line, ctrl]
+        )
+    )
+    backend = ReplayBackend(path)
+    with pytest.raises(Exception, match="replayed") as caught:
+        Adapter.open(backend=backend)
+    assert type(caught.value).__name__ == "XumerError"
+
+
+def test_make_backend_closes_what_it_made(backend, tmp_path):
+    usb, close = make_backend(backend, tmp_path / "r.jsonl")
+    assert usb.devices() == backend.devices()
+    close()
+    assert (tmp_path / "r.jsonl").exists()
+    assert not backend.closed

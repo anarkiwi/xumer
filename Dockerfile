@@ -1,14 +1,58 @@
+# syntax=docker/dockerfile:1.10
+
+# AVR toolchain: Alpine's packages, pinned by version and SHA-256.
+FROM alpine:3.25.1@sha256:5cae533270ab7301a6d13ec3c452b0c9e5b5072dd042cd66a03b3d870b7ee0f1 AS avr-toolchain
+COPY firmware/toolchain.sha256 /tmp/toolchain.sha256
+RUN apk add --no-cache make python3 \
+    && mkdir /tmp/apk && cd /tmp/apk \
+    && apk fetch gcc-avr=16.2.0-r0 avr-libc=2.3.1-r1 binutils-avr=2.45.1-r0 \
+    && sha256sum -c /tmp/toolchain.sha256 \
+    && apk add --no-cache /tmp/apk/*.apk \
+    && rm -rf /tmp/apk
+
+# LUFA-210130 (MIT), pinned by commit and archive SHA-256.
+FROM avr-toolchain AS lufa
+ADD --checksum=sha256:a4ce3da15ee73e4938ef171c8dadd4c621207453ff142911821b8a6d63505357 \
+    https://github.com/abcminiuser/lufa/archive/fa2cc3e1c3abab7c971506bd86ca4e28ecc7d288.tar.gz \
+    /tmp/lufa.tar.gz
+RUN mkdir /opt/lufa \
+    && tar xzf /tmp/lufa.tar.gz -C /opt/lufa --strip-components=1 \
+    && rm /tmp/lufa.tar.gz
+
+FROM lufa AS firmware
+WORKDIR /src
+COPY spec spec
+COPY tools/buildinfo.py tools/cyclecheck.py tools/portcheck.py tools/
+COPY firmware firmware
+ARG GIT_COMMIT=
+ARG GIT_DIRTY=0
+RUN make -C firmware BUILD=/out GIT_COMMIT=${GIT_COMMIT} GIT_DIRTY=${GIT_DIRTY}
+
+# `docker build --target firmware-out --output artifacts/firmware .`
+FROM scratch AS firmware-out
+COPY --from=firmware /out/minimal.hex /out/minimal.elf /out/cyclecheck.txt /
+
 FROM python:3.13-slim AS deps
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc git libc6-dev make libusb-1.0-0 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-COPY requirements-dev.txt .
+COPY requirements.txt requirements-dev.txt ./
 RUN pip install -r requirements-dev.txt
 
 FROM deps AS check
 COPY . .
+COPY --from=firmware /out/minimal.hex /out/cyclecheck.txt artifacts/firmware/
+ARG GIT_COMMIT=
 RUN python tools/speccheck.py \
-    && black --check tools tests \
-    && pylint tools tests \
+    && python tools/gen_spec.py --check \
+    && black --check tools tests xumer \
+    && pylint tools tests xumer \
     && pysayme check --behaviour \
+    && clang-format --dry-run --Werror --style=LLVM firmware/src/*.[ch] firmware/test/*.[ch] \
+    && make -C firmware test \
+    && python -m xumer.hexfile artifacts/firmware/minimal.hex --kind minimal \
+        ${GIT_COMMIT:+--build-id $GIT_COMMIT} \
     && pytest

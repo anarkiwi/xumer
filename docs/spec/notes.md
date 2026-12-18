@@ -166,3 +166,65 @@ older protocol, with its reason.
     `atn_quiet_us` before the end byte, the quiet bound must grow.
 34. **Crystal tolerance.** `ppm_design` assumes ±100 ppm for each crystal;
     neither board's crystal is specified in the sources checked.
+
+## Implementer questions
+
+Raised while implementing stage 0. Each states the ambiguity and the reading
+implemented; the specification side decides.
+
+35. **Serial bytes.** Datasheet §23.8.10 calls the serial 10 bytes, while
+    Table 23-6 gives addresses 0x000E to 0x0018, which is 11. The firmware
+    reads the 10 bytes at 0x0E-0x17, high nibble first, as 20 digits.
+36. **Values used in code that are not in the toml.** The firmware version
+    (0.1.0, so bcdDevice 0x0001) is set in the firmware Makefile, and the
+    command timeout range 1 to 3 600 000 ms of the command header table is a
+    code constant on both sides. Should both move into the toml?
+37. **Minimal image status precedence.** Stage 0 says the minimal image
+    answers every bulk command with not_supported; the negotiation rules say
+    not_identified before identify and version on a major mismatch, and the
+    framing rules say bad_request for a malformed header. Implemented, in
+    order: not_identified, version, bad_request, not_supported. Out-of-range
+    timeouts count as malformed; the OUT data is still discarded, with the
+    timeout clamped into range.
+38. **Minimal image and lines.** The lines request reads IEC pins, and the
+    minimal image never touches one, so it answers lines with a STALL. Its
+    status blocks carry 0 as the bus lines.
+39. **Management request lengths.** identify must have wLength 64, abort 8
+    and lines 2, and abort and lines wValue 0; anything else is a STALL.
+    wIndex is ignored.
+40. **Empty IN data.** For in_len > 0 and no IN data, a zero-length packet
+    precedes the status block (0 is a multiple of 32).
+41. **Abort while idle.** The reply has state 0 and tag, op and count 0.
+42. **Atmel DFU details not stated in doc 7618.** Addresses in commands are
+    sent high byte first. Each DNLOAD carries one 256-byte block (two flash
+    pages), as the document gives no transfer size; the 16-byte suffix is
+    zeros. Start uses the jump to address 0 followed by a zero-length DNLOAD;
+    errors on that last request are ignored because the device leaves. The
+    document's §5 says only a chip erase is allowed after connecting; the
+    tool sends start without an erase for start-only, as hardware.md reports
+    that this worked.
+43. **Enumeration guard.** Only SET_CONFIGURATION with a nonzero value
+    disarms it; it stays disarmed for the rest of that run.
+44. **Boot-loop counter.** It lives in memory that start-up does not clear,
+    with a magic byte and a check byte; an invalid record counts as 0. A
+    requested reboot marks the record so its watchdog reset is not counted.
+    When the counter reaches the limit it is reset to 0 before entering the
+    bootloader, so a bootloader start that uses a watchdog reset does not
+    loop.
+45. **Watchdog setting.** The 64 ms of usb.timing is WDP = 1 in Table 10-3
+    (4K cycles; reset at the second time-out). reboot uses WDP = 0 (32 ms).
+46. **enter_dfu status stage.** The firmware waits at most
+    control_service_max_ms for the host to take the status stage, then goes
+    on.
+47. **Session file.** Recording adds an open record (IDs, bus, address,
+    product and serial strings) and a device field per exchange, so a
+    session that moves between application and bootloader replays.
+    Failed exchanges store the exception name under error.
+48. **Exceptions added.** AdapterNotFound, AccessDenied, Stalled (a STALL,
+    a kind of ProtocolError) and DfuError.
+49. **Stage 0 inputs.** The tool takes the v14 hex, the v14 tools to
+    inventory, a command that enters DFU from v14 and a command that exits 0
+    when v14's tools see the adapter. When step 0.2 starts with the adapter
+    not on v14, the tool restores v14 with dfu-programmer first, as in 0.5.
+    0.4 requires 10 s or less for each direction. 0.6 measures from the
+    reboot request to the bootloader's sysfs entry.

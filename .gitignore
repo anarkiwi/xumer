@@ -4,3 +4,6 @@ artifacts/
 __pycache__/
 .pytest_cache/
 .coverage
+firmware/build/
+*.egg-info/
+build/

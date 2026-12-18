@@ -1,14 +1,25 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
 [project]
-name = "xumer-spec-tools"
+name = "xumer"
 version = "0.1.0"
-description = "Checks for the xumer specification"
+description = "Host library and tool for the xumer ZoomFloppy firmware"
 requires-python = ">=3.12"
 license = "Apache-2.0"
+dependencies = ["libusb1>=3.3", "numpy>=2.0", "tqdm>=4.66"]
+
+[project.scripts]
+xumer = "xumer.cli:main_exit"
+
+[tool.setuptools]
+packages = ["xumer"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
-addopts = "-n auto --cov=tools --cov-report=term-missing --cov-fail-under=85"
+addopts = "-n auto --cov=tools --cov=xumer --cov-report=term-missing --cov-fail-under=85"
 
 [tool.pylint.main]
 py-version = "3.12"
@@ -20,9 +31,17 @@ disable = ["missing-function-docstring"]
 [tool.pylint.format]
 max-line-length = 100
 
+[tool.pylint.design]
+max-args = 8
+max-positional-arguments = 8
+max-attributes = 16
+max-returns = 10
+max-locals = 25
+min-public-methods = 1
+
 [tool.black]
 line-length = 100
 
 [tool.pysayme]
-roots = ["tools", "tests"]
-dists = ["pytest"]
+roots = ["tools", "tests", "xumer"]
+dists = ["pytest", "numpy", "tqdm", "libusb1"]
