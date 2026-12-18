@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.GIT_COMMIT }}
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Firmware, spec and generator checks, lint, firmware and host tests
         uses: docker/build-push-action@v6
         with:
