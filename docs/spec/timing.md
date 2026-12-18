@@ -43,7 +43,6 @@ the value is stated.
 | ATN hold max | 29 624 µs | hold min + stream gap + quiet: a drive still clocking after that has gone longer than its own keepalive bound without obeying ATN, and holding longer cannot help |
 | bank, burst, stream unit | 32, 64, 64 bytes | [usb](usb.md#endpoints), [transports](transports.md#framing-on-usb) |
 | ppm_design | 200 | two crystals, the drive's and the adapter's, each assumed within ±100 ppm; slack is checked with it over a 64-byte burst |
-| handshake sample | 16 clocks | = R |
 
 ### USB and watchdog timing (`[usb.timing]`)
 
@@ -87,7 +86,8 @@ true edge. Each offset is centred in its window. Slack values are rounded to
 
 ### XB (per burst)
 
-In integer clocks (floor division), w = (14, 26, 50, 62, 74), q = (12, 20,
+XB runs on the 1541 only, at 1 MHz, so only f = 16 is derived
+(`[derived.xb.f16]`). The formulas hold for any f. In integer clocks (floor division), w = (14, 26, 50, 62, 74), q = (12, 20,
 30, 38), periods 67 (send) and 52 (receive); byte i adds i periods × f:
 
 - sample k = ((w_k + w_k+1) f + R - P) // 2
@@ -123,8 +123,8 @@ drive Hz / period, before per-burst overhead:
 
 | Path | Period (cycles) | 1 MHz | 2 MHz |
 |---|---|---|---|
-| XB read | 67 | 14 925 | 29 851 |
-| XB write | 52 | 19 231 | 38 462 |
+| XB read | 67 | 14 925 | not used |
+| XB write | 52 | 19 231 | not used |
 | SRQ read | 40 | 25 000 | 50 000 |
 | SRQ write | byte period / f | 24 096 | 40 000 |
 
@@ -171,7 +171,7 @@ period and lets an edge become visible S (`sync_clocks`) after it occurs.
 | Event | Clock |
 |---|---|
 | go (DATA) released | `found_clocks` (2) |
-| byte i, sample k (k = 0..3) | `derived.xb.fN.sample_clocks[k]` + i × `send_period_clocks` |
+| byte i, sample k (k = 0..3) | `derived.xb.f16.sample_clocks[k]` + i × `send_period_clocks` |
 | bank hand-off | between byte 31's last sample and byte 32's first, at a fixed clock; no bus access |
 | end | the last byte's last sample |
 
@@ -221,13 +221,6 @@ firmware puts it at the start of the window, and the tables use that.
 | after a sample that saw a change | the EDGE record is written and the next sample follows at `sniff_after_event_max_clocks` (40) |
 | timer overflow (every 65 536 clocks) | a TIME record, written within the same 40-clock path; the next sample follows at 40 |
 
-### Handshake read sample
-
-| Event | Clock |
-|---|---|
-| CLK released | 0 |
-| CLK sampled | `hs_sample_after_release_clocks` (16) |
-
 Standard IEC is not in this set: its waits are bounded by the `[iec]`
 values with the hardware timer, and a simulator takes those values.
 
@@ -251,15 +244,14 @@ and in CI.
 
 | Section | From → to | Relation | Value |
 |---|---|---|---|
-| xb_write_f8 | detect → change0..5 (byte 0) | = | `derived.xb.f8.change_clocks` |
-| xb_read_f16 | detect → sample0..3 (byte 0) | = | `derived.xb.f16.sample_clocks` |
-| xb_read_f16 | loop → loop | = on every path, bank hand-off included | `send_period_clocks` |
+| xb_write | detect → change0..5 (byte 0) | = | `derived.xb.f16.change_clocks` |
+| xb_read | detect → sample0..3 (byte 0) | = | `derived.xb.f16.sample_clocks` |
+| xb_read | loop → loop | = on every path, bank hand-off included | `send_period_clocks` |
 | srq_read_f8 | detect → sample0..7; detect → first next-fall poll; fall poll period | =, =, = | `sample_clocks`, `next_start_clocks`, `srq_poll_clocks` |
 | srq_write_f16 | detect → first SRQ assertion; assertion → release; bit period; byte period | = | `first_clocks`, `low_clocks`, `bit_clocks`, `byte_period_clocks` |
 | stream | detect → frame; detect → first fall poll; fall poll period, on every path including bank hand-offs and the unit trailer | =, =, = | `stream_frame_check_clocks[0]`, `stream_first_fall_poll_max_clocks`, `stream_fall_poll_clocks` |
 | any | SYNC poll loop period, slice count included | = | `poll_clocks` |
 | sniff | loop period; event or overflow → next sample | =, = | `sniff_sample_max_clocks`, `sniff_after_event_max_clocks` |
-| hs_read | release → sample | = | `hs_sample_after_release_clocks` |
 | iec | ready seen → CLK asserted; 8th bit → frame ack; EOI ack → CLK | ≤ (in clocks) | `[iec]` maxima × 16 |
 
 ### Rules

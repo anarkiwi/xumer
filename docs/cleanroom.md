@@ -72,6 +72,28 @@ only:
 It did not read OpenCBM, xum1541, the fork, `nybulah/opencbm.py` or
 nybulah's `docs/protocol.md`.
 
+The agent that made the latest-transport-only revision (handshake and
+2 MHz XB removed, implementer questions 35-50 answered, stage 0 results
+and the guard steps recorded) read only:
+
+- this repository at main 839a6fe: `docs/`, `spec/xumer.toml`,
+  `tools/speccheck.py`, `tools/gen_spec.py`, the `Dockerfile`, the CI
+  workflow, and the implementation files needed to keep CI green and to
+  check the questions' wording (`firmware/Makefile`,
+  `firmware/test/test_command.c`, `xumer/errors.py`, `xumer/adapter.py`,
+  `xumer/verify.py`, test files by search);
+- nybulah, branch `stack-drives`: the file list of `drive/` and
+  `drive/Makefile` (which monitors are built for which drive);
+- the ATmega32U2 datasheet (doc 7799): §23.8.10 and Table 23-6 (serial
+  number), §10.5 and Tables 10-1 and 10-3 (watchdog);
+- the stage 0 hardware results reported by the user.
+
+It did not read OpenCBM, xum1541, the fork or `nybulah/opencbm.py`. To keep
+CI green after the toml change it regenerated `firmware/gen/xumer_spec.h`
+and `xumer/spec.py` with `tools/gen_spec.py`, and replaced the list of op
+numbers in `firmware/test/test_command.c` with the toml's new numbers; it
+wrote no other implementation code.
+
 ## Implementation side
 
 ### Allowed sources

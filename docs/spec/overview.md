@@ -30,7 +30,7 @@ toml, or that disagrees with it, is a build failure.
 | USB | identity, endpoints, framing, status, negotiation, management, bootloader entry | [usb](usb.md) |
 | IEC | standard serial bus as controller: LISTEN, TALK, UNLISTEN, UNTALK, OPEN, CLOSE, byte I/O with EOI, bus reset | [iec](iec.md) |
 | Raw lines | set, release, poll, wait with timeout, release-time measurement | [iec](iec.md#raw-line-access) |
-| Transports | handshake, XB, SRQ read and write, SRQ capture stream | [transports](transports.md) |
+| Transports | XB (1541), SRQ read and write and the SRQ capture stream (1571, 1581); one transport per drive | [transports](transports.md#one-transport-per-drive) |
 | Trace | active trace of the adapter's own transactions; passive sniff | [trace](trace.md) |
 | Timing | budgets, derivations, the cycle checker | [timing](timing.md) |
 | Errors | timeouts, abort, watchdog, recovery | [errors](errors.md) |
@@ -40,12 +40,28 @@ toml, or that disagrees with it, is a build failure.
 | Verification | checks without hardware; staged hardware checklist | [verification](verification.md) |
 | Notes | fact-versus-expression questions and open items | [notes](notes.md) |
 
+## One protocol, latest transports only
+
+There is one protocol version. Host and device either match exactly or the
+host refuses ([usb](usb.md#negotiation)); there are no compatibility
+layers. Each drive gets only the latest transport its client uses, on top
+of standard IEC and raw line access, which serve all three:
+
+| Drive | Transport |
+|---|---|
+| 1541 | XB |
+| 1571 | SRQ and the SRQ capture stream |
+| 1581 | SRQ and the SRQ capture stream |
+
+What was dropped and why: [transports](transports.md#one-transport-per-drive).
+
 ## Out of scope
 
 - Any OpenCBM compatibility: no OpenCBM plugin, no OpenCBM USB layout,
   request numbers or capability values.
-- Parallel cables, nibbler transfers, tape, IEEE-488, and the ATN-strobed
-  two-wire drive protocol (nybulah's `s2`).
+- Parallel cables, nibbler transfers, tape, IEEE-488, the ATN-strobed
+  two-wire drive protocol (nybulah's `s2`), the self-clocked handshake
+  transport (nybulah's `s1`) and the per-byte X transport.
 - Non-Linux hosts and Python below 3.12.
 - Boards other than the ZoomFloppy. The `board` field of identify leaves
   room for more.

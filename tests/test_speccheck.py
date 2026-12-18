@@ -76,7 +76,7 @@ def test_drive_schedule_change_moves_derived_offsets(tree):
     edit(tree / "spec" / "xumer.toml", "send_cycles = [14, 26,", "send_cycles = [15, 26,")
     failures = speccheck.run(tree)
     assert any("[derived.xb.f16] sample_clocks" in f for f in failures)
-    assert any("[derived.xb.f8] sample_clocks" in f for f in failures)
+    assert not any("[derived.srq." in f for f in failures)
 
 
 def test_layout_rule_is_reported(tree):

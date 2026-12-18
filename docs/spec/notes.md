@@ -38,9 +38,8 @@ item names what is uncertain and what this spec does for now.
    table of the C64 Programmer's Reference Guide (chapter 6, page 365, in a
    public transcription). The draft had all values right; it lacked T_H
    and T_DC, and described note 4 loosely. Both are fixed.
-7. **Handshake naming.** nybulah calls the self-clocked transport `s1`;
-   xumer calls it handshake. Its line behaviour is described from
-   `drive/proto_s1.inc` alone.
+7. **Handshake naming.** Withdrawn: the self-clocked transport (nybulah's
+   `s1`) is no longer part of xumer ([item 51](#design-decisions)).
 
 ## Discrepancies found in the sources
 
@@ -151,6 +150,30 @@ older protocol, with its reason.
     ([timing](timing.md#budgets)).
 30. **Stream framing**: 64-byte units with bitmap, sequence and count, and
     a terminal unit ([transports](transports.md#design)).
+51. **Latest transport per drive only.** The user's rule: each drive needs
+    only its latest protocol. The self-clocked handshake transport is
+    dropped completely: its four ops, capability bit, sample budget, loop
+    table, checker row, host class, FakeAdapter and verification steps,
+    and the held-CLK session state with its `bus_busy` case. The 1541
+    keeps XB; the 1571 and 1581 keep SRQ and the capture stream; IEC and
+    raw access serve all three
+    ([transports](transports.md#one-transport-per-drive)).
+52. **XB at 1 MHz only.** XB serves only the 1541, which runs only at
+    1 MHz, so the 2 MHz XB schedule (`xb2`, the f = 8 derived table, its
+    timed code and checker rows) has no user and is removed. `clk2` on an
+    XB op gets `not_supported`. The protocol stays drive-agnostic: no op
+    names a drive model, and the f = 8 table can be derived again from the
+    same formulas if a 2 MHz XB user ever appears.
+53. **One SRQ capability bit.** `srq` covers SRQ at both clocks, since the
+    1571 needs both; `srq2` is gone. Capability bits and ops are numbered
+    densely again: caps 0-10; ops by group, 0x0_ general, 0x1_ raw,
+    0x2_ IEC, 0x3_ open, close and XB, 0x4_ SRQ and stream, 0x5_ trace.
+    Status codes did not change.
+54. **One protocol version.** Negotiation only refuses a mismatch: major
+    or minor, any difference gets `version` and the host refuses
+    ([usb](usb.md#negotiation)). The version stays 0.1: no image with bus
+    code exists yet, and the minimal image already conforms (its
+    management requests and identify block are unchanged).
 
 ## Open from the review
 
@@ -170,15 +193,21 @@ older protocol, with its reason.
 ## Implementer questions
 
 Raised while implementing stage 0. Each states the ambiguity and the reading
-implemented; the specification side decides.
+implemented; the specification side decides. All are resolved; each ends
+with the decision and where the answer now lives.
 
 35. **Serial bytes.** Datasheet §23.8.10 calls the serial 10 bytes, while
     Table 23-6 gives addresses 0x000E to 0x0018, which is 11. The firmware
     reads the 10 bytes at 0x0E-0x17, high nibble first, as 20 digits.
+    **Resolved: confirmed.** The text's 10 bytes decide; 0x0E-0x17,
+    ascending, high nibble first ([usb](usb.md#serial-number)).
 36. **Values used in code that are not in the toml.** The firmware version
     (0.1.0, so bcdDevice 0x0001) is set in the firmware Makefile, and the
     command timeout range 1 to 3 600 000 ms of the command header table is a
     code constant on both sides. Should both move into the toml?
+    **Resolved: both move.** `firmware.version` and `usb.timeout_min_ms`,
+    `usb.timeout_max_ms` are in the toml; the Makefile and both sides'
+    code constants must take them from there ([usb](usb.md#command)).
 37. **Minimal image status precedence.** Stage 0 says the minimal image
     answers every bulk command with not_supported; the negotiation rules say
     not_identified before identify and version on a major mismatch, and the
@@ -186,15 +215,21 @@ implemented; the specification side decides.
     order: not_identified, version, bad_request, not_supported. Out-of-range
     timeouts count as malformed; the OUT data is still discarded, with the
     timeout clamped into range.
+    **Resolved: confirmed** ([usb](usb.md#response)).
 38. **Minimal image and lines.** The lines request reads IEC pins, and the
     minimal image never touches one, so it answers lines with a STALL. Its
     status blocks carry 0 as the bus lines.
+    **Resolved: confirmed** ([usb](usb.md#management-requests)).
 39. **Management request lengths.** identify must have wLength 64, abort 8
     and lines 2, and abort and lines wValue 0; anything else is a STALL.
     wIndex is ignored.
+    **Resolved: confirmed**, with reboot and enter_dfu requiring
+    wLength 0 ([usb](usb.md#management-requests)).
 40. **Empty IN data.** For in_len > 0 and no IN data, a zero-length packet
     precedes the status block (0 is a multiple of 32).
+    **Resolved: confirmed** ([usb](usb.md#response)).
 41. **Abort while idle.** The reply has state 0 and tag, op and count 0.
+    **Resolved: confirmed** ([usb](usb.md#abort)).
 42. **Atmel DFU details not stated in doc 7618.** Addresses in commands are
     sent high byte first. Each DNLOAD carries one 256-byte block (two flash
     pages), as the document gives no transfer size; the 16-byte suffix is
@@ -203,31 +238,43 @@ implemented; the specification side decides.
     document's §5 says only a chip erase is allowed after connecting; the
     tool sends start without an erase for start-only, as hardware.md reports
     that this worked.
+    **Resolved: confirmed by hardware.** Stage 0 flashed and started the
+    image this way ([hardware](hardware.md#dfu-details-proven-on-hardware)).
 43. **Enumeration guard.** Only SET_CONFIGURATION with a nonzero value
     disarms it; it stays disarmed for the rest of that run.
+    **Resolved: confirmed** ([usb](usb.md#guarded-boot)).
 44. **Boot-loop counter.** It lives in memory that start-up does not clear,
     with a magic byte and a check byte; an invalid record counts as 0. A
     requested reboot marks the record so its watchdog reset is not counted.
     When the counter reaches the limit it is reset to 0 before entering the
     bootloader, so a bootloader start that uses a watchdog reset does not
     loop.
+    **Resolved: confirmed** ([usb](usb.md#boot-loop-guard)).
 45. **Watchdog setting.** The 64 ms of usb.timing is WDP = 1 in Table 10-3
     (4K cycles; reset at the second time-out). reboot uses WDP = 0 (32 ms).
+    **Resolved: confirmed.** On this part the reset comes at the second
+    time-out, the reset column of Table 10-3 ([usb](usb.md#reboot)).
 46. **enter_dfu status stage.** The firmware waits at most
     control_service_max_ms for the host to take the status stage, then goes
     on.
+    **Resolved: confirmed** ([usb](usb.md#bootloader-entry), step 2).
 47. **Session file.** Recording adds an open record (IDs, bus, address,
     product and serial strings) and a device field per exchange, so a
     session that moves between application and bootloader replays.
     Failed exchanges store the exception name under error.
+    **Resolved: confirmed** ([host-api](host-api.md#record-and-replay)).
 48. **Exceptions added.** AdapterNotFound, AccessDenied, Stalled (a STALL,
     a kind of ProtocolError) and DfuError.
+    **Resolved: confirmed** ([host-api](host-api.md#errors)).
 49. **Stage 0 inputs.** The tool takes the v14 hex, the v14 tools to
     inventory, a command that enters DFU from v14 and a command that exits 0
     when v14's tools see the adapter. When step 0.2 starts with the adapter
     not on v14, the tool restores v14 with dfu-programmer first, as in 0.5.
     0.4 requires 10 s or less for each direction. 0.6 measures from the
     reboot request to the bootloader's sysfs entry.
+    **Resolved: confirmed.** Step 0.6 is now the port-disable method,
+    measured to the bootloader's appearance after the port is enabled
+    ([verification](verification.md#step-06-guarded-boot)).
 50. **Device waits without udev (found at stage 0).** In a container
     without udev, a libusb context never adds devices that appear after it
     was created, so the tool's waits for 03eb:2ff0 and 1209:0001 timed out
@@ -235,3 +282,5 @@ implemented; the specification side decides.
     now uses a new libusb context for every scan and every open, and does
     not rely on hotplug events. Should the spec say that discovery must not
     depend on udev or hotplug?
+    **Resolved: yes, a requirement**
+    ([usb](usb.md#discovery-without-udev), [host-api](host-api.md#adapter)).

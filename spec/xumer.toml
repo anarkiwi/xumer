@@ -12,9 +12,15 @@
 version = "0.1.0"
 status = "draft"
 
+# One protocol version: host and device must match exactly
+# (docs/spec/usb.md#negotiation).
 [protocol]
 major = 0
 minor = 1
+
+# Firmware release; bcdDevice is its major.minor in BCD.
+[firmware]
+version = "0.1.0"
 
 [board]
 id = 1
@@ -51,6 +57,8 @@ abort_reply_bytes = 8
 command_magic = 0x4358
 status_magic = 0x5358
 identify_magic = "XUMR"
+timeout_min_ms = 1
+timeout_max_ms = 3600000
 
 [usb.requests]
 identify = 0xA0
@@ -65,6 +73,8 @@ dfu_magic = 0x4446
 control_service_max_ms = 25
 service_pass_max_ms = 4
 enumeration_guard_ms = 20000
+enumeration_guard_slack_ms = 5000
+enumeration_guard_control_ms = 10000
 detach_hold_ms = 1
 bootloop_limit = 2
 watchdog_ms = 64
@@ -72,6 +82,8 @@ watchdog_ms = 64
 [image_kind]
 minimal = 0
 full = 1
+guard_no_disarm = 2
+guard_no_usb = 3
 
 [caps]
 dfu_entry = 0
@@ -79,15 +91,12 @@ echo = 1
 bus_reset = 2
 raw = 3
 iec = 4
-handshake = 5
-xb = 6
-xb2 = 7
-srq = 8
-srq2 = 9
-stream = 10
-trace_active = 11
-trace_sniff = 12
-release_time = 13
+xb = 5
+srq = 6
+stream = 7
+trace_active = 8
+trace_sniff = 9
+release_time = 10
 minimal_image = ["dfu_entry"]
 
 [ops]
@@ -105,18 +114,14 @@ iec_close = 0x25
 iec_write = 0x26
 iec_read = 0x27
 iec_atn = 0x28
-hs_open = 0x30
-hs_close = 0x31
-hs_write = 0x32
-hs_read = 0x33
-fast_open = 0x40
-fast_close = 0x41
-xb_read = 0x42
-xb_write = 0x43
-srq_read = 0x50
-srq_write = 0x51
-srq_stream = 0x52
-sniff = 0x60
+fast_open = 0x30
+fast_close = 0x31
+xb_read = 0x32
+xb_write = 0x33
+srq_read = 0x40
+srq_write = 0x41
+srq_stream = 0x42
+sniff = 0x50
 
 [flags]
 clk2 = 0
@@ -192,7 +197,6 @@ atn_quiet_us = 1000
 atn_hold_max_us = 29624
 burst_bytes = 64
 ppm_design = 200
-hs_sample_after_release_clocks = 16
 
 [iec]
 reset_hold_ms = 100
@@ -345,7 +349,8 @@ progress_interval_s = 0.5
 
 # Derived adapter offsets: the generator recomputes these from the sections
 # above with the formulas in docs/spec/timing.md and fails on any mismatch.
-# f is adapter clocks per drive cycle: 16 at 1 MHz, 8 at 2 MHz.
+# f is adapter clocks per drive cycle: 16 at 1 MHz, 8 at 2 MHz. XB runs on
+# the 1541 only, so it has no f = 8 table.
 [derived.xb.f16]
 sample_clocks = [325, 613, 901, 1093]
 change_clocks = [2, 244, 388, 532, 804, 672]
@@ -353,14 +358,6 @@ send_period_clocks = 1072
 recv_period_clocks = 832
 min_slack_us = [5.312, 2.812]
 min_slack_200ppm_us = [4.455, 2.149]
-
-[derived.xb.f8]
-sample_clocks = [165, 309, 453, 549]
-change_clocks = [2, 116, 188, 260, 396, 336]
-send_period_clocks = 536
-recv_period_clocks = 416
-min_slack_us = [2.312, 1.062]
-min_slack_200ppm_us = [1.884, 0.731]
 
 [derived.srq.f16]
 sample_clocks = [37, 101, 165, 229, 293, 357, 421, 485]

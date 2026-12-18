@@ -14,7 +14,7 @@ constants come from a module generated from `spec/xumer.toml`.
 | adapter | `Adapter`, `Identity`, `Caps`, `Lines`, `Trace` |
 | IEC | `Iec` (bus ops) |
 | DOS | `Dos` (drives, files, sectors, memory, execution) |
-| transports | `Handshake`, `XB`, `Srq`, `stream` |
+| transports | `XB`, `Srq`, `stream` |
 | support | `FakeAdapter`, record and replay, errors |
 
 ## Adapter
@@ -51,8 +51,7 @@ class Adapter:
 
     iec: Iec
     dos: Dos
-    handshake: Handshake
-    def xb(self, clock: int = 1) -> XB: ...
+    def xb(self) -> XB: ...                      # 1 MHz only
     def srq(self, clock: int = 1) -> Srq: ...
     def srq_stream(self, max_bytes: int, *, timeout: float,
                    progress: Progress | None = None) -> StreamResult: ...
@@ -60,17 +59,21 @@ class Adapter:
 
 - `open` considers only devices that match the ID and product string
   ([usb](usb.md#identifying-the-device)), selects one by USB serial (or
-  the only one), claims the interface, sends identify with the library's protocol version, refuses a
-  protocol major mismatch (`NotSupported`, with the device's identity
-  attached so the tool can still flash) and warns on a spec digest
-  mismatch. If no application is present but a 03eb:2ff0 bootloader is,
-  it raises `InBootloader`.
+  the only one), claims the interface, sends identify with the library's protocol version, refuses
+  any protocol version mismatch, major or minor (`NotSupported`, with the
+  device's identity attached so the tool can still flash) and warns on a
+  spec digest mismatch. If no application is present but a 03eb:2ff0
+  bootloader is, it raises `InBootloader`; if neither is, it raises
+  `AdapterNotFound`.
+- Discovery rescans the bus for each scan and each open, and never relies
+  on udev or hotplug events ([usb](usb.md#discovery-without-udev)). The
+  same holds for every wait for a device in `flash` and `verify`.
 - `Identity`: protocol (major, minor), firmware (major, minor, patch),
   image kind, board, clock, build id (hex), spec digest, serial,
   dirty flag, reset cause.
 - `Lines`: `enum.IntFlag` ATN, CLK, DATA, SRQ, RESET (1 = asserted).
-- `close` aborts a running command, ends a handshake session, releases
-  every line and releases the interface.
+- `close` aborts a running command, releases every line and releases the
+  interface.
 - One process owns an adapter at a time. A claimed interface raises
   `Busy`.
 - Each method that needs a capability raises `NotSupported` if the bit is
@@ -174,12 +177,6 @@ class Dos:
 ## Transports
 
 ```python
-class Handshake:
-    def open(self, *, timeout: float) -> None: ...
-    def read(self, n: int, *, timeout: float) -> bytes: ...
-    def write(self, data: bytes, *, timeout: float) -> None: ...
-    def close(self) -> None: ...
-
 class XB:           # also Srq, same shape; both split into 64-byte bursts
     def open(self, *, timeout: float) -> None: ...       # fast_open
     def close(self, *, timeout: float) -> None: ...      # fast_close
@@ -251,6 +248,10 @@ Disk-changing operations are refused with `SafetyRefused` (a
 | `InBootloader` | `XumerError` | only 03eb:2ff0 found |
 | `Busy` | `XumerError` | interface claimed elsewhere |
 | `ProtocolError` | `XumerError` | bad magic, tag mismatch, malformed reply |
+| `Stalled` | `ProtocolError` | the device answered a request with a STALL |
+| `AdapterNotFound` | `XumerError`, `LookupError` | no xumer adapter and no bootloader found, or several adapters and no `serial` |
+| `AccessDenied` | `XumerError`, `PermissionError` | the device exists but the process may not open it (no udev rule or permission) |
+| `DfuError` | `XumerError` | the DFU bootloader reported an error status, or a flash step failed |
 | `ReplayMismatch` | `XumerError` | replay saw a request that differs from the recording |
 
 ## Record and replay
@@ -260,10 +261,15 @@ Disk-changing operations are refused with `SafetyRefused` (a
 
 - Format: JSON lines. The first line is a header: format name
   `xumer-session`, format version 1, library version, spec digest, the
-  identify block (hex), and the start time. Then one line per exchange:
-  monotonic time offset (s), kind (`ctrl_in`, `ctrl_out`, `bulk_out`,
-  `bulk_in`), request fields (bRequest, wValue, wIndex, wLength, or
-  endpoint and length), payload (hex), and result (bytes or error name).
+  identify block (hex), and the start time. An open record follows each
+  time a device is opened: VID, PID, bus, address, product and serial
+  strings. Then one line per exchange: monotonic time offset (s), the
+  device it went to (application or bootloader, from the last open
+  record), kind (`ctrl_in`, `ctrl_out`, `bulk_out`, `bulk_in`), request
+  fields (bRequest, wValue, wIndex, wLength, or endpoint and length),
+  payload (hex), and either the result bytes or, for a failed exchange,
+  the exception name under `error`. A session that moves between the
+  application and the bootloader (a flash) therefore replays.
 - Replay matches each request against the next recorded one (kind,
   request fields, OUT payload). Any difference raises `ReplayMismatch`.
   Timing is not reproduced.
@@ -281,8 +287,8 @@ hardware. Contract:
    identity and capability set.
 2. **Bus**: vagrant-moses drives on one simulated IEC bus, with the
    adapter's outputs and inputs as in [iec](iec.md#lines). Standard IEC,
-   raw ops, bus_reset and the handshake run against the drives at line
-   level, with the timing minima of [iec](iec.md).
+   raw ops and bus_reset run against the drives at line level, with the
+   timing minima of [iec](iec.md).
 3. **Timed transports** (XB, SRQ, stream) are served by pluggable models
    registered per op. Without a model, the matching capability bits are
    clear. nybulah's adapter models are expected to move to vagrant-moses

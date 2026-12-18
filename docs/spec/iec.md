@@ -200,11 +200,7 @@ Raw ops are refused by the host library unless the adapter was opened with
 
 ## Held lines between commands
 
-Two cases leave an adapter output asserted after a command: lines_set, and
-an open handshake session, where the adapter holds CLK
-([transports](transports.md#handshake)). Every other command starts by
-releasing raw assertions, so it never inherits a leftover raw line. While a
-handshake session is open, only hs ops, lines_set, lines_wait and the
-management requests are accepted; any other op gets `bus_busy`. abort,
-reboot, enter_dfu and a watchdog reset end the session and release
+Only lines_set leaves an adapter output asserted after a command. Every
+other command starts by releasing raw assertions, so it never inherits a
+leftover raw line. abort, reboot, enter_dfu and a watchdog reset release
 everything.

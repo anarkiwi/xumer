@@ -11,10 +11,20 @@ All multi-byte fields are little endian. Codes and sizes are in
 | speed | full speed (12 Mbit/s), bcdUSB 2.00 |
 | VID:PID | 1209:0001 (`usb.vid`, `usb.pid`): pid.codes' testing ID, see below |
 | device class | 0 (per interface) |
-| bcdDevice | firmware major.minor |
-| strings | manufacturer `xumer`, product `xumer ZoomFloppy`, serial = the 10-byte unique serial from the signature row (bytes 0x0E-0x18, datasheet §23.8.10) as 20 upper-case hex digits |
+| bcdDevice | firmware major.minor in BCD (`firmware.version` 0.1.0 gives 0x0001) |
+| strings | manufacturer `xumer`, product `xumer ZoomFloppy`, serial = the 10-byte unique serial from the signature row as 20 upper-case hex digits ([serial](#serial-number)) |
 | configurations | one; bus powered, 100 mA |
 | interface | one, class 0xFF, subclass 0, protocol 0 |
+
+### Serial number
+
+The datasheet's text (§23.8.10) gives the unique serial number as 10 bytes,
+twice; its signature row table (Table 23-6) gives the range "from 0x000E
+to 0x0018", which would be 11 addresses if both ends were included. The
+text's count decides: the serial is the 10 bytes at signature row
+addresses 0x0E to 0x17, and 0x18 is not read. The string is those bytes in
+ascending address order, each as two upper-case hex digits, high nibble
+first: 20 characters.
 
 ### The ID is not allocated
 
@@ -44,7 +54,18 @@ A device that fails 2 is skipped without any request. One that fails 3 is
 reported as "not xumer" and left alone.
 
 The host tool installs a udev rule for this ID and for the DFU bootloader
-(03eb:2ff0) ([tool](tool.md#udev)).
+(03eb:2ff0) ([tool](tool.md#udev)). The rule only grants access.
+
+### Discovery without udev
+
+Discovery and every wait for a device to appear (the application, or the
+bootloader) must work without udev and without hotplug events, for
+example in a container with no udev. Each scan must see the bus as it is
+at that moment. Found at stage 0: in such an environment a libusb context
+never reports devices that arrived after the context was created, so a
+scan that reused one context missed both 03eb:2ff0 and 1209:0001 although
+each was back within milliseconds. A scan therefore enumerates through a
+context created for that scan, and opening a device does the same.
 
 ## Endpoints
 
@@ -100,7 +121,7 @@ a short packet):
 | 7 | 1 | reserved, 0 |
 | 8 | 4 | out_len: bytes of OUT data that follow |
 | 12 | 4 | in_len: most bytes of IN data the host will accept |
-| 16 | 4 | timeout_ms, 1-3 600 000. The command ends with `timeout` when it runs out |
+| 16 | 4 | timeout_ms, `usb.timeout_min_ms` to `usb.timeout_max_ms` (1 to 3 600 000). The command ends with `timeout` when it runs out |
 | 20 | plen | params, per op below |
 
 OUT data follows as separate packets, starting on a packet boundary; the
@@ -110,7 +131,9 @@ device knows its length, so no terminating short packet is required.
 
 IN data: at most `in_len` bytes. If fewer are sent, the data ends with a
 short packet, or a zero-length packet when the count is a multiple of 32.
-Exactly `in_len` bytes end without a terminator.
+Exactly `in_len` bytes end without a terminator. With `in_len` > 0 and no
+IN data at all, a zero-length packet precedes the status block (0 is a
+multiple of 32).
 
 Then the status block, always its own 16-byte packet:
 
@@ -128,8 +151,13 @@ Then the status block, always its own 16-byte packet:
 On any code other than `ok`, `count` still reports the bytes moved and the
 IN data so far is delivered before the status. A malformed header (bad
 magic, plen > 8, unknown op, out_len and in_len both nonzero where the op
-allows only one) gets `bad_request`. The device then discards `out_len`
-bytes of OUT data before it sends the status.
+allows only one, timeout_ms outside its range) gets `bad_request`. The
+device then discards `out_len` bytes of OUT data before it sends the
+status; while discarding, an out-of-range timeout counts as the nearest
+end of the range.
+
+When more than one code applies, the first of these wins:
+`not_identified`, `version`, `bad_request`, `not_supported`.
 
 ### Ops
 
@@ -148,16 +176,14 @@ bytes of OUT data before it sends the status.
 | iec_write | none; flag `eoi_last` | bytes | | | iec |
 | iec_read | none | | up to in_len, ends at EOI | | iec |
 | iec_atn | after u8: 0 stay talker, 1 turn around to listener, 2 release | bytes under ATN | | | iec |
-| hs_open, hs_close | none | | | | handshake |
-| hs_write / hs_read | none | bytes | / bytes | | handshake |
 | fast_open, fast_close | none | | | | xb or srq |
-| xb_read / xb_write | none; flag `clk2` | / bytes | bytes / | bursts run | xb (xb2) |
-| srq_read / srq_write | none; flag `clk2` | / bytes | bytes / | bursts run | srq (srq2) |
+| xb_read / xb_write | none; `clk2` not allowed | / bytes | bytes / | bursts run | xb |
+| srq_read / srq_write | none; flag `clk2` | / bytes | bytes / | bursts run | srq |
 | srq_stream | none; `clk2` required | | 64-byte units, in_len a multiple of 64, at least 128 | terminal status | stream |
 | sniff | duration_ms u32 | | trace records | records sent | trace_sniff |
 
 An op whose capability bit is clear returns `not_supported`. The `trace`
-flag is accepted on bus_reset, raw, iec, hs and fast_open/fast_close ops only
+flag is accepted on bus_reset, raw, iec and fast_open/fast_close ops only
 (others: `not_supported`). With it set, IN carries trace records instead of
 data ([trace](trace.md)). Semantics of each op: [iec](iec.md),
 [transports](transports.md).
@@ -174,16 +200,27 @@ Vendor requests to the device (bmRequestType 0xC0 for IN, 0x40 for OUT):
 | reboot | OUT | `reboot_magic` | 0 | none; the device resets through its watchdog and re-enumerates |
 | enter_dfu | OUT | `dfu_magic` | 0 | none; the device enters the DFU bootloader |
 
-A wrong magic or an unknown request is answered with a STALL.
+A request must match its row exactly: identify has wLength 64; lines
+wValue 0 and wLength 2; abort wValue 0 and wLength 8; reboot and
+enter_dfu their magic and wLength 0. A wrong magic or length, a wrong
+direction, or an unknown request is answered with a STALL. wIndex is
+ignored.
+
+An image without the `raw` capability (the minimal image) never reads an
+IEC pin: it answers lines with a STALL, and its status blocks carry 0 as
+the bus lines.
 
 ### Negotiation
 
 The host's first request after opening the device is identify. Until
 identify has been answered in the current configuration, every bulk command
-gets `not_identified`. If the host's protocol major differs from the
-device's, identify is still answered (so the host can report and flash), and
-every bulk command gets `version`. Within one major, the host uses only what
-the capability bits offer.
+gets `not_identified`. There is one protocol version, and negotiation
+only refuses a mismatch: if the host's (major, minor) differs from the
+device's in either part, identify is still answered (so the host can report
+and flash), and every bulk command gets `version`. There are no
+compatibility rules between versions. With matching versions the host
+uses only what the capability bits offer; a bit is set only for what the
+image contains.
 
 Identify block (64 bytes):
 
@@ -211,7 +248,7 @@ Identify block (64 bytes):
 | 61 | 3 | reserved, 0 |
 
 The host warns when the spec digest differs from its own and refuses when
-the protocol major differs. The block is a constant in program memory
+the protocol version differs. The block is a constant in program memory
 (the firmware sends the reset cause byte from RAM), so `xumer flash` can
 find it in a hex by its magic and read the build id before flashing.
 
@@ -224,8 +261,8 @@ output, resets both bulk endpoints (banks emptied) and replies with the
 aborted command's tag and count. No status block is sent for that command.
 The host then issues CLEAR_FEATURE(ENDPOINT_HALT) on both bulk endpoints,
 which resets the data toggles on both sides, and discards any IN transfers
-it had queued. With no command running, abort replies with state 0 and
-changes nothing.
+it had queued. With no command running, abort replies with state 0, tag 0, op 0 and
+count 0, and changes nothing.
 
 ## Bootloader entry
 
@@ -235,7 +272,8 @@ Software entry is the only supported path to the DFU bootloader.
    top of the control path, before any other request, and does not depend on
    the bus side. A running command is ended as for abort first.
 2. The firmware completes the status stage and waits until the host has
-   taken it.
+   taken it, for at most `control_service_max_ms` (25 ms); then it goes on
+   regardless.
 3. It releases every IEC output and returns every pin it uses to its reset
    state (input, no pull-up), disables the watchdog, disables interrupts,
    stops every timer and clears their interrupt masks.
@@ -251,7 +289,8 @@ The bootloader enumerates as 03eb:2ff0.
 
 On every start, if the device has not received SET_CONFIGURATION within
 `enumeration_guard_ms` (20 s), the firmware runs steps 3-5 above and enters
-the bootloader. A firmware that cannot enumerate therefore always leaves an
+the bootloader. Only SET_CONFIGURATION with a nonzero configuration value
+disarms the guard, and it stays disarmed until the next start. A firmware that cannot enumerate therefore always leaves an
 open path for reflashing. The bound covers a host that enumerates late (for
 example during its own boot). If the guard fires there, the tool sees the
 bootloader and can start the application ([tool](tool.md)).
@@ -260,12 +299,19 @@ bootloader and can start the application ([tool](tool.md)).
 
 A counter in memory that start-up does not clear counts consecutive
 watchdog resets (MCUSR WDRF) that came before the first completed bulk
-command. When it reaches `bootloop_limit` (2), the firmware enters the
-bootloader as above. A completed bulk command, or any reset that is not a
-watchdog reset, clears it.
+command. When it reaches `bootloop_limit` (2), the firmware sets it to 0
+and then enters the bootloader as above, so a bootloader that itself
+starts through a watchdog reset cannot loop. A completed bulk command, or
+any reset that is not a watchdog reset, clears it. The record carries a
+magic byte and a check byte; a record that fails either counts as 0. A
+requested reboot marks the record so that its own watchdog reset is not
+counted.
 
 ### Reboot
 
 reboot completes its status stage, releases every output and lets the
-watchdog reset the device at its shortest period. The application restarts
+watchdog reset the device at its shortest period (Table 10-3, WDP = 0:
+32 ms). The running watchdog of `usb.timing.watchdog_ms` (64 ms) is
+WDP = 1; on this part the reset comes at the second time-out, which is
+the table's reset column. The application restarts
 and re-enumerates, and the boot-loop counter is not advanced.
