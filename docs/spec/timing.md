@@ -140,6 +140,97 @@ which nybulah derives from the ROMs as 28.64 s, rounded up (the
 1581's power-on test plus its boot-file search; nybulah `docs/hardware.md`,
 "Outer limit").
 
+## Loop tables
+
+Every adapter timed loop is described completely by the table below: fixed
+clock offsets per burst, byte or bit, a fixed poll period, and an explicit
+list of waits, which are the only data-dependent timing. Every path through
+a loop takes the same number of clocks between the listed events (the
+firmware pads short paths), so a host-side simulator steps these tables
+directly instead of modelling instructions, and the cycle checker verifies
+the firmware against the same tables ([cycle checker](#cycle-checker)).
+
+Conventions: t = 0 at detection, in adapter clocks; f = 16 at 1 MHz, 8 at
+2 MHz; values by name from `[budgets]` and `[derived.*]`. A **wait** polls
+a line at a fixed period from its first poll, first for one level and then
+for the other where marked; it ends at the first poll that sees the level,
+which becomes the next t = 0. A simulator places a poll at first + m ×
+period and lets an edge become visible S (`sync_clocks`) after it occurs.
+
+### SYNC wait (XB, SRQ, stream)
+
+| Event | Clock |
+|---|---|
+| go asserted, first poll | 0 |
+| wait: SYNC line released, then asserted | poll every `poll_clocks` (6) |
+| slice end, if no detection | `slice_ms` × 16 000 / `poll_clocks` polls after the first: go released, polling goes on for `grace_cycles` × f / `poll_clocks` more polls, then the loop leaves to service USB and starts again |
+| detection | t = 0 for the loop below |
+
+### XB read, burst of n
+
+| Event | Clock |
+|---|---|
+| go (DATA) released | `found_clocks` (2) |
+| byte i, sample k (k = 0..3) | `derived.xb.fN.sample_clocks[k]` + i × `send_period_clocks` |
+| bank hand-off | between byte 31's last sample and byte 32's first, at a fixed clock; no bus access |
+| end | the last byte's last sample |
+
+### XB write, burst of n
+
+| Event | Clock |
+|---|---|
+| byte 0, P0 written | `change_clocks[0]` (= `found_clocks`) |
+| byte i, P1..P3 written | `change_clocks[1..3]` + i × `recv_period_clocks` |
+| byte i + 1, P0 written (i < n - 1) | `change_clocks[4]` + i × `recv_period_clocks` |
+| both released | `change_clocks[5]` + (n - 1) × `recv_period_clocks` |
+
+### SRQ read, burst of n
+
+| Event | Clock (from this byte's detection) |
+|---|---|
+| go (CLK) released, byte 0 only | `found_clocks` (2) |
+| sample DATA for bit 7 - j | `sample_clocks[j]` |
+| wait for the next byte (bytes 0..n-2) | first poll at `next_start_clocks`, every `srq_poll_clocks` (5): SRQ released, then asserted; at most `next_polls` polls, else `sync_lost` |
+
+### SRQ write, burst of n
+
+| Event | Clock |
+|---|---|
+| byte i, bit k: SRQ asserted, DATA set to the bit | `first_clocks` + i × `byte_period_clocks` + k × `bit_clocks` |
+| SRQ released | the assertion + `low_clocks` |
+| DATA released | `first_clocks` + (n - 1) × `byte_period_clocks` + 8 × `bit_clocks` |
+
+### SRQ capture stream (f = 8)
+
+| Event | Clock (from this byte's detection) |
+|---|---|
+| go (CLK) released, first byte only | `found_clocks` (2) |
+| sample DATA for bit 7 - j; CLK with j = 0 | `derived.srq.f8.sample_clocks[j]` |
+| framing check: SRQ must read released | `stream_frame_check_clocks[0]` (256) |
+| bank hand-off, unit trailer | after the framing check, before the first fall poll; no bus access |
+| wait for the next byte | first poll at `stream_first_fall_poll_max_clocks` (306), every `stream_fall_poll_clocks` (6): SRQ asserted; ends the stream with timeout after `stream_gap_us` |
+
+The framing check may sit anywhere in `stream_frame_check_clocks`; the
+firmware puts it at the start of the window, and the tables use that.
+
+### Sniff
+
+| Event | Clock |
+|---|---|
+| sample both input ports | every `sniff_sample_max_clocks` (12) while nothing changes |
+| after a sample that saw a change | the EDGE record is written and the next sample follows at `sniff_after_event_max_clocks` (40) |
+| timer overflow (every 65 536 clocks) | a TIME record, written within the same 40-clock path; the next sample follows at 40 |
+
+### Handshake read sample
+
+| Event | Clock |
+|---|---|
+| CLK released | 0 |
+| CLK sampled | `hs_sample_after_release_clocks` (16) |
+
+Standard IEC is not in this set: its waits are bounded by the `[iec]`
+values with the hardware timer, and a simulator takes those values.
+
 ## Cycle checker
 
 A build step that reads the linked firmware ELF and `spec/xumer.toml` and
@@ -155,20 +246,20 @@ and in CI.
   a port: `detect` (the poll that detects), `sample<k>`, `change<k>`,
   `release`, `bank`, `frame`, `fall`, `loop` (the head of a periodic
   loop).
-- A constraint table, generated from the toml, maps each pair of points to
-  an exact value or a bound. Example rows:
+- A constraint table, generated from the [loop tables](#loop-tables) and
+  the toml, maps each pair of points to an exact value. Example rows:
 
 | Section | From → to | Relation | Value |
 |---|---|---|---|
 | xb_write_f8 | detect → change0..5 (byte 0) | = | `derived.xb.f8.change_clocks` |
 | xb_read_f16 | detect → sample0..3 (byte 0) | = | `derived.xb.f16.sample_clocks` |
 | xb_read_f16 | loop → loop | = on every path, bank hand-off included | `send_period_clocks` |
-| srq_read_f8 | detect → sample0..7; detect → first next-fall poll; fall poll period | =, =, ≤ | `sample_clocks`, `next_start_clocks`, `srq_poll_clocks` |
+| srq_read_f8 | detect → sample0..7; detect → first next-fall poll; fall poll period | =, =, = | `sample_clocks`, `next_start_clocks`, `srq_poll_clocks` |
 | srq_write_f16 | detect → first SRQ assertion; assertion → release; bit period; byte period | = | `first_clocks`, `low_clocks`, `bit_clocks`, `byte_period_clocks` |
-| stream | detect → frame; detect → first fall poll; fall poll period, on every path including bank hand-offs and the unit trailer | in, ≤, ≤ | `stream_frame_check_clocks`, `stream_first_fall_poll_max_clocks`, `stream_fall_poll_clocks` |
-| any | SYNC poll loop period | ≤ | `poll_clocks` |
-| sniff | loop period; event → next sample | ≤ | 12, 40 |
-| hs_read | release → sample | ≥ | `hs_sample_after_release_clocks` |
+| stream | detect → frame; detect → first fall poll; fall poll period, on every path including bank hand-offs and the unit trailer | =, =, = | `stream_frame_check_clocks[0]`, `stream_first_fall_poll_max_clocks`, `stream_fall_poll_clocks` |
+| any | SYNC poll loop period, slice count included | = | `poll_clocks` |
+| sniff | loop period; event or overflow → next sample | =, = | `sniff_sample_max_clocks`, `sniff_after_event_max_clocks` |
+| hs_read | release → sample | = | `hs_sample_after_release_clocks` |
 | iec | ready seen → CLK asserted; 8th bit → frame ack; EOI ack → CLK | ≤ (in clocks) | `[iec]` maxima × 16 |
 
 ### Rules
@@ -182,8 +273,9 @@ and in CI.
    write for OUT, SBI, CBI, STS) is fixed in the checker's table with its
    datasheet reference.
 2. **All paths**: the checker follows every branch between two points. An
-   exact constraint must hold on every path. A bound must hold on the
-   longest (or shortest, for ≥) path.
+   exact constraint must hold on every path, so the loop tables stay true
+   whatever the data. A bound (the IEC rows only) must hold on the longest
+   path.
 3. **Loops**: a backward branch inside a timed section must start at a
    `loop` label with a period constraint, or be a counted wait whose
    iteration bound the checker can read from the immediate that loads the

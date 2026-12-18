@@ -50,10 +50,10 @@ lost.
 
 | Mode | Sample period | Edge time t means | Back-to-back edges |
 |---|---|---|---|
-| sniff | ≤ `sniff_sample_max_clocks` (12, 0.75 µs) | the true edge lies in (t - 12 clocks, t] | after an EDGE record, the next sample is within `sniff_after_event_max_clocks` (40, 2.5 µs). Changes in that window show in the next record with the lines as sampled then |
+| sniff | `sniff_sample_max_clocks` (12, 0.75 µs), fixed ([timing](timing.md#sniff)) | the true edge lies in (t - 12 clocks, t] | after an EDGE record, the next sample is within `sniff_after_event_max_clocks` (40, 2.5 µs). Changes in that window show in the next record with the lines as sampled then |
 | active | ≤ `active_sample_max_clocks` (16, 1 µs) while the command waits on a line; the adapter's own output changes are stamped at the write | (t - 16 clocks, t] | as sniff, bounded by the command's own path |
 
-The cycle checker verifies the sniff loop's period, the post-event bound,
+The cycle checker verifies the sniff loop's period, the post-event offset,
 and that the timestamp read sits at a fixed offset from the sample. That
 offset is subtracted before the record is written ([timing](timing.md)).
 
