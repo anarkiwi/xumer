@@ -352,6 +352,29 @@ def layout_errors(spec):
     return [name for name, ok in stream_rules(spec) + budget_rules(spec) if not ok]
 
 
+def anchor(heading):
+    """The GitHub anchor of a markdown heading."""
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def broken_links(files):
+    """(file, link) for each relative link whose file or heading is missing."""
+    anchors = {
+        path.resolve(): {anchor(h) for h in re.findall(r"^#+ (.*)$", path.read_text("utf-8"), re.M)}
+        for path in files
+    }
+    out = []
+    for path in files:
+        for link in re.findall(r"\]\(([^)<>]+)\)", path.read_text("utf-8")):
+            if "://" in link:
+                continue
+            target, _, frag = link.partition("#")
+            dest = (path.parent / target).resolve() if target else path.resolve()
+            if not dest.exists() or (frag and dest in anchors and frag not in anchors[dest]):
+                out.append((path.name, link))
+    return out
+
+
 def run(root, log=sys.stderr):
     """Run every check under root; return a list of failure lines."""
     spec_path = root / "spec" / "xumer.toml"
@@ -380,6 +403,8 @@ def run(root, log=sys.stderr):
         for table, key, stored, computed in derived_mismatches(spec)
     ]
     failures += [f"layout: {rule}" for rule in layout_errors(spec)]
+    linked = docs + sorted((root / "docs").glob("*.md")) + sorted(root.glob("*.md"))
+    failures += [f"{name}: broken link {link}" for name, link in broken_links(linked)]
     return failures
 
 

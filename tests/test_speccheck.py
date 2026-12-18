@@ -11,17 +11,19 @@ SPEC = speccheck.ROOT / "spec" / "xumer.toml"
 
 @pytest.fixture(name="tree")
 def fixture_tree(tmp_path):
-    """A copy of spec/ and docs/spec/ that a test may change."""
+    """A copy of the spec, its docs and the README that a test may change."""
     shutil.copytree(speccheck.ROOT / "spec", tmp_path / "spec")
-    shutil.copytree(speccheck.ROOT / "docs" / "spec", tmp_path / "docs" / "spec")
+    shutil.copytree(speccheck.ROOT / "docs", tmp_path / "docs")
+    shutil.copy(speccheck.ROOT / "README.md", tmp_path)
+    shutil.copy(speccheck.ROOT / "LICENSE", tmp_path)
     return tmp_path
 
 
 def edit(path, old, new):
-    """Replace one exact occurrence of old in a file."""
+    """Replace the first occurrence of old in a file."""
     text = path.read_text(encoding="utf-8")
-    assert text.count(old) == 1, old
-    path.write_text(text.replace(old, new), encoding="utf-8")
+    assert old in text, old
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
 def test_repository_spec_passes():
@@ -137,3 +139,17 @@ def test_srq_stream_window_only_at_2_mhz():
     spec = speccheck.load(SPEC)
     assert "stream_frame_check_clocks" not in speccheck.derive_srq(spec, 16)
     assert speccheck.derive_srq(spec, 8)["stream_frame_check_clocks"] == [256, 306]
+
+
+def test_broken_anchor_and_file_are_reported(tree):
+    edit(tree / "docs" / "spec" / "notes.md", "(transports.md#design)", "(transports.md#designs)")
+    edit(tree / "README.md", "(docs/cleanroom.md)", "(docs/clean.md)")
+    failures = speccheck.run(tree)
+    assert "notes.md: broken link transports.md#designs" in failures
+    assert "README.md: broken link docs/clean.md" in failures
+
+
+def test_anchor_matches_github():
+    assert speccheck.anchor("Stage 1: identify, selftest, lines (full image)") == (
+        "stage-1-identify-selftest-lines-full-image"
+    )
