@@ -225,25 +225,39 @@ second = 0x60
 close = 0xE0
 open = 0xF0
 
-# Public Commodore serial bus timing (microseconds); docs/spec/iec.md.
+# Public Commodore serial bus timing (microseconds): C64 Programmer's
+# Reference Guide, serial bus timing table; docs/spec/iec.md#public-timing.
 [iec.public]
 t_at_max = 1000
+t_h_min = 0
 t_ne_typ = 40
 t_ne_max = 200
 t_s_min = 20
 t_s_typ = 70
 t_v_min = 20
+t_v_typ = 20
+t_f_min = 0
+t_f_typ = 20
 t_f_max = 1000
 t_r_min = 20
 t_bb_min = 100
 t_ye_min = 200
 t_ye_typ = 250
 t_ei_min = 60
+t_ry_min = 0
+t_ry_typ = 30
 t_ry_max = 60
 t_pr_min = 20
+t_pr_typ = 30
+t_tk_min = 20
+t_tk_typ = 30
 t_tk_max = 100
+t_dc_min = 0
 t_da_min = 80
 t_fr_min = 60
+t_v_external_talker_min = 60
+t_pr_external_talker_min = 60
+t_ei_external_listener_min = 80
 
 # Drive schedules: owned by nybulah.
 [drive]

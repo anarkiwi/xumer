@@ -143,11 +143,23 @@ class Dos:
   drive's I/O space unless `allow_io=True`, because reading some I/O
   registers clears their flags:
 
-| Model | I/O ranges |
-|---|---|
-| 1541 | any address with A15 = 0 and A11 or A12 set (VIA1 0x1800, VIA2 0x1C00, their mirrors and open bus) |
-| 1571 | 0x0800-0x5FFF (VIAs, WD1770 at 0x2000, CIA at 0x4000) |
-| 1581 | 0x4000-0x7FFF (CIA 0x4000, WD177x 0x6000) |
+| Model | Refused without `allow_io` | Devices in it |
+|---|---|---|
+| 1541 | any address with A15 = 0 and A11 or A12 set | VIA1 0x1800-0x180F, VIA2 0x1C00-0x1C0F, and whatever mirrors the decoding gives them |
+| 1571 | 0x0800-0x7FFF | VIA1 select 0x1800-0x1BFF, VIA2 select 0x1C00-0x1FFF, WD1770 select 0x2000-0x3FFF, CIA select 0x4000-0x7FFF |
+| 1581 | 0x2000-0x7FFF | 8520A CIA at 0x4000, WD177x 0x6000-0x6003 |
+
+  Sources: 1541 VIA addresses: Commodore 1541 drive memory map
+  (<https://sta.c64.org/cbm1541mem.html>) and the 1541 service manual
+  (VIA2 UC3 at 0x1C00-0x1C0F); 1571 selects: the decode map of the 1571
+  service manual's address selector, which decodes A10 and A12-A15
+  (<http://www.zimmers.net/anonftp/pub/cbm/schematics/drives/new/1571/manual/04.html>);
+  1581: the 1581 service manual's I/O memory map (8K RAM to 0x1FFF, 8520A
+  at 0x4000, WD1770 at 0x6000-0x6003, ROM 0x8000-0xFFFF). nybulah's drive
+  code uses the same base addresses. The extent of the 1541's mirrors is
+  not in these sources, so its rule refuses every address below 0x8000
+  that is outside the RAM pattern, whatever the mirrors are. The 1581 rule
+  covers the undecoded gap above its RAM as well.
 
   The model comes from `drives()`. An unknown model counts as the union.
   The VIA range 0x1800-0x1C0F, read with `allow_io=True`, is the common
@@ -204,9 +216,20 @@ Disk-changing operations are refused with `SafetyRefused` (a
 - Before any allowed disk write, the library reads the drive's
   write-protect sense. If it is protected, it raises
   `DriveError(26, "WRITE PROTECT ON")` without writing. `write_protected()`
-  exposes the same check (1541/1571: VIA2 port B bit 4, 0 = protected;
-  1581: its CIA's write-protect input). The read uses `allow_io`
-  internally.
+  exposes the same check, a memory-read of one byte:
+
+  | Model | Register | Bit | Protected when |
+  |---|---|---|---|
+  | 1541, 1571 | VIA2 port B, 0x1C00 | 4 | 0 |
+  | 1581 | 8520A CIA port B, 0x4001 | 6 (/WPRT) | 0 |
+
+  Sources: 1541: the Commodore 1541 drive memory map ("0 = write protect
+  tab covered, disk protected"); 1541 and 1571: nybulah's `drive/track.s`
+  (VIA2 PB4, 0 = protected); 1581: nybulah's `drive/mfm.inc` (CIA PB6
+  /WPRT in, citing the 1581 service manual and DOS source). The 1581
+  service manual's text confirms that write protect reaches the WD1770's
+  WPRT pin; the CIA bit is not in its text and is checked at stage 2. The
+  read uses `allow_io` internally.
 - Every call has a timeout. The defaults come from `[host.defaults]`.
 - No silent retries of anything that changes state. Read-only helpers may
   re-read a block only when the caller passes `retries=`.

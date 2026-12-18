@@ -35,10 +35,11 @@ item names what is uncertain and what this spec does for now.
    type (vendor), magic value and detach hold are xumer's own. No delay or
    step ordering was taken from the bootloader report's account of
    upstream.
-6. **IEC timing table.** The values in [iec](iec.md#public-timing),
-   footnotes included, are restated from memory of the public Commodore
-   serial bus timing table. Check them against a public copy before
-   implementing.
+6. **IEC timing table.** Verified: every value and note in
+   [iec](iec.md#public-timing) was checked against the serial bus timing
+   table of the C64 Programmer's Reference Guide (chapter 6, page 365, in a
+   public transcription). The draft had all values right; it lacked T_H
+   and T_DC, and described note 4 loosely. Both are fixed.
 7. **Handshake naming.** nybulah calls the self-clocked transport `s1`;
    xumer calls it handshake. Its line behaviour is described from
    `drive/proto_s1.inc` alone.
@@ -53,13 +54,18 @@ item names what is uncertain and what this spec does for now.
 9. **ATN hold minimum.** nybulah's docs state 8622 µs. The formula
    (256 × 8 × 4 × 300 / 285) gives 8623.2 µs. xumer uses 8624.
 
-## Unverified facts
+## Facts: checked and open
 
-10. **Bus pull-ups with no drive attached.** It is not known whether the
-    ZoomFloppy pulls the IEC lines up by itself. If it does not, a released
-    line floats with no drive powered, and selftest's release checks cannot
-    pass. Stage 1 will show which; selftest then expects "released" only
-    when a drive is powered, or always.
+10. **Bus pull-ups.** Observed on the user's ZoomFloppy with its current
+    firmware and no drive attached: ATN, CLK and DATA read asserted whether
+    or not the adapter drives them. The board supplies no pull-ups
+    ([hardware](hardware.md#no-pull-ups-on-the-board)); selftest and stage 1
+    follow from it. Open: SRQ and RESET were not part of that observation,
+    and stage 1 records them. If RESET also reads low with no drive, the
+    HWB condition below (PD7 low at the reset rising edge) does not start
+    the bootloader at power-up, since the adapter was seen to start its
+    application; either RESET differs or the condition needs an external
+    reset.
 11. **LED polarity** through its inverter: to be observed at stage 1.
 12. **03eb:2ff0** for the ATmega32U2 bootloader is not in the 2008 Atmel
     DFU document (it predates the part). It comes from the proven hardware
@@ -69,13 +75,25 @@ item names what is uncertain and what this spec does for now.
     only up to the synchroniser's ½-1½ clock. The checker fixes one
     convention and the 1-clock `sync` budget absorbs the rest. Stage 3
     margins confirm it.
-14. **USB control deadlines.** The 50 ms limit for requests without data
-    is recalled from USB 2.0 §9.2.6.4. Confirm it before relying on the
-    25 ms bound.
-15. **Drive address facts** in [host-api](host-api.md): the I/O ranges, the
-    RAM sizes, the job queue location, and the write-protect bits
-    (especially the 1581's) are recalled public facts to be checked against
-    the drive ROM listings.
+14. **USB control deadlines.** Verified against the USB 2.0 specification
+    text, §9.2.6.1-9.2.6.4: 50 ms for a standard request without a data
+    stage, and for SetAddress; 500 ms to the first IN data packet; 5 s in
+    general. The 50 ms applies to standard requests, not vendor requests.
+    [usb](usb.md#endpoints) now says so; the 25 ms bound is unchanged.
+15. **Drive address facts** in [host-api](host-api.md#dos-helpers):
+    - 1541 VIA1 0x1800, VIA2 0x1C00, VIA2 PB4 = 0 when protected:
+      verified (1541 memory map at sta.c64.org; 1541 service manual).
+      The 1541's mirror extent: unverified; the refusal rule does not
+      depend on it.
+    - 1571 selects: verified against the 1571 service manual's decode map
+      (CIA select runs to 0x7FFF). The draft's 0x0800-0x5FFF was too
+      short and is now 0x0800-0x7FFF. 1571 write protect on VIA2 PB4:
+      from nybulah's `drive/track.s`, not from a public document.
+    - 1581 RAM to 0x1FFF, CIA at 0x4000, WD1770 at 0x6000-0x6003, ROM
+      from 0x8000: verified (1581 service manual). CIA PB6 as /WPRT:
+      from nybulah's `drive/mfm.inc` only; unverified against public text.
+    - The DOS job queue location: unverified; it is in the drive ROM
+      listings, which this pass did not consult.
 16. **`DRIVE_ROMS`.** The vagrant-moses release found on the spec side's
     machine does not have `roms.DRIVE_ROMS`. The contract assumed here is
     a mapping of ROM name to size and SHA-256. Pin the vagrant-moses version

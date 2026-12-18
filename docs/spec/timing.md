@@ -31,7 +31,7 @@ and fails if the stored values differ.
 | go release, X read | 2 clocks | DATA released right after detection, long before the drive's first pair write (13 cycles) |
 | go release, bursts and SRQ | 6 clocks | F + 2 |
 | grace | 32 drive cycles | over the drive's longest path from reading go to writing SYNC, 18 cycles |
-| slice | 20 ms | with grace and one USB service pass it stays under the 25 ms service bound, half of USB's 50 ms for a control request without data |
+| slice | 20 ms | with grace and one USB service pass it stays under the 25 ms service bound, half of the 50 ms USB 2.0 §9.2.6.4 gives a standard request without a data stage |
 | SRQ poll | 5 clocks | next-byte fall poll inside an SRQ read burst |
 | SRQ encode | 3 clocks | building a bit's port value; SRQ write first bit at F + encode = 7 |
 | stream fall poll | 6 clocks | = P |

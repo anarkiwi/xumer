@@ -95,24 +95,36 @@ controller is the listener.
 
 ### Public timing
 
-Values from the Commodore serial bus timing table (`[iec.public]`):
+Values from the serial bus timing table of the Commodore 64 Programmer's
+Reference Guide, chapter 6, page 365 (public transcription:
+<https://www.devili.iki.fi/Computers/Commodore/C64/Programmers_Reference/Chapter_6/page_365.html>;
+the timing diagrams are on page 364). Checked against it row by row;
+`[iec.public]` holds the values xumer uses.
 
 | Symbol | Meaning | Min | Typ | Max (µs) |
 |---|---|---|---|---|
-| T_AT | ATN response | | | 1000 |
-| T_NE | non-EOI response to ready-for-data | | 40 | 200 |
-| T_S | bit set-up, talker | 20 | 70 | |
+| T_AT | ATN response (required) ¹ | | | 1000 |
+| T_H | listener hold-off | 0 | | none |
+| T_NE | non-EOI response to ready-for-data ² | | 40 | 200 |
+| T_S | bit set-up, talker ⁴ | 20 | 70 | |
 | T_V | data valid | 20 | 20 | |
-| T_F | frame handshake | 0 | 20 | 1000 |
+| T_F | frame handshake ³ | 0 | 20 | 1000 |
 | T_R | frame to ATN release | 20 | | |
 | T_BB | between bytes | 100 | | |
 | T_YE | EOI response | 200 | 250 | |
-| T_EI | EOI response hold | 60 | | |
+| T_EI | EOI response hold ⁵ | 60 | | |
 | T_RY | talker response limit | 0 | 30 | 60 |
-| T_PR | byte acknowledge | 20 | 30 | |
+| T_PR | byte acknowledge ⁴ | 20 | 30 | |
 | T_TK | talk-attention release | 20 | 30 | 100 |
+| T_DC | talk-attention acknowledge | 0 | | |
 | T_DA | talk-attention acknowledge hold | 80 | | |
 | T_FR | EOI acknowledge | 60 | | |
+
+Notes of the table: ¹ past the maximum, device not present; ² past the
+maximum, an EOI response is required; ³ past the maximum, frame error;
+⁴ T_V and T_PR must be at least 60 µs for an external device (one other
+than the computer) to be a talker; ⁵ T_EI must be at least 80 µs for an
+external device to be a listener.
 
 ### Adapter obligations
 
@@ -123,13 +135,13 @@ mostly doubled. Response maxima are at most the public typical value.
 |---|---|---|---|
 | atn_response_max_us | 1000 | wait for DATA after asserting ATN, else `no_device` | T_AT |
 | talker_bit_setup_us | 70 | DATA set to CLK release | T_S typical |
-| talker_data_valid_us | 60 | CLK released time per bit | the table's footnoted 60 µs minimum for a talker serving a slow listener |
+| talker_data_valid_us | 60 | CLK released time per bit | note 4: T_V at least 60 µs when a device other than the computer talks. The adapter is not the computer the table was written for, so it keeps that minimum |
 | between_bytes_us | 200 | frame handshake to next ready | 2 × T_BB |
 | frame_to_atn_release_us | 40 | last frame handshake to ATN release | 2 × T_R |
 | ready_to_clk_max_us | 40 | as talker, DATA released to CLK asserted (non-EOI) | T_NE typical, well under 200 |
 | frame_ack_wait_max_us | 1000 | as talker, wait for the frame handshake, else `frame` | T_F max |
 | eoi_detect_us | 250 | as listener, no CLK for this long after ready = EOI | above T_NE max 200, at T_YE typical |
-| eoi_ack_hold_us | 120 | as listener, DATA asserted to acknowledge EOI | 2 × T_EI |
+| eoi_ack_hold_us | 120 | as listener, DATA asserted to acknowledge EOI | 2 × T_EI, and above note 5's 80 µs |
 | eoi_talker_resume_max_us | 30 | as talker, EOI acknowledge to CLK asserted | T_RY typical |
 | turnaround_wait_max_us | 1000 | after turnaround, wait for the device's CLK, else `no_device` | 10 × T_TK max |
 | listener_frame_ack_max_us | 20 | as listener, 8th bit to DATA asserted | T_F typical |

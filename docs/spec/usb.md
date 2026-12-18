@@ -63,10 +63,21 @@ of the timed transports is two banks.
 
 The firmware runs the USB stack polled, with USB interrupts disabled. USB is
 serviced only between timed sections. No timed section lasts longer than
-`usb.timing.control_service_max_ms` (25 ms), half the 50 ms a device has to
-finish a control request without a data stage (USB 2.0 §9.2.6.4), with two
-exceptions that end on their own: the SRQ capture stream and the sniff
+`usb.timing.control_service_max_ms` (25 ms), with two exceptions that end
+on their own: the SRQ capture stream and the sniff
 ([transports](transports.md#srq-capture-stream), [trace](trace.md)).
+
+The bound comes from USB 2.0's request timing (§9.2.6): a standard request
+with no data stage must complete, status stage included, within 50 ms of
+its receipt (§9.2.6.4), and so must SetAddress (§9.2.6.3). A standard
+request with an IN data stage has 500 ms to its first data packet and
+50 ms from its last to the status stage. Vendor requests (xumer's
+management requests) fall only under the general 5 s limit (§9.2.6.1). The
+25 ms bound is half the tightest of these, so a request that arrives just
+after a timed section starts is still served in time. During a stream or a
+sniff the xumer host sends no control request, and other programs that
+send requests to the device (for example reading its string descriptors)
+should not run.
 
 ## Bulk framing
 
