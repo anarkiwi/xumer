@@ -89,13 +89,12 @@ clock that the model supports:
 | Step | Pass when |
 |---|---|
 | 3.1 handshake | open; read the drive ROM and compare with its image; write and read back 2 KiB of RAM; close; status still reads |
-| 3.2 X (1541, 1571 at 1 and 2 MHz) | 100 blocks of 8 KiB each way: no check mismatch; rate ≥ 0.8 × drive-bound ([timing](timing.md#drive-bound-rates)) |
-| 3.3 XB (1541, 1571 at 1 and 2 MHz, 1581) | as 3.2, plus every length 1-4096 across bank boundaries once |
-| 3.4 SRQ (1571 at 1 and 2 MHz, 1581) | as 3.3; UNLISTEN after the session; DOS idle drives still answer status |
-| 3.5 stream (1571 at 2 MHz) | one-revolution and five-revolution streams of a DOS track: terminal status done, terminal counts match the decode, drive end done, START first, INDEX count = revolutions, data between sync marks parses as GCR sectors that match `read_sector` |
-| 3.6 stream (1581) | a Read Address list: done/done, records frame their data |
-| 3.7 stream stop | stop draining mid-stream: terminal status overrun; the drive returns to DOS and answers status; if a second adapter is attached, its sniff shows ATN held for 8624 µs to 50 ms |
-| 3.8 timeouts | a transfer with the drive code not running ends with `timeout` and lines released; the drive is still in DOS |
+| 3.2 XB (1541, 1571 at 1 and 2 MHz, 1581) | 100 blocks of 8 KiB each way: no check mismatch; rate ≥ 0.8 × drive-bound ([timing](timing.md#drive-bound-rates)); every length 1-4096 across bank boundaries once |
+| 3.3 SRQ (1571 at 1 and 2 MHz, 1581) | as 3.2; UNLISTEN after the session; DOS idle drives still answer status |
+| 3.4 stream (1571 at 2 MHz) | one-revolution and five-revolution streams of a DOS track: terminal status done, terminal counts match the decode, drive end done, START first, INDEX count = revolutions, data between sync marks parses as GCR sectors that match `read_sector` |
+| 3.5 stream (1581) | a Read Address list: done/done, records frame their data |
+| 3.6 stream stop | stop draining mid-stream: terminal status overrun; the drive returns to DOS and answers status; if a second adapter is attached, its sniff shows ATN held for 8624 µs to 29 624 µs |
+| 3.7 timeouts | a transfer with the drive code not running ends with `timeout` and lines released; the drive is still in DOS |
 
 ## Build and CI
 

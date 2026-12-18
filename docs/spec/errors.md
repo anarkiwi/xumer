@@ -16,7 +16,6 @@
 | 0x09 | not_identified | bulk command before identify |
 | 0x0A | version | host protocol major differs |
 | 0x0B | stream_end | the stream's terminal status is other than done (detail) |
-| 0x0C | aborted | reserved for the abort reply's state; never in a status block |
 
 Every error status carries `count` (bytes moved) and the bus lines. IN data
 moved before the error is delivered first.
@@ -58,7 +57,7 @@ and re-enumeration.
 
 ## Watchdog
 
-The AVR watchdog runs at `usb.timing.watchdog_ms` (500 ms) whenever the
+The AVR watchdog runs at `usb.timing.watchdog_ms` (64 ms) whenever the
 application runs. The main loop, every wait that services USB, the stream
 loop (per byte) and the sniff loop (per overflow) restart it. A reset by
 the watchdog restarts the application with all lines released (pins return
@@ -90,4 +89,4 @@ client recovers its drive (re-upload, or bus_reset).
 5. enter_dfu is served before any other control request and needs nothing
    from the bus side.
 6. The ATN stop is the only time the adapter asserts ATN outside an IEC
-   op. It lasts at most 50 ms.
+   op. It lasts at most `atn_hold_max_us` (29 624 µs).

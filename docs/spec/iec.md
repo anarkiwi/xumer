@@ -131,14 +131,17 @@ external device to be a listener.
 
 ### Adapter obligations
 
-The adapter's own values (`[iec]`). Minima are at least the public minimum,
-mostly doubled. Response maxima are at most the public typical value.
+The adapter's own values (`[iec]`), by one rule: for its own actions the
+adapter takes the table's typical value where there is one (what the C64
+does, and so what drives are built for) and twice the minimum where there
+is only a minimum; for waits on another device it takes the table's
+maximum. Notes 4 and 5 override where they ask for more.
 
 | Constant | Value | Rule | Derivation |
 |---|---|---|---|
 | atn_response_max_us | 1000 | wait for DATA after asserting ATN, else `no_device` | T_AT |
 | talker_bit_setup_us | 70 | DATA set to CLK release | T_S typical |
-| talker_data_valid_us | 60 | CLK released time per bit | note 4: T_V at least 60 µs when a device other than the computer talks. The adapter is not the computer the table was written for, so it keeps that minimum |
+| talker_data_valid_us | 60 | CLK released time per bit | T_V typical is 20, but note 4 asks 60 µs of a talker other than the computer, which the adapter is |
 | between_bytes_us | 200 | frame handshake to next ready | 2 × T_BB |
 | frame_to_atn_release_us | 40 | last frame handshake to ATN release | 2 × T_R |
 | ready_to_clk_max_us | 40 | as talker, DATA released to CLK asserted (non-EOI) | T_NE typical, well under 200 |
@@ -146,9 +149,9 @@ mostly doubled. Response maxima are at most the public typical value.
 | eoi_detect_us | 250 | as listener, no CLK for this long after ready = EOI | above T_NE max 200, at T_YE typical |
 | eoi_ack_hold_us | 120 | as listener, DATA asserted to acknowledge EOI | 2 × T_EI, and above note 5's 80 µs |
 | eoi_talker_resume_max_us | 30 | as talker, EOI acknowledge to CLK asserted | T_RY typical |
-| turnaround_wait_max_us | 1000 | after turnaround, wait for the device's CLK, else `no_device` | 10 × T_TK max |
+| turnaround_wait_max_us | 100 | after turnaround, wait for the device's CLK, else `no_device` | T_TK max |
 | listener_frame_ack_max_us | 20 | as listener, 8th bit to DATA asserted | T_F typical |
-| bit_wait_max_us | 1000 | longest wait for any edge inside a byte, else `frame` | bounds a byte to a few ms |
+| bit_wait_max_us | 1000 | longest wait for any edge inside a byte, else `frame` | the table gives no maximum for a talker's bit edges; its largest maximum (T_AT, T_F) |
 
 Waits outside a byte that have no bus maximum (a listener holding off, a
 talker preparing data) are bounded only by the command's timeout. They
@@ -179,7 +182,7 @@ pull-ups" when the status's bus lines show ATN, CLK and DATA asserted.
 ### Presence
 
 A device is present if, after iec_talk dev 15, it asserts CLK within
-turnaround_wait_max_us. The host probe reads the status channel to EOI and
+turnaround_wait_max_us (T_TK max, 100 µs). The host probe reads the status channel to EOI and
 sends UNTALK ([host-api](host-api.md#dos-helpers)).
 
 ## Raw line access

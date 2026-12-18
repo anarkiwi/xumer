@@ -4,10 +4,10 @@ Two modes report timestamped edges of ATN, CLK, DATA, SRQ and RESET:
 
 | Mode | How | Adapter outputs | Driver of an edge | Cap |
 |---|---|---|---|---|
-| active | `trace` flag on a bus_reset, raw, iec, hs or x_open/x_close command | as the command drives them | adapter, the addressed device, or unknown | trace_active |
+| active | `trace` flag on a bus_reset, raw, iec, hs or fast_open/fast_close command | as the command drives them | adapter, the addressed device, or unknown | trace_active |
 | sniff | sniff op | all released for the whole op | unknown (-1) | trace_sniff |
 
-The timed transports (X, XB, SRQ, stream) cannot be traced actively. The
+The timed transports (XB, SRQ, stream) cannot be traced actively. The
 flag gets `not_supported` there. A second adapter sniffing the bus can
 watch them.
 

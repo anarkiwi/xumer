@@ -150,15 +150,14 @@ bytes of OUT data before it sends the status.
 | iec_atn | after u8: 0 stay talker, 1 turn around to listener, 2 release | bytes under ATN | | | iec |
 | hs_open, hs_close | none | | | | handshake |
 | hs_write / hs_read | none | bytes | / bytes | | handshake |
-| x_open, x_close | none | | | | x or xb or srq |
-| x_read / x_write | none; flag `clk2` | / bytes | bytes / | | x (x2 with clk2) |
+| fast_open, fast_close | none | | | | xb or srq |
 | xb_read / xb_write | none; flag `clk2` | / bytes | bytes / | bursts run | xb (xb2) |
 | srq_read / srq_write | none; flag `clk2` | / bytes | bytes / | bursts run | srq (srq2) |
 | srq_stream | none; `clk2` required | | 64-byte units, in_len a multiple of 64, at least 128 | terminal status | stream |
 | sniff | duration_ms u32 | | trace records | records sent | trace_sniff |
 
 An op whose capability bit is clear returns `not_supported`. The `trace`
-flag is accepted on bus_reset, raw, iec, hs and x_open/x_close ops only
+flag is accepted on bus_reset, raw, iec, hs and fast_open/fast_close ops only
 (others: `not_supported`). With it set, IN carries trace records instead of
 data ([trace](trace.md)). Semantics of each op: [iec](iec.md),
 [transports](transports.md).
@@ -240,7 +239,7 @@ Software entry is the only supported path to the DFU bootloader.
 3. It releases every IEC output and returns every pin it uses to its reset
    state (input, no pull-up), disables the watchdog, disables interrupts,
    stops every timer and clears their interrupt masks.
-4. It detaches from USB and holds the detach for `detach_hold_ms` (10 ms),
+4. It detaches from USB and holds the detach for `detach_hold_ms` (1 ms),
    so the hub sees a disconnect and not a glitch. Then it disables the USB
    controller and the PLL.
 5. It jumps to byte address 0x7000 (word 0x3800), the start of the factory
@@ -261,7 +260,7 @@ bootloader and can start the application ([tool](tool.md)).
 
 A counter in memory that start-up does not clear counts consecutive
 watchdog resets (MCUSR WDRF) that came before the first completed bulk
-command. When it reaches `bootloop_limit` (3), the firmware enters the
+command. When it reaches `bootloop_limit` (2), the firmware enters the
 bootloader as above. A completed bulk command, or any reset that is not a
 watchdog reset, clears it.
 

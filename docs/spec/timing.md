@@ -8,9 +8,9 @@ schedules, and what the cycle checker enforces.
 
 | Values | Owner | toml |
 |---|---|---|
-| adapter budgets (rise, poll, sync, found, grace, slice, SRQ poll and encode, stream fall poll, stream gap, ATN hold, bank and burst size) | xumer | `[budgets]`, `[usb]` |
+| adapter budgets (rise, poll, sync, found, grace, slice, SRQ poll, stream fall poll, stream gap, ATN hold, bank and burst size), USB and watchdog timing | xumer | `[budgets]`, `[usb]`, `[usb.timing]` |
 | IEC adapter timing | xumer | `[iec]` |
-| drive schedules: X and XB send and receive cycles and pairs, SR_PERIOD, SRQ gap and loop values, stream keepalive bound | nybulah (drive code), carried here as the values the firmware is built against | `[drive.*]` with `source` |
+| drive schedules: XB send and receive cycles and pairs, SR_PERIOD, SRQ gap and loop values, stream keepalive bound | nybulah (drive code), carried here as the values the firmware is built against | `[drive.*]` with `source` |
 | derived adapter offsets | computed from both, stored for checking | `[derived.*]` |
 | host-side op tables for nybulah's simulations | nybulah | not here |
 
@@ -21,47 +21,69 @@ and fails if the stored values differ.
 
 ## Budgets
 
+Each budget is derived from the drive schedules, the ATmega32U2 datasheet
+(doc 7799) or the USB 2.0 specification, and takes the value its
+derivation gives. Where the derivation gives a range, the rule that picks
+the value is stated.
+
 | Budget | Value | Derivation |
 |---|---|---|
 | clock | 62.5 ns | 16 MHz crystal, prescaler set to 1 at start (the factory fuse divides by 8) |
-| rise R | 16 clocks (1 µs) | longest time from the last device's release to the adapter's input reading released. Hardware stages measure every line with release_time and require ≤ R |
-| poll P | 6 clocks | SYNC poll loop period (test, branch and slice count). A faster loop is allowed: P is the detection uncertainty in every formula |
-| sync S | 1 clock | the input synchroniser delays a pin change by ½ to 1½ clocks (datasheet, port pin synchronisation). 1 is the centre, and the ±½ lies inside every slack |
-| found F | 4 clocks | detection to the first data-carrying output change (write P0, the go release in bursts is F + 2) |
-| go release, X read | 2 clocks | DATA released right after detection, long before the drive's first pair write (13 cycles) |
-| go release, bursts and SRQ | 6 clocks | F + 2 |
-| grace | 32 drive cycles | over the drive's longest path from reading go to writing SYNC, 18 cycles |
-| slice | 20 ms | with grace and one USB service pass it stays under the 25 ms service bound, half of the 50 ms USB 2.0 §9.2.6.4 gives a standard request without a data stage |
-| SRQ poll | 5 clocks | next-byte fall poll inside an SRQ read burst |
-| SRQ encode | 3 clocks | building a bit's port value; SRQ write first bit at F + encode = 7 |
-| stream fall poll | 6 clocks | = P |
-| stream gap | 20 ms | equals the drive's keepalive bound (`ADAPTER_GAP_US` in `drive/mfmstream.s`). The 1571 stream sends more often than that while the disk turns |
+| poll P | 6 clocks | the shortest SYNC poll loop that also counts the slice: SBIW 2, BREQ not taken 1, SBIC not skipping 1, RJMP 2 (datasheet instruction set summary). A 16-bit counter at 6 clocks spans 24.5 ms, enough for the slice |
+| sync S | 1 clock | the input synchroniser delays a pin change by ½ to 1½ clocks (datasheet §12.2.4, port pin synchronisation). 1 is the centre; the ±½ lies inside every slack |
+| rise R | 16 clocks (1 µs) | an acceptance bound, not a physical constant: hardware stages measure every line's release time and require ≤ R. R costs slack in every window, so it is the smallest round bound that clears an open-collector bus with drive pull-ups and leaves margin; the tightest window (SRQ read at 2 MHz, 32 clocks) then keeps σ = (32 - R - P) // 2 = 5 clocks a side. R ≤ 24 would keep σ ≥ 1 |
+| found F | 2 clocks | detection to the first output write: SBIC skipping a one-word RJMP takes 2 clocks, and the next instruction is an OUT of a value prepared before go. Every first action after detection is that one write: the go release in reads, the first pair in XB writes, the first bit in SRQ writes |
+| grace | 21 drive cycles | the drive's longest path from reading go to writing SYNC, 18 cycles (`drive.go_to_sync_max_cycles`), plus the rise and one poll after the release, (R + P) / f rounded up at the faster drive clock (f = 8): 18 + ⌈22 / 8⌉ |
+| slice | 20 ms | slice + one USB service pass (`service_pass_max_ms`) ≤ the 25 ms service bound, in whole ms: 25 - 4 - grace (21 µs) = 20.98, so 20 |
+| SRQ poll | 5 clocks | the next-byte fall poll counts polls in 8 bits: DEC 1, BREQ not taken 1, SBIC 1, RJMP 2 |
+| stream fall poll | 6 clocks | = P: the stream's gap is 20 ms, so the poll counts in 16 bits like the slice |
+| stream gap | 20 ms | the drive's keepalive bound (`ADAPTER_GAP_US` in `drive/mfmstream.s`, `drive.stream.keepalive_bound_us`). The 1571 stream sends more often than that while the disk turns |
 | ATN hold min | 8624 µs | 256 bytes × 8 cells × 4 µs (zone 0) × 300/285 (slowest speed) = 8623.2 µs, rounded up: the drive checks ATN at least once per 256 bytes |
-| ATN quiet | 1000 µs | 25 byte periods at 2 MHz with SRQ released: the drive's shift register has stopped |
-| ATN hold max | 50 ms | bounds the stop when a drive keeps clocking |
+| ATN quiet | 1000 µs | after its ATN check the drive sends at most its due metadata and its ATN end, SR_PERIOD (40 cycles, 20 µs) apart; 1000 µs of SRQ released is 50 such periods, so the drive has stopped |
+| ATN hold max | 29 624 µs | hold min + stream gap + quiet: a drive still clocking after that has gone longer than its own keepalive bound without obeying ATN, and holding longer cannot help |
 | bank, burst, stream unit | 32, 64, 64 bytes | [usb](usb.md#endpoints), [transports](transports.md#framing-on-usb) |
-| ppm_design | 200 | two crystals at ±100 ppm; slack is checked with it over a 64-byte burst |
+| ppm_design | 200 | two crystals, the drive's and the adapter's, each assumed within ±100 ppm; slack is checked with it over a 64-byte burst |
 | handshake sample | 16 clocks | = R |
+
+### USB and watchdog timing (`[usb.timing]`)
+
+| Value | Derivation |
+|---|---|
+| control_service_max_ms = 25 | USB 2.0 §9.2.6.4 and §9.2.6.3: 50 ms for a standard request without a data stage, and for SetAddress. A request can arrive just as a timed section starts and must then wait the whole section and its own service pass, so section + pass ≤ 50 ms; half of 50 leaves the rest for the host's frame scheduling. The longest section otherwise is a 64-byte XB read burst at 1 MHz, 64 × 67 µs = 4.3 ms, so nothing needs more |
+| service_pass_max_ms = 4 | the longest control transfer xumer serves, identify: setup, two 32-byte data packets and the status stage, each in its own 1 ms frame at worst |
+| watchdog_ms = 64 | the longest stretch without a watchdog restart is a timed section plus a service pass, 29 ms; the watchdog period is the shortest datasheet setting at least twice that (Table 10-3: 4K cycles, 64 ms typical at 5 V) |
+| detach_hold_ms = 1 | a hub detects a disconnect after SE0 for TDDIS, 2.5 µs at most (USB 2.0 Table 7-13); 1 ms is the smallest whole-ms hold above it |
+| bootloop_limit = 2 | one watchdog reset before the first command can be a single fault; a second in a row is a pattern |
+| enumeration_guard_ms = 20000 | a firmware that cannot enumerate must reach the bootloader, and a slow host must not be mistaken for it. The host's attach sequence takes about a second (100 ms debounce, USB 2.0 §7.1.7.3, then reset, address and descriptors); 20 s covers a host that enumerates late, at the cost of 20 s to recovery |
+
+### IEC values
+
+`[iec]` values follow one rule, with each row in
+[iec](iec.md#adapter-obligations): the adapter's own actions take the
+table's typical value where it gives one (what the C64 does, which drives
+are built for) and twice the minimum where it gives only a minimum; waits
+on another device take the table's maximum. Notes 4 and 5 of the table
+override this where they ask for more. `reset_hold_ms` = 100 and
+`reset_settle_default_s` = 30 are derived in [IEC constants](#iec-constants).
+
+### Host defaults (`[host.defaults]`)
+
+| Value | Derivation |
+|---|---|
+| control_timeout_s = 0.5 | USB 2.0 §9.2.6.4 gives a device 500 ms to return a request's first data packet; xumer answers within 29 ms |
+| command_timeout_s = 5.0 | USB's general request limit (§9.2.6.1), used as the default for bulk commands; every call may pass its own |
+| dos_command_timeout_s = 30.0 | = `iec.reset_settle_default_s`: the drive's longest wait at start-up bounds its DOS work outside formatting, which needs an explicit timeout |
+| stream_transfer_bytes = 4096 | 64 units; a multiple of the unit size |
+| stream_inflight = 8 | 8 × 4096 bytes is 0.56 s of stream at 58 182 bytes/s, so the host can be late by half a second without an overrun |
+| progress_interval_s = 0.5 | twice a second is enough for a person to see progress |
 
 ## Derivations
 
 Notation: drive times in cycles, `cyc` the drive cycle in µs, f = 16 cyc,
 R, P, S, F in clocks unless marked µs. A pair written by the drive at w is
 readable from w + R until the next write. Detection lies up to P after the
-true edge. Each offset is centred in its window.
-
-### X (per byte)
-
-Read, with w = (13, 25, 35, 47, 57) drive writes after SYNC:
-
-- sample k (µs) = ((w_k + w_k+1) cyc + R_µs - P_µs) / 2, in clocks rounded
-- slack k (µs) = ((w_k+1 - w_k) cyc - R_µs - P_µs) / 2
-
-Write, with q = (12, 21, 34, 43) drive reads, CLK released at 6, V = cyc / 2
-(drive sampling uncertainty):
-
-- change 0 = F; change k (k = 1..3, µs) = ((q_k-1 + q_k) cyc - P_µs - R_µs) / 2 - S_µs; release = (q_3 + 4) cyc
-- slack 0 = (q_0 - 6) cyc - V - R_µs; slack k = ((q_k - q_k-1) cyc - 2V - P_µs - R_µs) / 2
+true edge. Each offset is centred in its window. Slack values are rounded to
+3 decimals, half to even.
 
 ### XB (per burst)
 
@@ -71,9 +93,12 @@ In integer clocks (floor division), w = (14, 26, 50, 62, 74), q = (12, 20,
 - sample k = ((w_k + w_k+1) f + R - P) // 2
 - change 0 = F; change k = ((q_k-1 + q_k) f - P - R) // 2 - S (k = 1..3);
   next byte P0 = ((q_3 + q_0 + 52) f - P - R) // 2 - S; release = (q_3 + 4) f
-- slack: as for X per window, less the drift d = (offset of the last byte's
-  last sample or change) × ppm. The table gives the minimum over all
-  windows at 0 and 200 ppm
+- read slack per window (µs) = ((w_k+1 - w_k) cyc - R_µs - P_µs) / 2
+- write slack: first window (q_0 - 6) cyc - V - R_µs, with V = cyc / 2 the
+  drive's sampling uncertainty; window k ((q_k - q_k-1) cyc - 2V - P_µs -
+  R_µs) / 2, the next byte's P0 window included
+- with drift: less d = (offset of the last byte's last sample or change) ×
+  ppm. The table gives the minimum over all windows at 0 and 200 ppm
 
 ### SRQ
 
@@ -85,7 +110,10 @@ the first fall. The next fall comes 7 to 14 cycles later.
 - next start = ((30 + 37) f + R - P) // 2; polls = ((30 + 14 + 32) f - start) // 5 + 2 (one byte past the latest fall)
 - σ = (32 - R - P) // 2 = 5 clocks: the slack of the tightest read window (2 MHz, 32 clocks)
 - bit = max(2 (R + σ) + f, ⌈((39 + 1) f + R + σ) / 8⌉): DATA settled before the drive can see SRQ rise (low ≥ R + σ) and held until it surely has (high ≥ R + σ + f), and the byte period covers the drive's 39-cycle loop
-- low = (bit - f) // 2; byte period = 8 bit; first = F + encode
+- low = (bit - f) // 2; byte period = 8 bit; first = F
+- read slack = (4 f - R - P) / 2 (µs: / 16)
+- write slack: set-up = low - R, hold = (bit - low) - R - f, loop = byte
+  period - (39 + 1) f - R
 - stream framing check window = [30 f + R, (40 - 1) f - P] = [256, 306] at f = 8
 
 ### Drive-bound rates
@@ -103,9 +131,12 @@ drive Hz / period, before per-burst overhead:
 ## IEC constants
 
 `[iec]` values and their derivations are in [iec](iec.md#adapter-obligations).
-`reset_hold_ms` = 100: far longer than any drive's reset circuit needs, and
-short next to a DOS boot. `reset_settle_default_s` = 30: above the longest
-stock DOS start-up, which nybulah derives from the ROMs as 28.64 s (the
+`reset_hold_ms` = 100: the drives' reset circuits are not described in the
+sources checked ([notes](notes.md#open-from-the-review)), so the hold is
+set by the other side of the trade: 100 ms is short next to the DOS boot
+that follows, which takes seconds, and long next to the reset pulse a
+6502 needs (2 clock cycles). `reset_settle_default_s` = 30: the longest stock DOS start-up,
+which nybulah derives from the ROMs as 28.64 s, rounded up (the
 1581's power-on test plus its boot-file search; nybulah `docs/hardware.md`,
 "Outer limit").
 
@@ -129,8 +160,7 @@ and in CI.
 
 | Section | From → to | Relation | Value |
 |---|---|---|---|
-| x_read_f16 | detect → sample0..3 | = | `derived.x.f16.sample_clocks` |
-| x_write_f8 | detect → change0..4 | = | `derived.x.f8.change_clocks` |
+| xb_write_f8 | detect → change0..5 (byte 0) | = | `derived.xb.f8.change_clocks` |
 | xb_read_f16 | detect → sample0..3 (byte 0) | = | `derived.xb.f16.sample_clocks` |
 | xb_read_f16 | loop → loop | = on every path, bank hand-off included | `send_period_clocks` |
 | srq_read_f8 | detect → sample0..7; detect → first next-fall poll; fall poll period | =, =, ≤ | `sample_clocks`, `next_start_clocks`, `srq_poll_clocks` |

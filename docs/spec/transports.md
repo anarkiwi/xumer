@@ -15,7 +15,6 @@ released while ATN is released.
 | Transport | Lines | Clocking | Drives | Caps |
 |---|---|---|---|---|
 | handshake | CLK, DATA | every bit acknowledged | 1541, 1571, 1581 | handshake |
-| X | CLK, DATA | drive schedule per byte | 1541, 1571 (1 or 2 MHz) | x, x2 |
 | XB | CLK, DATA | drive schedule per burst of ≤ 64 bytes | 1541, 1571, 1581 | xb, xb2 |
 | SRQ | SRQ, DATA (+ CLK for go and SYNC) | drive CIA shift register | 1571, 1581 | srq, srq2 |
 | SRQ stream | SRQ, DATA, CLK (metadata) | drive CIA shift register, no flow control | 1571 at 2 MHz, 1581 | stream |
@@ -24,11 +23,17 @@ The `clk2` flag selects the 2 MHz schedule (f = 8). A 1581 always runs at
 2 MHz. A 1571 runs at whichever clock its DOS left it at, which the client
 reads and passes.
 
+There is no per-byte timed transport. nybulah's X transport
+(`drive/proto_x.inc`, one go and SYNC per byte) runs on the same drives
+and lines as XB, and XB moves any length from 1 byte with one go and SYNC
+per burst of up to 64, so X adds firmware and checker work without serving
+a case XB does not. XB uses the same open and close.
+
 ## Common rules
 
 ### Timed sections
 
-Every byte or burst of X, XB, SRQ and the stream runs as a timed section:
+Every burst of XB and SRQ, and the stream, runs as a timed section:
 hand-written assembly, interrupts disabled, no USB servicing, cycle counts
 verified by the checker ([timing](timing.md#cycle-checker)). Offsets are
 counted in clocks from **detection**: the first poll that sees SYNC after a
@@ -36,31 +41,33 @@ poll that saw the line released.
 
 ### Go, SYNC and slices
 
-Used by X, XB, SRQ and the stream:
+Used by XB, SRQ and the stream:
 
-1. The adapter makes sure it can complete the whole byte or burst without
+1. The adapter makes sure it can complete the whole burst without
    USB (below), disables interrupts and asserts go.
 2. It polls the SYNC line at most every `poll_clocks` (6): first for
    released, then for asserted. That poll is detection.
 3. If there is no detection within `slice_ms` (20 ms), it releases go and
-   keeps polling for `grace_cycles` (32) drive cycles. A drive that read go
+   keeps polling for `grace_cycles` (21) drive cycles. A drive that read go
    just before the release asserts SYNC within 18 cycles
    (`drive.go_to_sync_max_cycles`), and that detection is served normally.
    Otherwise the adapter enables interrupts, services USB, and asserts go
    again unless the command's timeout has passed (`timeout`). The status
    flag `retracted` records that this happened.
-4. Go is released whenever the adapter is not inside a byte or burst, so a
+4. Go is released at `found_clocks` (2) after detection, by the first
+   output write: in a read the go line is released, in a write the first
+   pair replaces it.
+5. Go is released whenever the adapter is not inside a burst, so a
    host that stops leaves the drive waiting in a loop its own watchdog
    ends (1 s inside a command, 10 s between commands; half at 2 MHz).
 
 ### USB readiness
 
 - Read bursts start only when both IN banks are free (64 bytes of room).
-  Per-byte X reads buffer the byte in RAM.
 - Write bursts of k bytes start only when the bytes are already in the OUT
   banks: for k ≤ 32 the current bank holds at least k bytes; for k > 32 the
-  current bank holds 32 and both banks are full. Per-byte X writes need one
-  byte. If the bytes do not arrive within the command timeout: `out_underrun`.
+  current bank holds 32 and both banks are full. If the bytes do not
+  arrive within the command timeout: `out_underrun`.
 - Bank hand-offs inside a burst (after byte 31) are at a fixed point of the
   loop. Every path through the byte loop has the same cycle count.
 
@@ -133,56 +140,31 @@ by the command timeout. The sample in hs_read step 2 is the only timed
 point. It is a short assembly section, and the checker verifies that the
 sample comes at least 16 clocks after the release.
 
-## X
+## Open and close
 
-Drive side: `drive/proto_x.inc`. Model: `nybulah/simx.py` (`Timing`). CLK
-and DATA only. Idle: both released. Go is DATA asserted. SYNC is CLK
-asserted by the drive at t = 0.
+Drive side: `drive/proto_x.inc` (`open`, `close`), shared by nybulah's XB
+and SRQ monitors. CLK and DATA only; idle: both released.
 
-**x_open** (shared by X, XB and SRQ; the drive's `open`): wait for CLK
-asserted alone, assert DATA, wait for CLK released, release DATA. The drive
-then waits for DATA released and the bus is idle.
+**fast_open** (the drive has just started its code): wait for CLK asserted
+alone, assert DATA, wait for CLK released, release DATA. The drive then
+waits for DATA released and the bus is idle.
 
-**x_close** (after the client sent its quit command): wait for CLK asserted
-(the drive is leaving), assert DATA, wait for CLK released (the drive
-released everything), release DATA.
+**fast_close** (after the client sent its quit command): wait for CLK
+asserted (the drive is leaving), assert DATA, wait for CLK released (the
+drive released everything), release DATA.
 
-Pairs: each bus slot carries two bits, (DATA, CLK), asserted = 1.
-
-| Slot | read: drive → adapter | write: adapter → drive |
-|---|---|---|
-| P0 | b1, b3 | b0, b2 |
-| P1 | b5, b7 | b1, b3 |
-| P2 | b0, b2 | b4, b6 |
-| P3 | b4, b6 | b5, b7 |
-
-Drive schedule (drive cycles after the SYNC write):
-
-| | SYNC | P0 | P1 | P2 | P3 | after |
-|---|---|---|---|---|---|---|
-| read: drive writes | 0 | 13 | 25 | 35 | 47 | release at 57 or later |
-| write: drive reads | 0 (CLK released at 6) | 12 | 21 | 34 | 43 | |
-
-**x_read**, per byte: assert go; detect SYNC on CLK; release DATA at
-`go_release_read_x_clocks` (2) after detection; sample (DATA, CLK) at
-`sample_clocks` (f = 16: 309 485 661 837; f = 8: 157 245 333 421); assemble
-the byte from the read pairs.
-
-**x_write**, per byte: assert go; detect; drive P0 at `found_clocks` (4)
-after detection (DATA then carries the bit, not go), P1-P3 at
-`change_clocks[1..3]`, release both at `change_clocks[4]` (f = 16: 4 252
-428 604 752; f = 8: 4 120 208 296 376).
-
-Smallest slack on each side of a sample or change: f = 16 read 4.31 µs,
-write 3.31 µs; f = 8 read 1.81 µs, write 1.31 µs.
+Both are waits that service USB, bounded by the command timeout.
 
 ## XB
 
 Drive side: `drive/proto_xb.inc` and `drive/burst.inc`. Model:
-`nybulah/simx.py` (`BurstTiming`). X's lines, idle state, open, close and
-go/SYNC detection, but one go and SYNC per burst of up to 64 bytes. After
-SYNC the drive runs a branch-free loop with a fixed period per byte, and the
-adapter follows it open loop to the end of the burst.
+`nybulah/simx.py` (`BurstTiming`). CLK and DATA only. Idle: both
+released. Go is DATA asserted. SYNC is CLK asserted by the drive at t = 0.
+One go and SYNC per burst of up to 64 bytes. After SYNC the drive runs a
+branch-free loop with a fixed period per byte, and the adapter follows it
+open loop to the end of the burst. Each bus slot carries two bits as
+(DATA, CLK), asserted = 1; the slots and their bits are in the schedule
+below.
 
 Bursts: the adapter cuts each transfer into 64-byte bursts from its start.
 The drive ends its bursts at 64-byte aligned drive addresses, so the client
@@ -197,15 +179,15 @@ Drive schedule (drive cycles after the SYNC write; byte i adds i periods):
 | write: drive reads | 12 (b5,b7) | 20 (b4,b6) | 30 (b1,b3) | 38 (b0,b2) | CLK released at 6 | 52 |
 
 **xb_read**, per burst of n: both IN banks free; assert go; detect; release
-DATA at `go_release_burst_clocks` (6); for byte i sample at
+DATA at `found_clocks` (2); for byte i sample at
 `sample_clocks[k] + i × send_period_clocks` (f = 16: 325 613 901 1093,
 period 1072; f = 8: 165 309 453 549, period 536).
 
 **xb_write**, per burst of n: bytes buffered; assert go; detect; P0 of byte
-0 at `change_clocks[0]` (4); for byte i, P1-P3 at `change_clocks[1..3] +
+0 at `change_clocks[0]` (2); for byte i, P1-P3 at `change_clocks[1..3] +
 i × recv_period_clocks`, P0 of byte i + 1 at `change_clocks[4] + i ×
 period`, and after the last byte release both at `change_clocks[5] + (n-1)
-× period` (f = 16: 4 244 388 532 804 672, period 832; f = 8: 4 116 188 260
+× period` (f = 16: 2 244 388 532 804 672, period 832; f = 8: 2 116 188 260
 396 336, period 416).
 
 Smallest slack (read / write): f = 16 5.31 / 2.81 µs; f = 8 2.31 / 1.06 µs.
@@ -219,7 +201,7 @@ Drive side: `drive/proto_srq.inc` and `drive/burst.inc`. Model:
 shift register: CNT on SRQ, SP on DATA, most significant bit first,
 non-inverting (SP = 1 leaves DATA released; CNT low asserts SRQ). The CIA
 runs at its fastest shift clock, one CNT phase per 2 drive cycles. Open and
-close are X's.
+close are [fast_open and fast_close](#open-and-close).
 
 After an SRQ session the client sends UNLISTEN before other IEC traffic. An
 idle 1571 or 1581 that sees SRQ clocking can set its fast-serial flag,
@@ -235,7 +217,7 @@ Per burst of up to 64 bytes:
 
 1. Both IN banks free. Assert CLK (go). Detect the first SRQ fall with the
    go/SYNC rules.
-2. Release CLK at `go_release_burst_clocks` (6).
+2. Release CLK at `found_clocks` (2).
 3. Sample DATA at `sample_clocks[j]` for bit 7-j (f = 16: 37 101 165 229
    293 357 421 485; f = 8: 21 53 85 117 149 181 213 245). Released = 1.
 4. From `next_start_clocks` after this byte's detection (541 / 273), poll
@@ -262,7 +244,7 @@ SRQ assertion of the burst, release DATA.
 
 | | f = 16 | f = 8 |
 |---|---|---|
-| first (found + encode) | 7 | 7 |
+| first (found; the first bit's port value is built before go) | 2 | 2 |
 | bit, SRQ low / high (clocks) | 83, 33 / 50 | 50, 21 / 29 |
 | byte period | 664 (drive loop bound) | 400 (bit timing bound) |
 | set-up / hold / loop slack | 1.06 / 1.13 / 0.5 µs | 0.31 / 0.31 / 4.0 µs |
@@ -281,7 +263,7 @@ control. The adapter forwards it to USB. f = 8 only (`clk2` required).
 - Go: CLK asserted by the adapter. The drive starts after it sees go; if
   it never does, it returns `ST_NOGO` to the client without streaming.
 - The first SRQ fall is detected with the go/SYNC rules. The adapter
-  releases CLK at `go_release_burst_clocks` (6).
+  releases CLK at `found_clocks` (2).
 - Each byte: DATA sampled at the SRQ read offsets (21 … 245). The drive
   asserts CLK from at least 2 cycles before a metadata byte's shift register
   write until at least 14 cycles after it, and releases it at least 2
@@ -303,22 +285,23 @@ control. The adapter forwards it to USB. f = 8 only (`clk2` required).
 ### Framing on USB
 
 The IN data is a sequence of 64-byte **units** (`[stream]`). Each unit is
-two banks, written in order and handed to USB when full. A unit is either a
-data unit or the terminal unit, which is always the last.
+both banks, written in order and handed to USB as each bank fills. A unit
+is either a data unit or the terminal unit, which is always the last.
 
 Data unit:
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 56 | payload: drive bytes in arrival order, data and metadata mixed |
-| 56 | 7 | metadata bitmap: bit i (byte 56 + i // 8, bit i % 8, least significant first) is 1 when payload byte i is a metadata byte |
-| 63 | 1 | tag: the number of valid payload bytes, 1-56 |
+| 0 | 55 | payload: drive bytes in arrival order, data and metadata mixed |
+| 55 | 7 | metadata bitmap: bit i (byte 55 + i // 8, bit i % 8, least significant first) is 1 when payload byte i is a metadata byte; bit 55 is 0 |
+| 62 | 1 | seq: the unit's number modulo 256, 0 for the first unit |
+| 63 | 1 | tag: the number of valid payload bytes, 1-55 |
 
-Every data unit holds 56 valid payload bytes except the last data unit
+Every data unit holds 55 valid payload bytes except the last data unit
 before the terminal unit, which may hold fewer. Its unused payload bytes
 and bitmap bits are 0.
 
-Terminal unit (all fields little endian):
+Terminal unit (multi-byte fields little endian):
 
 | Offset | Size | Field |
 |---|---|---|
@@ -327,10 +310,11 @@ Terminal unit (all fields little endian):
 | 4 | 4 | payload count: valid payload bytes in all data units |
 | 8 | 4 | metadata count: bitmap bits set in all data units |
 | 12 | 4 | data units sent before this one |
-| 16 | 47 | reserved, 0 |
+| 16 | 46 | reserved, 0 |
+| 62 | 1 | seq, continuing the data units' sequence |
 | 63 | 1 | tag `stream.tag_end` (0xFF) |
 
-Tags 0 and 57-254 are never sent. A metadata byte's position is the
+Tags 0 and 56-254 are never sent. A metadata byte's position is the
 number of data bytes before it in the stream.
 
 Terminal status (`[stream.end]`):
@@ -338,7 +322,7 @@ Terminal status (`[stream.end]`):
 | Code | Name | Condition |
 |---|---|---|
 | 0 | done | a drive end metadata byte (`drive.stream.drive_end`: 0x40, 0x44, 0x48) was delivered |
-| 1 | overrun | a byte needed a new bank and both banks were still with USB. That byte is lost |
+| 1 | overrun | a byte needed a bank and neither was free. That byte is lost |
 | 2 | framing | SRQ still asserted at the framing check. That byte is not delivered |
 | 3 | timeout | no SRQ fall within `stream_gap_us` (20 ms) after a byte |
 | 4 | truncated | a byte needed a new data unit and only the terminal unit's room was left in `in_len`. That byte is not delivered |
@@ -367,10 +351,11 @@ adapter only compares metadata bytes with `drive.stream.drive_end`:
 #### Decoding
 
 The host decodes a stream with whole-array operations and no per-byte
-loop: view the IN data as rows of 64; the last row is the terminal unit
-(tag 0xFF), every other row a data unit (tag 1-56, only the last of them
-below 56). Unpack the seven bitmap bytes of each row into 56 flags, least
-significant bit first. A payload byte is valid when its column is below its
+loop: view the IN data as rows of 64. The last row is the terminal unit
+(tag 0xFF), every other row a data unit (tag 1-55, only the last of them
+below 55). The seq column must step by 1 modulo 256 from 0. Unpack the
+seven bitmap bytes of each row into 56 flags, least significant bit first,
+and keep the first 55. A payload byte is valid when its column is below its
 row's tag. The valid payload bytes in row order are the drive's bytes;
 their flags split them into data and metadata. A metadata byte's position
 is the running count of data flags before it. The terminal unit's counts
@@ -379,42 +364,57 @@ units = data rows.
 
 #### Design
 
-- **Bitmap, not escapes.** The adapter's work per byte is the same
-  whatever the byte: store it, shift the CLK sample into the bitmap. No
-  byte expands, so every path through the byte loop has one length, which
-  the cycle checker requires ([timing](timing.md#cycle-checker)). MFM data
-  from a 1581 holds long runs of 0x00 that an escape scheme doubles.
-- **Fixed cost.** 8 bytes of every 64 are framing, so the USB rate is 8/7
-  of the drive's: at most 57 143 bytes/s for one byte per 40 cycles at
-  2 MHz, whatever the data.
-- **Trailer, not header.** The endpoint FIFO is written in order, and a
-  unit's bitmap is known only after its last byte. Putting it last lets
-  bytes go to the FIFO as they arrive, with no staging in the 1 KiB of
-  SRAM.
-- **64 bytes.** One unit is both banks (`usb.banks` × `usb.bank_bytes`),
-  the 64-byte burst of the other transports. 56 payload bytes need exactly
-  7 bitmap bytes, which leaves one byte for the tag. The bank hand-off
-  after payload byte 31, and the trailer and hand-off after payload byte
-  55, run between the byte's last sample and its framing check, and the
-  checker verifies them on every path.
-- **Separate terminal unit.** It keeps every unit the same size, ends the
-  stream at a known place (the last row), and carries counts that check
-  the decode.
+Each point below weighs one of: the 176 bytes of endpoint memory, the
+cost per byte in the timed loop, unambiguous end and error reporting,
+recovery from a lost packet, and numpy parsing in both host clients.
+
+- **Endpoint memory.** A unit is exactly both banks of the IN endpoint
+  (`usb.banks` × `usb.bank_bytes`), which the memory allows
+  ([usb](usb.md#endpoints)). Bytes go straight to the endpoint FIFO as
+  they arrive; nothing is staged in the 1 KiB of SRAM.
+- **Cost per byte.** The work per byte is the same whatever the byte:
+  store it in the FIFO and shift the CLK sample into the bitmap. Nothing
+  expands, so every path through the byte loop has one length, which the
+  cycle checker requires ([timing](timing.md#cycle-checker)). The bank
+  hand-off after payload byte 31, and the trailer and hand-off after
+  payload byte 54, run between the byte's last sample and its framing
+  check, and the checker verifies them on every path.
+- **Trailer, not header.** The FIFO is written in order, and a unit's
+  bitmap is known only after its last byte.
+- **Fixed overhead.** 9 bytes of every 64 are framing, so the USB rate is
+  64/55 of the drive's: at most 58 182 bytes/s for one byte per 40 cycles
+  at 2 MHz, whatever the data. An escape scheme would cost nothing on most
+  bytes but double the 0x00 runs of MFM data, and its worst case sets the
+  bank budget.
+- **End and errors.** The terminal unit is always the last row and cannot
+  be mistaken for data (tag 0xFF). It carries the status and three counts,
+  so a short or damaged stream fails the count checks rather than parsing
+  as a shorter one. The status block repeats the status for hosts that
+  read only it.
+- **Lost data.** USB bulk transfers are checked and retried by the host
+  controller, so packet loss shows as a transfer error, which ends the
+  stream on the host. Host transfers are whole units (`stream_transfer_bytes`
+  is a multiple of 64), so rows never misalign. The seq byte detects a unit
+  missing for any other reason, such as a host bug that drops a transfer,
+  and locates it; the counts in the terminal unit confirm it.
+- **numpy.** Fixed 64-byte rows make the parse a reshape, a bit unpack,
+  a mask and a cumulative sum ([decoding](#decoding)), the same in nybulah
+  and jennings-handler.
 
 ### Stop
 
 On any end other than done, the adapter stops the drive through ATN: it
 asserts ATN for at least `atn_hold_min_us` (8624 µs), then keeps it until
 SRQ has stayed released for `atn_quiet_us` (1000 µs), and at most until
-`atn_hold_max_us` (50 ms), then releases it. The drive checks ATN at
+`atn_hold_max_us` (29 624 µs), then releases it. The drive checks ATN at
 least once per 256 bytes. At the slowest rate (zone 0, 4 µs cells, at
 285 rpm) that is 256 × 8 × 4 × 300 / 285 = 8623.2 µs, rounded up. The drive
 then sends its ATN end, restores its CIA and port state, and returns to the
 client. The hold is not a timed section, and USB is serviced during it.
 
 The host stops a stream early by ceasing to drain IN: the adapter ends
-with overrun within two bank times (56 bytes, 1.12 ms at one byte per
-20 µs) and stops the drive. The stream does
+with overrun within two bank times (at most 55 payload bytes, 1.1 ms at
+one byte per 20 µs) and stops the drive. The stream does
 not service control requests while it runs, so abort waits for that end.
 
 ### Host side

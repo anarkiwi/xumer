@@ -11,7 +11,7 @@ its USB protocol, firmware structure and host API are new.
 |---|---|
 | versions, identifiers, capability bits, op and request codes, every timing constant | [`spec/xumer.toml`](../../spec/xumer.toml) |
 | meaning and derivation of each value | this directory |
-| drive-side schedules (X, XB, SRQ, stream) | nybulah's drive code, carried into `spec/xumer.toml` with the source file named |
+| drive-side schedules (XB, SRQ, stream) | nybulah's drive code, carried into `spec/xumer.toml` with the source file named |
 
 Firmware headers and host constants are generated from `spec/xumer.toml`
 or checked against it at build time. A value in code that is not in the
@@ -30,7 +30,7 @@ toml, or that disagrees with it, is a build failure.
 | USB | identity, endpoints, framing, status, negotiation, management, bootloader entry | [usb](usb.md) |
 | IEC | standard serial bus as controller: LISTEN, TALK, UNLISTEN, UNTALK, OPEN, CLOSE, byte I/O with EOI, bus reset | [iec](iec.md) |
 | Raw lines | set, release, poll, wait with timeout, release-time measurement | [iec](iec.md#raw-line-access) |
-| Transports | handshake, X, XB, SRQ read and write, SRQ capture stream | [transports](transports.md) |
+| Transports | handshake, XB, SRQ read and write, SRQ capture stream | [transports](transports.md) |
 | Trace | active trace of the adapter's own transactions; passive sniff | [trace](trace.md) |
 | Timing | budgets, derivations, the cycle checker | [timing](timing.md) |
 | Errors | timeouts, abort, watchdog, recovery | [errors](errors.md) |

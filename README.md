@@ -2,8 +2,8 @@
 
 Clean-room firmware for the ZoomFloppy (ATmega32U2) and a Python host library
 and CLI (`xumer`) for Commodore 1541, 1571 and 1581 drives on the IEC bus:
-standard IEC, raw line access, a handshake transport, the timed X and XB
-transports, SRQ fast serial and capture streams, and bus tracing.
+standard IEC, raw line access, a handshake transport, the timed XB
+transport, SRQ fast serial and capture streams, and bus tracing.
 
 Status: specification draft. No code yet.
 

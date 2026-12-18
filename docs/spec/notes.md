@@ -6,27 +6,25 @@ item names what is uncertain and what this spec does for now.
 
 ## Fact or expression
 
-1. **Stream framing.** The capture stream's USB framing is newly designed
-   for xumer: 64-byte units with a metadata bitmap and tag, and a terminal
-   unit ([transports](transports.md#framing-on-usb), `[stream]`). It
-   replaces an escape encoding taken from nybulah's `stream.py`, which had
-   been written to match the forked upstream firmware's stream. What the
-   drive sends, and CLK marking metadata, are unchanged: they come from
-   nybulah's drive code. nybulah's parser (`stream.py`) and its adapter
-   model (`simsrq.py`) change to match. The earlier framing is restorable
-   by reverting the commit that introduced this one.
+1. **Stream framing.** The capture stream's USB framing is designed on
+   its merits for xumer ([transports](transports.md#design)). An earlier
+   draft used an escape encoding from nybulah's `stream.py`, written to
+   match the forked upstream firmware; nothing of it remains. What the
+   drive sends, and CLK marking metadata, come from nybulah's drive code
+   and are unchanged. nybulah's parser (`stream.py`) and adapter model
+   (`simsrq.py`) change to match.
 2. **Adapter offset formulas.** The centring formulas (sample in the middle
    of each drive window, less rise and poll) come from nybulah's `simx.py`
    and `simsrq.py`. They follow from the drive schedules and stated budgets,
    and are treated here as facts. nybulah's docstrings name the upstream
    constants they mirror. The implementer reads those files for numbers
    only ([cleanroom](../cleanroom.md)).
-3. **Budget values that coincide with upstream.** Rise 1 µs, poll 6, found
-   4, slice about 20 ms, grace 32, the 20 ms stream gap, the ATN stop and
-   the 100 ms reset hold equal values in nybulah's model, which match the
-   upstream firmware. Each has its own derivation in
-   [timing](timing.md#budgets). Whether equal numbers with independent
-   derivations raise a concern is for the spec side to decide.
+3. **Budget values.** Every budget is derived in
+   [timing](timing.md#budgets) from the drive schedules, the datasheet or
+   USB 2.0, and takes the value its derivation gives. Some equal values in
+   nybulah's model (poll 6, slice 20 ms, stream gap 20 ms, the ATN hold
+   minimum); they do so because the derivation gives them. Others changed
+   ([design decisions](#design-decisions)).
 4. **Endpoint numbers.** Bulk IN 0x83 and OUT 0x04 follow from the
    datasheet: only endpoints 3 and 4 offer two banks. If upstream uses the
    same numbers, the hardware forces it.
@@ -47,10 +45,9 @@ item names what is uncertain and what this spec does for now.
 ## Discrepancies found in the sources
 
 8. **X block send release.** The comment in `drive/proto_x.inc` puts
-   `sendblk`'s release at t = 69. Counting the code (the second check byte
-   `xsum2` is stored with absolute addressing) gives 71, which is what
-   nybulah's `docs/protocol.md` says. The adapter does not depend on it,
-   because it samples P3 before 57. nybulah should fix the comment.
+   `sendblk`'s release at t = 69; counting the code gives 71 (the second
+   check byte is stored with absolute addressing). xumer has no X
+   transport, so nothing depends on it. nybulah should fix the comment.
 9. **ATN hold minimum.** nybulah's docs state 8622 µs. The formula
    (256 × 8 × 4 × 300 / 285) gives 8623.2 µs. xumer uses 8624.
 
@@ -125,3 +122,47 @@ item names what is uncertain and what this spec does for now.
 24. **Local USB ID.** xumer uses pid.codes' testing ID 1209:0001 and is
     not distributed ([usb](usb.md#the-id-is-not-allocated)). Distributing
     it would first need an allocated ID.
+
+## Design decisions
+
+Each item replaces something that an earlier draft carried over from the
+older protocol, with its reason.
+
+25. **No X transport.** XB runs on every drive and clock that X does, moves
+    any length from 1 byte, and needs one go and SYNC per 64 bytes instead
+    of per byte. Dropping X removes two capability bits, two ops, a
+    derived table and its timed code. nybulah's X monitor (`monitor_s3`)
+    has no adapter side in xumer.
+26. **fast_open, fast_close.** The open and close shared by XB and SRQ are
+    named for what they serve, not for X.
+27. **One first-write offset.** Detection to the first output write is
+    `found_clocks` (2) for every timed transport: the go release in reads,
+    the first pair or bit in writes. An earlier draft used 2, 4 and 6 for
+    the same instruction sequence, and 7 for the first SRQ write bit,
+    whose port value can be built before go.
+28. **Status, ops, caps.** `aborted` is gone: the abort reply has its own
+    state field and no status block. Ops and capability bits are numbered
+    densely after X's removal. The status block, command header and
+    vendor requests are kept: each field has a use for both clients, and
+    16 and 20 bytes fit one packet.
+29. **Timing values that changed by derivation**: grace 21 cycles, ATN
+    hold max 29 624 µs, watchdog 64 ms, detach hold 1 ms, boot-loop limit
+    2, talk turnaround wait 100 µs, host control timeout 0.5 s
+    ([timing](timing.md#budgets)).
+30. **Stream framing**: 64-byte units with bitmap, sequence and count, and
+    a terminal unit ([transports](transports.md#design)).
+
+## Open from the review
+
+31. **Rise R.** The 1 µs bound is an acceptance limit; the drives'
+    pull-up values and the bus capacitance are not in the public sources
+    checked, so R is confirmed only by the stage 1 and 2 measurements.
+32. **Reset hold.** `reset_hold_ms` = 100 is not derived from a drive's
+    reset circuit, whose values are not in the sources checked.
+33. **ATN quiet and the 1581.** The quiet bound assumes the drive's tail
+    after its ATN check is a few bytes 40 cycles apart. The 1581's abort
+    path includes a WD177x force-interrupt wait (`drive/mfm.inc` WDIDLE)
+    that was not traced here; if it can silence SRQ for longer than
+    `atn_quiet_us` before the end byte, the quiet bound must grow.
+34. **Crystal tolerance.** `ppm_design` assumes ±100 ppm for each crystal;
+    neither board's crystal is specified in the sources checked.

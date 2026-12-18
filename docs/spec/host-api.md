@@ -14,7 +14,7 @@ constants come from a module generated from `spec/xumer.toml`.
 | adapter | `Adapter`, `Identity`, `Caps`, `Lines`, `Trace` |
 | IEC | `Iec` (bus ops) |
 | DOS | `Dos` (drives, files, sectors, memory, execution) |
-| transports | `Handshake`, `X`, `XB`, `Srq`, `stream` |
+| transports | `Handshake`, `XB`, `Srq`, `stream` |
 | support | `FakeAdapter`, record and replay, errors |
 
 ## Adapter
@@ -52,7 +52,6 @@ class Adapter:
     iec: Iec
     dos: Dos
     handshake: Handshake
-    def x(self, clock: int = 1) -> X: ...         # clock 1 or 2 (MHz)
     def xb(self, clock: int = 1) -> XB: ...
     def srq(self, clock: int = 1) -> Srq: ...
     def srq_stream(self, max_bytes: int, *, timeout: float,
@@ -181,9 +180,9 @@ class Handshake:
     def write(self, data: bytes, *, timeout: float) -> None: ...
     def close(self) -> None: ...
 
-class X:            # also XB and Srq, same shape; XB/Srq split into 64-byte bursts
-    def open(self, *, timeout: float) -> None: ...       # x_open
-    def close(self, *, timeout: float) -> None: ...      # x_close
+class XB:           # also Srq, same shape; both split into 64-byte bursts
+    def open(self, *, timeout: float) -> None: ...       # fast_open
+    def close(self, *, timeout: float) -> None: ...      # fast_close
     def read(self, n: int, *, timeout: float, progress=None) -> bytes: ...
     def write(self, data: bytes, *, timeout: float, progress=None) -> None: ...
 
@@ -284,7 +283,7 @@ hardware. Contract:
    adapter's outputs and inputs as in [iec](iec.md#lines). Standard IEC,
    raw ops, bus_reset and the handshake run against the drives at line
    level, with the timing minima of [iec](iec.md).
-3. **Timed transports** (X, XB, SRQ, stream) are served by pluggable models
+3. **Timed transports** (XB, SRQ, stream) are served by pluggable models
    registered per op. Without a model, the matching capability bits are
    clear. nybulah's adapter models are expected to move to vagrant-moses
    and register here. The fake defines only the plug-in interface:
