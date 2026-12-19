@@ -147,8 +147,12 @@ within `enumeration_guard_ms` (20 s) after power-up, and the last three
 commands apply. dfu-programmer is deliberately independent of xumer's own
 DFU code, so a fault in xumer cannot block a restore.
 
-dfu-programmer 0.6.1's `start` exits 1, with no message, even when the
-application starts: the device leaves the bus before the request
-completes. Its exit status is therefore not a result. `start` passes when
-the expected application enumerates within `app_wait_ms`; `erase` and
-`flash` keep their exit status as their result.
+A command that makes the device leave the bus cannot report its own
+success: the device is gone before the command's last request completes.
+dfu-programmer 0.6.1's `start` and the v14 tool's bootloader entry
+(`xum1541cfg bootloader`) both exit 1 when they work. For every such
+command (`start`, and the `--v14-enter` command of stage 0) the exit status
+is recorded but is not a result: it passes when the expected device
+enumerates in time (the application within `app_wait_ms`, the bootloader
+within `dfu_wait_ms`). Commands that leave the device on the bus (`erase`,
+`flash`, `--v14-check`) keep their exit status as their result.
