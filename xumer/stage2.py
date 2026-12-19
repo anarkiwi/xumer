@@ -18,7 +18,6 @@ from xumer.verify import LONG_WAIT_S, Skipped, Stage, StepFailed
 
 DRIVE_RANGE = range(8, 31)
 STAGE2_SNIFF_S = 10.0
-FILE_SLACK = 254
 RAM_PROBE = 0x0600
 RAM_PROBE_BYTES = 16
 VECTORS = 0xFFFA
@@ -177,7 +176,10 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         return values
 
     def directory_and_file(self):
-        """2.4: the directory parses; the first PRG reads to blocks x 254 +- 254, twice the same."""
+        """2.4: the directory parses; the first PRG reads nonempty, twice the same.
+
+        Its listed block count is recorded, not compared: a listing can show any count.
+        """
         values = {}
         for dev in self.devices():
             listing = self.adapter.dos.directory(dev)
@@ -190,13 +192,14 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
                 with meter:
                     reads.append(self.adapter.dos.read_file(dev, first.name, progress=update))
             size = len(reads[0])
-            if abs(size - first.blocks * FILE_SLACK) > FILE_SLACK or reads[0] != reads[1]:
-                raise StepFailed(f"device {dev}: {size} bytes for {first.blocks} blocks")
+            if not size or reads[0] != reads[1]:
+                same = "identical" if reads[0] == reads[1] else "different"
+                raise StepFailed(f"device {dev}: {size} then {len(reads[1])} bytes, {same}")
             values[str(dev)] = {
                 "header": listing.header.decode("ascii", "replace"),
                 "id": listing.id.decode("ascii", "replace"),
                 "file": first.name.decode("ascii", "replace"),
-                "blocks": first.blocks,
+                "listed_blocks": first.blocks,
                 "bytes": size,
             }
         return values

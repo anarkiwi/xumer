@@ -490,3 +490,6 @@ ambiguity and the reading implemented; the specification side decides.
     line as received, the name keeps trailing 0xA0 bytes. Step 2.5 compares
     the header sector's name and the listing's header with trailing 0xA0
     removed from both; the parser itself follows the spec.
+    **Resolved: as implemented.** Trailing 0xA0 is removed from both names
+    for the comparison only
+    ([verification](verification.md#stage-2-iec-with-drives), step 2.5).

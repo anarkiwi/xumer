@@ -176,7 +176,7 @@ when the bus reads unpowered.
 | 2.2 drives | `drives()` finds every drive and gives each a model, from a `DRIVE_ROMS` match (model from the ROM name, dos1541 → 1541) or else its 73 text. A ROM with no match is recorded with its SHA-256 (not a failure); no model at all is |
 | 2.3 status | after reset, each status is the drive's 73 power-up message |
 | 2.4 directory and file | directory parses; `read_file` of the first PRG returns at least 1 byte, and a second read is identical. Its listed block count is recorded beside the byte count, not compared: a listing can show any count (found at stage 2: a 2-block file listed as 664 blocks) |
-| 2.5 sector | `read_sector(18, 0)` matches the directory's header name and id |
+| 2.5 sector | `read_sector(18, 0)` matches the directory's header name and id; the names are compared with trailing 0xA0 removed from both |
 | 2.6 memory | `read_memory` of 0xFFFA-0xFFFF matches the identified ROM; write_memory and read_memory round trip in drive RAM, then restored; I/O reads are refused without `allow_io` |
 | 2.7 execute | `upload_and_run` of a single RTS returns, and status still reads |
 | 2.8 safety | every refused command in [host-api](host-api.md#safety) raises `SafetyRefused`, and the recorded session shows no bulk command for it |
