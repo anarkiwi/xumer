@@ -117,10 +117,12 @@ def parser():
     return top
 
 
-def cmd_identify(args, backend, out, _clock):
+def cmd_identify(args, backend, out, clock):
     """xumer identify / xumer caps."""
     try:
-        with Adapter.open(args.serial, backend=backend, timeout=args.timeout) as adapter:
+        with Adapter.open(
+            args.serial, backend=backend, timeout=args.timeout, clock=clock
+        ) as adapter:
             identity = adapter.identity
     except InBootloader:
         out.emit({"bootloader": "03eb:2ff0"}, "only the DFU bootloader (03eb:2ff0) is present")

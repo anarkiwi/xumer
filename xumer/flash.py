@@ -11,6 +11,7 @@ from xumer.adapter import (
     Adapter,
     SystemClock,
     candidates,
+    claim,
     is_app,
     is_bootloader,
 )
@@ -104,7 +105,9 @@ class Flasher:
 
     def identify_app(self):
         """Open, identify and close the running application."""
-        with Adapter.open(self.serial, backend=self.backend, timeout=self.timeout) as adapter:
+        with Adapter.open(
+            self.serial, backend=self.backend, timeout=self.timeout, clock=self.clock
+        ) as adapter:
             return adapter.identity
 
     def enter(self, dry_run=False):
@@ -120,7 +123,9 @@ class Flasher:
             )
         if state is None:
             raise AdapterNotFound("no xumer adapter or bootloader found")
-        with Adapter.open(self.serial, backend=self.backend, timeout=self.timeout) as adapter:
+        with Adapter.open(
+            self.serial, backend=self.backend, timeout=self.timeout, clock=self.clock
+        ) as adapter:
             identity = adapter.identity
             if not dry_run:
                 adapter.enter_dfu()
@@ -145,8 +150,13 @@ class Flasher:
 
     def _open_dfu(self):
         info = self.wait_for(is_bootloader, DFU_WAIT_S, "bootloader (03eb:2ff0)")
+        found_at = self.clock.monotonic()
         handle = self.backend.open(info)
-        handle.claim(0)
+        try:
+            claim(handle, self.clock, found_at)
+        except BaseException:
+            handle.close()
+            raise
         return handle, Dfu(handle, self.clock, max(self.timeout, COMMAND_TIMEOUT_S))
 
     def program(self, image):

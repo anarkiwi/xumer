@@ -43,7 +43,7 @@ from xumer.constants import (
     Status,
 )
 from xumer.dfu import COMMAND_FRAME, SUFFIX_BYTES, DfuState, DfuStatus, Request
-from xumer.errors import Disconnected, Stalled, XumerTimeout
+from xumer.errors import Busy, Disconnected, Stalled, XumerTimeout
 
 WDRF = 0x08
 PORF = 0x01
@@ -597,6 +597,8 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
         self.iec = FakeIec()
         self.clock_ppm = 0.0
         self.port_enabled = True
+        self.claim_busy_s = 0.0
+        self.appeared = clock.now
         self.seen = []
         self.device = None
         self._pending = None
@@ -605,6 +607,7 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
 
     def _become(self, mode, reset_cause, at=None):
         self.address += 1
+        self.appeared = self.clock.now if at is None else at
         self._guard = None
         if mode == "app":
             try:
@@ -696,7 +699,10 @@ class FakeHandle(Handle):
         return self._live().serial
 
     def claim(self, interface=0):
+        """Busy while another service holds it: claim_busy_s after the device appeared."""
         self._live()
+        if self.board.clock.now < self.board.appeared + self.board.claim_busy_s:
+            raise Busy(f"{self.info.ident}: interface claimed elsewhere")
         self.claimed.add(interface)
 
     def release(self, interface=0):
