@@ -4,71 +4,34 @@
 #include "check.h"
 #include "engine.h"
 #include "fake_hw.h"
+#include "harness.h"
 #include "xu_image.h"
 
-#define FULL ((uint32_t)XU_CAPS_FULL_IMAGE_MASK)
+#define FULL HARNESS_FULL
 #define ATN XU_LINE(ATN)
 #define CLK XU_LINE(CLK)
 #define DATA XU_LINE(DATA)
 #define RESET XU_LINE(RESET)
-#define PROTOCOL ((XU_PROTOCOL_MAJOR << 8) | XU_PROTOCOL_MINOR)
-#define TAG 0x4321
-
-static xu_engine_t e;
-static uint32_t now;
-
-static void command(uint8_t op, uint8_t flags, const uint8_t *params,
-                    uint8_t plen, uint32_t out_len, uint32_t in_len,
-                    uint32_t timeout_ms) {
-  uint8_t b[32] = {'X', 'C', op, flags, TAG & 0xFF, TAG >> 8, plen, 0};
-  xu_put32(b + 8, out_len);
-  xu_put32(b + 12, in_len);
-  xu_put32(b + 16, timeout_ms);
-  memcpy(b + 20, params, plen);
-  fake_send(b, (uint8_t)(20 + plen));
-}
-
-static void setup(uint32_t caps) {
-  fake_reset();
-  xu_engine_init(&e, caps);
-  xu_engine_identify(&e, PROTOCOL);
-  now = 1000;
-}
-
-/* Poll until a command completes; returns the polls taken, 0 if none did. */
-static unsigned run(unsigned limit) {
-  for (unsigned i = 1; i <= limit; i++) {
-    now++;
-    if (xu_engine_poll(&e, now)) {
-      return i;
-    }
-  }
-  return 0;
-}
-
-static const uint8_t *status(void) { return fake.in[fake.in_count - 1].data; }
-
-static uint32_t detail(void) { return xu_get32(status() + 12); }
-
-static uint32_t count(void) { return xu_get32(status() + 8); }
+#define PROTOCOL HARNESS_PROTOCOL
+#define TAG HARNESS_TAG
 
 static void test_identify_gate(void) {
   uint8_t p[2] = {CLK, CLK};
   fake_reset();
-  xu_engine_init(&e, FULL);
+  xu_engine_init(&engine, FULL);
   command(XU_OPS_LINES_SET, 0, p, 2, 0, 0, 100);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_NOT_IDENTIFIED);
   CHECK_EQ(fake.outputs, 0);
-  xu_engine_identify(&e, PROTOCOL + 1);
+  xu_engine_identify(&engine, PROTOCOL + 1);
   command(XU_OPS_LINES_SET, 0, p, 2, 0, 0, 100);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_VERSION);
-  xu_engine_identify(&e, PROTOCOL + 0x100);
+  xu_engine_identify(&engine, PROTOCOL + 0x100);
   command(XU_OPS_LINES_SET, 0, p, 2, 0, 0, 100);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_VERSION);
-  xu_engine_identify(&e, PROTOCOL);
+  xu_engine_identify(&engine, PROTOCOL);
   command(XU_OPS_LINES_SET, 0, p, 2, 0, 0, 100);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_OK);
@@ -141,7 +104,7 @@ static void test_held_lines(void) {
   command(XU_OPS_LINES_SET, 0, all, 2, 0, 0, 100);
   CHECK(run(10));
   CHECK_EQ(detail(), XU_LINES_ALL);
-  xu_engine_lines(&e, lines);
+  xu_engine_lines(&engine, lines);
   CHECK_EQ(lines[1], XU_LINES_ALL);
   /* lines_set changes only the masked lines */
   uint8_t some[2] = {CLK | DATA, DATA};
@@ -149,7 +112,7 @@ static void test_held_lines(void) {
   CHECK(run(10));
   CHECK_EQ(fake.outputs, XU_LINES_ALL & ~CLK);
   /* idle abort still releases what lines_set left asserted */
-  CHECK_EQ(xu_engine_abort(&e, reply), 0);
+  CHECK_EQ(xu_engine_abort(&engine, reply), 0);
   CHECK_EQ(reply[3], 0);
   CHECK_EQ(xu_get16(reply), 0);
   CHECK_EQ(fake.outputs, 0);
@@ -168,7 +131,7 @@ static void test_held_lines(void) {
   CHECK_EQ(fake.outputs, 0);
   command(XU_OPS_LINES_SET, 0, all, 2, 0, 0, 100);
   CHECK(run(10));
-  xu_engine_session_reset(&e);
+  xu_engine_session_reset(&engine);
   CHECK_EQ(fake.outputs, 0);
   CHECK_EQ(fake.led, 0);
 }
@@ -191,7 +154,7 @@ static void test_lines_wait(void) {
   command(XU_OPS_LINES_WAIT, 0, want_clk, 2, 0, 0, 60000);
   CHECK_EQ(run(50), 0);
   CHECK(fake.led);
-  CHECK_EQ(xu_engine_abort(&e, reply), 1);
+  CHECK_EQ(xu_engine_abort(&engine, reply), 1);
   CHECK_EQ(xu_get16(reply), TAG);
   CHECK_EQ(reply[2], XU_OPS_LINES_WAIT);
   CHECK_EQ(reply[3], 1);
@@ -245,24 +208,26 @@ static void test_bus_reset(void) {
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_BUS_BUSY);
   CHECK_EQ(fake.outputs, 0);
+  /* each poll holds or settles for at most one wait slice of fine time */
   fake.lines = CLK | DATA;
   command(XU_OPS_BUS_RESET, 0, p, 4, 0, 0, 1000);
-  CHECK_EQ(run(10 * XU_TICKS_PER_MS), 0);
+  CHECK_EQ(run(5), 0);
   CHECK_EQ(fake.outputs, RESET);
-  CHECK_EQ(run(20 * XU_TICKS_PER_MS), 0);
+  CHECK(fake.fine >= 3 * XU_CLOCKS_PER_US * 1000UL);
+  CHECK_EQ(run(20), 0);
   CHECK_EQ(fake.outputs, 0);
   fake.lines = 0;
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_OK);
-  CHECK(detail() >= 19 && detail() <= 21);
+  CHECK(detail() >= 10 && detail() <= 16);
   fake.lines = CLK;
   command(XU_OPS_BUS_RESET, 0, p, 4, 0, 0, 1000);
-  CHECK(run(100 * XU_TICKS_PER_MS));
+  CHECK(run(100));
   CHECK_EQ(status()[3], XU_STATUS_TIMEOUT);
   CHECK_EQ(detail(), 50);
   uint8_t no_settle[4] = {1, 0, 0, 0};
   command(XU_OPS_BUS_RESET, 0, no_settle, 4, 0, 0, 1000);
-  CHECK(run(10 * XU_TICKS_PER_MS));
+  CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_OK);
   CHECK_EQ(detail(), 0);
   uint8_t long_hold[4] = {0xFF, 0xFF, 0, 0};
@@ -365,7 +330,7 @@ static void test_sniff(void) {
   fake.bank_len = 32;
   sniff(10, 4096, 1);
   CHECK_EQ(run(1000), 0);
-  CHECK_EQ(e.state, XU_ENG_ZLP);
+  CHECK_EQ(engine.state, XU_ENG_ZLP);
   CHECK_EQ(fake.in_count, 0);
 }
 
@@ -388,22 +353,22 @@ static void test_unsupported(void) {
   CHECK_EQ(status()[3], XU_STATUS_NOT_SUPPORTED);
   CHECK_EQ(fake.outputs, 0);
   setup(FULL);
-  command(XU_OPS_LINES_SET, 0x80, p, 2, 0, 0, 100);
+  command(XU_OPS_ECHO, 0x80, p, 0, 0, 0, 100);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_NOT_SUPPORTED);
-  command(XU_OPS_IEC_UNLISTEN, 0, p, 0, 0, 4, 100);
+  command(XU_OPS_FAST_CLOSE, 0, p, 0, 0, 4, 100);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_NOT_SUPPORTED);
   CHECK_EQ(fake.in[fake.in_count - 2].len, 0);
   /* a rejected command's OUT data is discarded before its status */
-  command(XU_OPS_IEC_WRITE, 0, p, 0, 40, 0, 100);
+  command(XU_OPS_XB_WRITE, 0, p, 0, 40, 0, 100);
   CHECK_EQ(run(10), 0);
   fake_send(p, 32);
   CHECK_EQ(run(10), 0);
   fake_send(p, 8);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_NOT_SUPPORTED);
-  command(XU_OPS_IEC_WRITE, 0, p, 0, 40, 0, 1);
+  command(XU_OPS_XB_WRITE, 0, p, 0, 40, 0, 1);
   CHECK(run(1000));
   CHECK_EQ(status()[3], XU_STATUS_TIMEOUT);
 }

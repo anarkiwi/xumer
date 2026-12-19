@@ -10,7 +10,7 @@ static uint8_t header(uint8_t *b, uint8_t op, uint8_t plen, uint32_t out_len,
   b[0] = 'X';
   b[1] = 'C';
   b[2] = op;
-  b[3] = 0x80;
+  b[3] = 0;
   b[4] = 0x34;
   b[5] = 0x12;
   b[6] = plen;
@@ -24,6 +24,7 @@ static void test_decode(void) {
   uint8_t b[32];
   xu_cmd_t c;
   uint8_t n = header(b, 0x01, 0, 5, 5, 1000);
+  b[3] = 0x80;
   CHECK_EQ(xu_cmd_decode(b, n, &c), 0x00);
   CHECK_EQ(c.op, 0x01);
   CHECK_EQ(c.flags, 0x80);
@@ -80,6 +81,33 @@ static void test_decode(void) {
   n = header(b, 0x24, 2, 3, 3, 1000);
   CHECK_EQ(xu_cmd_decode(b, n, &c), 0x04);
   CHECK_EQ(xu_cmd_timeout_ms(&(xu_cmd_t){0}), XU_USB_TIMEOUT_MIN_MS);
+  /* traced: records need at least 12 bytes; OUT and IN together are fine */
+  n = header(b, 0x24, 2, 3, 12, 1000);
+  b[3] = 0x80;
+  CHECK_EQ(xu_cmd_decode(b, n, &c), 0x00);
+  n = header(b, 0x24, 2, 3, 11, 1000);
+  b[3] = 0x80;
+  CHECK_EQ(xu_cmd_decode(b, n, &c), 0x04);
+  n = header(b, 0x01, 0, 3, 3, 1000);
+  b[3] = 0x80;
+  CHECK_EQ(xu_cmd_decode(b, n, &c), 0x00);
+  /* IEC params: device 0-30, secondary 0-31 or none, channel 0-15, after */
+  static const uint8_t iec[][4] = {
+      {0x20, 30, 31, 0x00},  {0x20, 31, 0, 0x04}, {0x20, 4, 0xFF, 0x00},
+      {0x21, 8, 32, 0x04},   {0x24, 8, 15, 0x00}, {0x24, 8, 16, 0x04},
+      {0x25, 8, 0xFF, 0x04}, {0x25, 31, 2, 0x04},
+  };
+  for (unsigned i = 0; i < sizeof(iec) / sizeof(iec[0]); i++) {
+    n = header(b, iec[i][0], 2, 0, 0, 1000);
+    b[20] = iec[i][1];
+    b[21] = iec[i][2];
+    CHECK_EQ(xu_cmd_decode(b, n, &c), iec[i][3]);
+  }
+  for (uint8_t after = 0; after < 4; after++) {
+    n = header(b, 0x28, 1, 0, 0, 1000);
+    b[20] = after;
+    CHECK_EQ(xu_cmd_decode(b, n, &c), after < 3 ? 0x00 : 0x04);
+  }
   /* a short packet fills what it holds */
   header(b, 0x60, 0, 77, 0, 1000);
   CHECK_EQ(xu_cmd_decode(b, 12, &c), 0x04);
@@ -124,7 +152,7 @@ static void test_verdict(void) {
   c.flags = 0x80;
   CHECK_EQ(xu_cmd_verdict(&c, 0x00, &ok, all), 0x05);
   c.op = 0x10;
-  CHECK_EQ(xu_cmd_verdict(&c, 0x00, &ok, full), 0x05);
+  CHECK_EQ(xu_cmd_verdict(&c, 0x00, &ok, full & ~(1UL << 8)), 0x05);
   CHECK_EQ(xu_cmd_verdict(&c, 0x00, &ok, all), 0x00);
   /* clk2: required on srq_stream, refused on XB */
   c.flags = 0;

@@ -25,5 +25,6 @@ void test_command(void);
 void test_engine(void);
 void test_bus(void);
 void test_guards(void);
+void test_iec(void);
 
 #endif

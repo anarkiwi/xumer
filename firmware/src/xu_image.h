@@ -8,7 +8,8 @@
 
 #define XU_CAPS_FULL_IMAGE_MASK                                                \
   (XU_CAP(DFU_ENTRY) | XU_CAP(ECHO) | XU_CAP(BUS_RESET) | XU_CAP(RAW) |        \
-   XU_CAP(TRACE_SNIFF) | XU_CAP(RELEASE_TIME))
+   XU_CAP(IEC) | XU_CAP(TRACE_ACTIVE) | XU_CAP(TRACE_SNIFF) |                  \
+   XU_CAP(RELEASE_TIME))
 
 #if defined(XU_IMAGE_MINIMAL)
 #define XU_IMAGE_KIND XU_IMAGE_KIND_MINIMAL

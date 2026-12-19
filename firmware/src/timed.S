@@ -1,7 +1,8 @@
 /* Timed sections (docs/spec/timing.md#cycle-checker): the sniff loop
- * (docs/spec/trace.md#sniff) and release_time's poll
- * (docs/spec/iec.md#raw-line-access). tools/cyclecheck.py checks both in the
- * linked ELF. */
+ * (docs/spec/trace.md#sniff), release_time's poll
+ * (docs/spec/iec.md#raw-line-access) and the wait loop of the IEC ops
+ * (docs/spec/iec.md#adapter-obligations). tools/cyclecheck.py checks them in
+ * the linked ELF. */
 #include <avr/io.h>
 
 #include "timed.h"
@@ -27,6 +28,12 @@
   .set xc_sniff_sync_target, SNIFF_SYNC_TARGET
   .global xc_release_polls
   .set xc_release_polls, XU_RELEASE_POLLS
+  .global xc_iecwait_stamp_offset
+  .set xc_iecwait_stamp_offset, XU_IECWAIT_STAMP_OFFSET
+  .global xc_iecwait_act_clocks
+  .set xc_iecwait_act_clocks, XU_IECWAIT_ACT_CLOCKS
+  .global xc_iecwait_limit_max
+  .set xc_iecwait_limit_max, XU_IECWAIT_LIMIT_MAX
 
   .section .text.timed, "ax", @progbits
 
@@ -250,6 +257,101 @@ xt_release_\name\()_exit:
   RELEASE_LINE data, PORTD, XU_PINS_DATA_OUT_BIT, PIND, XU_PINS_DATA_IN_BIT
   RELEASE_LINE srq, PORTD, XU_PINS_SRQ_OUT_BIT, PIND, XU_PINS_SRQ_IN_BIT
   RELEASE_LINE reset, PORTD, XU_PINS_RESET_OUT_BIT, PIND, XU_PINS_RESET_IN_BIT
+
+/* uint8_t xu_iec_wait_loop(xu_iecwait_t *w): r24:r25 = w. Samples the lines
+ * until (sample & mask) == value, writing act to port D at once when it
+ * does, or until limit clocks have passed since the start stamp. Each change
+ * goes into the edge buffer while there is room. Returns 1 when matched.
+ * Registers: r16 room, r17 previous sample, r18 sample, r19 act, r20 mask,
+ * r21 value, r22:r23 limit, r24:r25 timer, r26:r27 edge buffer, r28:r29
+ * start stamp, r30:r31 w. */
+  .global xu_iec_wait_loop
+  .global xt_iecwait_enter
+xu_iec_wait_loop:
+xt_iecwait_enter:
+  cli
+  push r16
+  push r17
+  push r28
+  push r29
+  movw r30, r24
+  ldd r20, Z+XU_IECWAIT_MASK
+  ldd r21, Z+XU_IECWAIT_VALUE
+  ldd r19, Z+XU_IECWAIT_ACT
+  ldd r16, Z+XU_IECWAIT_ROOM
+  ldd r22, Z+XU_IECWAIT_LIMIT
+  ldd r23, Z+XU_IECWAIT_LIMIT+1
+  movw r26, r30
+  adiw r26, XU_IECWAIT_EDGES
+  ldi r17, XU_IECWAIT_NONE
+  .global xt_iecwait_start
+xt_iecwait_start:
+  lds r28, MEM(TCNT1L)
+  lds r29, MEM(TCNT1H)
+  std Z+XU_IECWAIT_START, r28
+  std Z+XU_IECWAIT_START+1, r29
+  .global xt_iecwait_loop
+  .global xt_iecwait_sample
+xt_iecwait_loop:
+xt_iecwait_sample:
+  in r18, IO(PIND)
+  andi r18, XU_IECWAIT_INPUTS
+  sbic IO(PINC), XU_PINS_ATN_IN_BIT
+  ori r18, XU_IECWAIT_ATN
+  cp r18, r17
+  brne .Liecwait_change
+.Liecwait_time:
+  lds r24, MEM(TCNT1L)
+  lds r25, MEM(TCNT1H)
+  sub r24, r28
+  sbc r25, r29
+  cp r24, r22
+  cpc r25, r23
+  brlo xt_iecwait_loop
+  clr r24
+  rjmp .Liecwait_leave
+.Liecwait_change:
+  .global xt_iecwait_stamp
+xt_iecwait_stamp:
+  lds r24, MEM(TCNT1L)
+  lds r25, MEM(TCNT1H)
+  mov r17, r18
+  mov r0, r18
+  and r0, r20
+  cp r0, r21
+  breq xt_iecwait_act
+  tst r16
+  breq .Liecwait_time
+  st X+, r24
+  st X+, r25
+  st X+, r18
+  dec r16
+  rjmp .Liecwait_time
+  .global xt_iecwait_act
+xt_iecwait_act:
+  out IO(PORTD), r19
+  std Z+XU_IECWAIT_STAMP, r24
+  std Z+XU_IECWAIT_STAMP+1, r25
+  tst r16
+  breq .Liecwait_met
+  st X+, r24
+  st X+, r25
+  st X+, r18
+  dec r16
+.Liecwait_met:
+  ldi r24, 1
+.Liecwait_leave:
+  std Z+XU_IECWAIT_SAMPLE, r17
+  std Z+XU_IECWAIT_MET, r24
+  std Z+XU_IECWAIT_ROOM, r16
+  pop r29
+  pop r28
+  pop r17
+  pop r16
+  clr r25
+  .global xt_iecwait_exit
+xt_iecwait_exit:
+  ret
 
   .section .sniff_table, "aw", @nobits
   .global xu_sniff_table

@@ -2,6 +2,41 @@
 
 #include <string.h>
 
+#include "bus.h"
+#include "engine.h"
+
+#define STEP_CLOCKS XU_CLOCKS_PER_US
+#define ATN XU_LINE(ATN)
+#define CLK XU_LINE(CLK)
+#define DATA XU_LINE(DATA)
+#define LINE_BYTE_MASK 0xE0
+#define DEVICE_MASK 0x1F
+#define DEV_EOI_US XU_IEC_PUBLIC_T_YE_MIN
+#define DEV_EOI_HOLD_US XU_IEC_PUBLIC_T_EI_MIN
+#define DEV_TURN_US XU_IEC_PUBLIC_T_TK_TYP
+#define DEV_STEP_US XU_IEC_PUBLIC_T_S_MIN
+#define DEV_VALID_US XU_IEC_PUBLIC_T_V_EXTERNAL_TALKER_MIN
+#define DEV_GIVE_UP_US XU_IEC_PUBLIC_T_F_MAX
+
+enum {
+  D_IDLE,
+  D_L_READY,
+  D_L_START,
+  D_L_EOI,
+  D_L_START2,
+  D_L_LOW,
+  D_L_HIGH,
+  D_T_TURN,
+  D_T_PREP,
+  D_T_WAIT,
+  D_T_EOI1,
+  D_T_EOI2,
+  D_T_SET,
+  D_T_REL,
+  D_T_HOLD,
+  D_T_FRAME,
+};
+
 fake_hw_t fake;
 
 void fake_reset(void) {
@@ -16,7 +51,244 @@ void fake_send(const uint8_t *data, uint8_t len) {
   fake.out_count++;
 }
 
-uint8_t fake_bus(void) { return (uint8_t)(fake.lines | fake.outputs); }
+uint8_t fake_bus(void) {
+  return (uint8_t)(fake.lines | fake.outputs | fake.dev.lines);
+}
+
+void fake_device(uint8_t addr, const uint8_t *tx, unsigned n_tx) {
+  memset(&fake.dev, 0, sizeof(fake.dev));
+  fake.dev.present = 1;
+  fake.dev.addr = addr;
+  memcpy(fake.dev.tx, tx, n_tx);
+  fake.dev.n_tx = n_tx;
+}
+
+static uint8_t asserted(uint8_t line) { return (fake_bus() & line) != 0; }
+
+static void dev_byte(fake_dev_t *d) {
+  uint8_t b = d->shift;
+  if (d->n_rx < FAKE_BYTES) {
+    d->rx[d->n_rx] = b;
+    d->rx_atn[d->n_rx] = d->atn;
+    d->rx_eoi[d->n_rx] = d->eoi;
+    d->n_rx++;
+  }
+  if (!d->atn) {
+    return;
+  }
+  if (b == XU_IEC_UNLISTEN) {
+    d->listening = 0;
+  } else if (b == XU_IEC_UNTALK) {
+    d->talking = 0;
+  } else if ((b & LINE_BYTE_MASK) == XU_IEC_LISTEN) {
+    d->listening = (b & DEVICE_MASK) == d->addr;
+  } else if ((b & LINE_BYTE_MASK) == XU_IEC_TALK) {
+    d->talking = (b & DEVICE_MASK) == d->addr;
+  }
+}
+
+static void dev_atn(fake_dev_t *d) {
+  uint8_t atn = asserted(ATN);
+  if (atn && !d->atn) {
+    d->atn = 1;
+    d->lines = DATA;
+    d->state = D_L_READY;
+    d->timer = 0;
+  } else if (!atn && d->atn && d->state == D_L_READY) {
+    d->atn = 0;
+    d->timer = 0;
+    if (d->talking) {
+      d->lines = 0;
+      d->state = D_T_TURN;
+    } else if (!d->listening) {
+      d->lines = 0;
+      d->state = D_IDLE;
+    }
+  }
+}
+
+static void dev_listen(fake_dev_t *d) {
+  switch (d->state) {
+  case D_L_READY:
+    if (!asserted(CLK) && d->timer >= d->holdoff_us) {
+      d->lines &= (uint8_t)~DATA;
+      d->timer = 0;
+      d->eoi = 0;
+      d->state = D_L_START;
+    }
+    return;
+  case D_L_START:
+  case D_L_START2:
+    if (asserted(CLK)) {
+      d->bit = 0;
+      d->shift = 0;
+      d->state = D_L_LOW;
+    } else if (d->state == D_L_START && d->timer > DEV_EOI_US) {
+      d->lines |= DATA;
+      d->eoi = 1;
+      d->timer = 0;
+      d->state = D_L_EOI;
+    }
+    return;
+  case D_L_EOI:
+    if (d->timer >= DEV_EOI_HOLD_US) {
+      d->lines &= (uint8_t)~DATA;
+      d->state = D_L_START2;
+    }
+    return;
+  case D_L_LOW:
+    if (!asserted(CLK)) {
+      if (!asserted(DATA)) {
+        d->shift = (uint8_t)(d->shift | (1U << d->bit));
+      }
+      d->state = D_L_HIGH;
+    }
+    return;
+  default:
+    if (asserted(CLK)) {
+      if (++d->bit < 8) {
+        d->state = D_L_LOW;
+        return;
+      }
+      if (!d->no_frame_ack) {
+        d->lines |= DATA;
+      }
+      dev_byte(d);
+      d->timer = 0;
+      d->state = D_L_READY;
+    }
+    return;
+  }
+}
+
+static void dev_send(fake_dev_t *d) {
+  uint8_t bit = (uint8_t)((d->tx[d->tx_i] >> d->bit) & 1);
+  switch (d->state) {
+  case D_T_TURN:
+    if (!asserted(ATN) && asserted(DATA) && d->timer >= DEV_TURN_US &&
+        !d->no_turnaround) {
+      d->lines = CLK;
+      d->timer = 0;
+      d->state = D_T_PREP;
+    }
+    return;
+  case D_T_PREP:
+    if (d->tx_i < d->n_tx && d->timer >= DEV_STEP_US) {
+      d->lines &= (uint8_t)~CLK;
+      d->timer = 0;
+      d->state = D_T_WAIT;
+    }
+    return;
+  case D_T_WAIT:
+  case D_T_EOI2:
+    if (!asserted(DATA)) {
+      d->timer = 0;
+      if (d->state == D_T_WAIT && d->tx_i == d->n_tx - 1) {
+        d->state = D_T_EOI1;
+        return;
+      }
+      d->lines |= CLK;
+      d->bit = 0;
+      d->state = D_T_SET;
+    }
+    return;
+  case D_T_EOI1:
+    if (asserted(DATA)) {
+      d->state = D_T_EOI2;
+    }
+    return;
+  case D_T_SET:
+    if (d->timer >= DEV_STEP_US && !d->stall_bits) {
+      d->lines = (uint8_t)(bit ? CLK : (CLK | DATA));
+      d->timer = 0;
+      d->state = D_T_REL;
+    }
+    return;
+  case D_T_REL:
+    if (d->timer >= DEV_STEP_US) {
+      d->lines &= (uint8_t)~CLK;
+      d->timer = 0;
+      d->state = D_T_HOLD;
+    }
+    return;
+  case D_T_HOLD:
+    if (d->timer >= DEV_VALID_US) {
+      d->lines = CLK;
+      d->timer = 0;
+      d->state = ++d->bit < 8 ? D_T_SET : D_T_FRAME;
+    }
+    return;
+  default:
+    if (asserted(DATA)) {
+      d->tx_i++;
+      d->timer = 0;
+      d->state = D_T_PREP;
+      if (d->tx_i == d->n_tx) {
+        d->lines = 0;
+        d->state = D_IDLE;
+      }
+    } else if (d->timer > DEV_GIVE_UP_US) {
+      d->lines = 0;
+      d->state = D_IDLE;
+    }
+    return;
+  }
+}
+
+static void dev_step(void) {
+  fake_dev_t *d = &fake.dev;
+  if (!d->present || d->deaf) {
+    return;
+  }
+  dev_atn(d);
+  d->timer++;
+  if (d->state >= D_T_TURN) {
+    dev_send(d);
+  } else if (d->state != D_IDLE) {
+    dev_listen(d);
+  }
+}
+
+void xu_hw_fine_begin(void) {
+  fake.fine_on = 1;
+  fake.fine = 0;
+}
+
+void xu_hw_fine_end(void) { fake.fine_on = 0; }
+
+uint32_t xu_hw_fine_now(void) { return fake.fine; }
+
+void xu_hw_wait(xu_wait_t *w) {
+  uint32_t start = fake.fine;
+  uint8_t prev = 0xFF;
+  w->count = 0;
+  w->lost = fake.wait_lost;
+  w->met = 0;
+  fake.waits++;
+  for (;;) {
+    dev_step();
+    uint8_t bus = fake_bus();
+    if (bus != prev && w->count < XU_WAIT_EDGES) {
+      w->edge[w->count].t = fake.fine;
+      w->edge[w->count].lines = bus;
+      w->count++;
+    }
+    prev = bus;
+    w->lines = bus;
+    w->t = fake.fine;
+    if (w->mask && (bus & w->mask) == w->value) {
+      w->met = 1;
+      if (w->act != XU_WAIT_NO_ACT) {
+        fake.outputs = w->act;
+      }
+      return;
+    }
+    if (fake.fine - start >= w->limit) {
+      return;
+    }
+    fake.fine += STEP_CLOCKS;
+  }
+}
 
 uint8_t xu_hw_lines(void) { return fake_bus(); }
 
@@ -45,6 +317,9 @@ void xu_hw_in_put(const uint8_t *buf, uint8_t len) {
 }
 
 void xu_hw_in_commit(void) {
+  if (fake.in_count == FAKE_PACKETS) {
+    fake.in_count = 0;
+  }
   fake_packet_t *p = &fake.in[fake.in_count++];
   memcpy(p->data, fake.bank, fake.bank_len);
   p->len = fake.bank_len;

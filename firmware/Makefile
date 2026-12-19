@@ -18,7 +18,7 @@ SNIFF_TABLE := 0x800100
 DATA_START := 0x800200
 
 PORTABLE := src/bus.c src/command.c src/control.c src/descriptors.c \
-	src/engine.c src/guards.c src/identify.c
+	src/engine.c src/guards.c src/iec.c src/identify.c
 AVR_SRC := $(PORTABLE) src/hw_avr.c src/main.c src/usb_poll.c
 LUFA_SRC := $(addprefix $(LUFA_PATH)/Drivers/USB/Core/, \
 	AVR8/Device_AVR8.c AVR8/Endpoint_AVR8.c AVR8/EndpointStream_AVR8.c \

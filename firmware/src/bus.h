@@ -39,6 +39,9 @@
 /* Asserted lines from the two input port values (input low = asserted). */
 uint8_t xu_lines_from_pins(uint8_t pind, uint8_t pinc);
 
+/* Port D input bits of the given lines (ATN has none). */
+uint8_t xu_portd_inputs_from_lines(uint8_t lines);
+
 /* Port bits that assert the given lines (output high = asserted). */
 uint8_t xu_portd_from_outputs(uint8_t outputs);
 uint8_t xu_portc_from_outputs(uint8_t outputs);
