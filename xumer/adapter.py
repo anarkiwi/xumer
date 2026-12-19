@@ -10,6 +10,8 @@ from xumer.backend import LibusbBackend
 from xumer.constants import (
     ABORT_REPLY_BYTES,
     BANK_BYTES,
+    CLAIM_POLL_S,
+    CLAIM_RETRY_S,
     CLOCK_HZ,
     COMMAND_MAGIC,
     COMMAND_TIMEOUT_S,
@@ -41,6 +43,7 @@ from xumer.constants import (
 from xumer.errors import (
     AdapterNotFound,
     BusBusy,
+    Busy,
     InBootloader,
     NotSupported,
     ProtocolError,
@@ -105,6 +108,21 @@ class SystemClock:
     def sleep(seconds):
         """Wait."""
         time.sleep(seconds)
+
+
+def claim(handle, clock, found_at, interface=0):
+    """Claim an interface, retrying Busy until CLAIM_RETRY_S after found_at.
+
+    See docs/spec/usb.md#claiming-after-enumeration.
+    """
+    while True:
+        try:
+            handle.claim(interface)
+            return
+        except Busy:
+            if clock.monotonic() - found_at >= CLAIM_RETRY_S:
+                raise
+        clock.sleep(CLAIM_POLL_S)
 
 
 def host_protocol():
@@ -210,17 +228,20 @@ class Adapter:
     ):
         """Find, claim and identify one adapter (docs/spec/usb.md#identifying-the-device)."""
         backend, close = make_backend(backend, record, replay)
+        clock = clock or SystemClock()
         try:
-            adapter = cls._open_on(backend, serial, timeout, close)
+            adapter = cls._open_on(backend, serial, timeout, close, clock)
         except BaseException:
             close()
             raise
         adapter.raw = raw
-        adapter.clock = clock or adapter.clock
         return adapter
 
     @classmethod
-    def _open_on(cls, backend, serial, timeout, close):
+    def _open_on(
+        cls, backend, serial, timeout, close, clock
+    ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        found_at = clock.monotonic()
         found = candidates(backend, serial)
         if not found:
             if any(is_bootloader(info) for info in backend.devices()):
@@ -233,7 +254,7 @@ class Adapter:
             raise AdapterNotFound(f"several adapters ({serials}); choose one with --serial")
         _, handle, found_serial = found[0]
         try:
-            handle.claim(0)
+            claim(handle, clock, found_at)
             identity = identify_handle(handle, timeout, found_serial)
         except BaseException:
             handle.close()
@@ -245,7 +266,7 @@ class Adapter:
                 f"library {PROTOCOL[0]}.{PROTOCOL[1]}",
                 identity=identity,
             )
-        adapter = cls(handle, identity, on_close=close, timeout=timeout)
+        adapter = cls(handle, identity, on_close=close, timeout=timeout, clock=clock)
         if identity.spec_digest != SPEC_DIGEST:
             warnings.warn(
                 f"device spec digest {identity.spec_digest.hex()} differs from the "

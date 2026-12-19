@@ -313,7 +313,7 @@ class Stage0(Stage):
 
     def check_minimal(self):
         """The minimal image answers a bulk command with not_supported."""
-        with Adapter.open(self.config.serial, backend=self.backend) as adapter:
+        with Adapter.open(self.config.serial, backend=self.backend, clock=self.clock) as adapter:
             _, status = adapter.command(Op.echo, out=b"\x55" * 3, in_len=3, timeout=1.0)
         if status.code != Status.not_supported:
             raise StepFailed(f"echo answered {status.name}, expected not_supported")
@@ -345,7 +345,7 @@ class Stage0(Stage):
 
     def hold(self, control, seconds):
         """Reboot, hold the port disabled for seconds, enable it; (what came, seconds to it)."""
-        with Adapter.open(self.config.serial, backend=self.backend) as adapter:
+        with Adapter.open(self.config.serial, backend=self.backend, clock=self.clock) as adapter:
             adapter.reboot()
         self.sysfs.set_disabled(control, True)
         try:
@@ -590,7 +590,9 @@ class Stage1(Stage):
         """1.8: two reboots without a bulk command: same build, WDRF, no boot-loop count."""
         causes = []
         for _ in range(REBOOTS):
-            with Adapter.open(self.config.serial, backend=self.backend) as adapter:
+            with Adapter.open(
+                self.config.serial, backend=self.backend, clock=self.clock
+            ) as adapter:
                 adapter.reboot()
             identity = self._wait_app()
             self.check_identity(identity)

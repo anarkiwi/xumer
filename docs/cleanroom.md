@@ -150,3 +150,4 @@ its source is not needed.
 | 2026-12-19 | LUFA source: `Drivers/USB/Core/DeviceStandardReq.c` (`USB_Device_ClearSetFeature`), `AVR8/Endpoint_AVR8.h` (`Endpoint_ResetEndpoint`, `Endpoint_ResetDataToggle`) | LUFA-210130, commit fa2cc3e (MIT) | the device side of CLEAR_FEATURE(ENDPOINT_HALT) |
 | 2026-12-19 | ATmega8U2/16U2/32U2 datasheet (doc 7799), as above | 7799D-AVR-11/10 | §21.3 endpoint reset (data toggle unchanged), §21.14 IN endpoint management, UECONX RSTDT |
 | 2026-12-19 | python-libusb1 `USBDeviceHandle.clearHalt` | python-libusb1 3.4.0 | the host stack's clear-halt call |
+| 2026-12-19 | `docs/spec/usb.md#claiming-after-enumeration`, `spec/xumer.toml` (`usb.timing.claim_retry_ms`, `claim_retry_poll_ms`) | xumer main e426d06 | claim retry on Busy |

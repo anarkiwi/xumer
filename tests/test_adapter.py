@@ -4,9 +4,10 @@ import pytest
 
 from tests.helpers import identify_bytes
 from xumer.adapter import Adapter, candidates
-from xumer.constants import Op, Status
+from xumer.constants import CLAIM_POLL_S, CLAIM_RETRY_S, Op, Status
 from xumer.errors import (
     AdapterNotFound,
+    Busy,
     Disconnected,
     InBootloader,
     NotSupported,
@@ -155,3 +156,20 @@ def test_candidates_skip_unreadable_strings(backend, board, monkeypatch):
 
     monkeypatch.setattr("xumer.fake.FakeHandle.product", unreadable)
     assert not candidates(backend)
+
+
+def test_claim_retries_while_busy(backend, board, clock):
+    board.claim_busy_s = 0.12
+    start = clock.now
+    with Adapter.open(backend=backend, clock=clock) as adapter:
+        assert adapter.identity.serial == "0123456789ABCDEF0123"
+    assert 0.12 <= clock.now - start <= 0.12 + CLAIM_POLL_S
+
+
+def test_claim_busy_at_the_bound_raises(backend, board, clock):
+    board.claim_busy_s = 60
+    start = clock.now
+    with pytest.raises(Busy):
+        Adapter.open(backend=backend, clock=clock)
+    assert clock.now - start == pytest.approx(CLAIM_RETRY_S, abs=CLAIM_POLL_S)
+    assert all(handle.closed for handle in backend.opened)

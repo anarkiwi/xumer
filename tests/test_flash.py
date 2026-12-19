@@ -5,7 +5,8 @@ import pytest
 
 from tests.helpers import BUILD_A, BUILD_B, image_data, write_hex
 from xumer import hexfile
-from xumer.errors import AdapterNotFound, DfuError, XumerTimeout
+from xumer.constants import CLAIM_RETRY_S
+from xumer.errors import AdapterNotFound, Busy, DfuError, XumerTimeout
 from xumer.flash import Flasher, FlashError
 
 
@@ -120,3 +121,20 @@ def test_two_bootloaders_refused(clock, board):
         flasher(FakeBackend(clock, [board, second]), clock).wait_for(
             lambda info: info.ident == "03eb:2ff0", 1, "bootloaders"
         )
+
+
+def test_bootloader_claim_waits_out_a_probe(backend, board, clock, hex_b):
+    board.claim_busy_s = 0.3
+    flasher(backend, clock).flash(hex_b)
+    assert np.array_equal(board.flash, hexfile.load(hex_b).data)
+
+
+def test_bootloader_claim_busy_past_the_bound(backend, board, clock, hex_b):
+    board.switch("bootloader", 0)
+    board.present()
+    board.claim_busy_s = 60
+    start = clock.now
+    with pytest.raises(Busy):
+        flasher(backend, clock).program(hexfile.load(hex_b))
+    assert clock.now - start >= CLAIM_RETRY_S
+    assert all(handle.closed for handle in backend.opened)
