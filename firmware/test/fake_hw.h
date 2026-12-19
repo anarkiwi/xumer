@@ -44,6 +44,7 @@ typedef struct {
   uint8_t no_turnaround;
   uint8_t deaf;
   uint8_t stall_bits;
+  uint8_t silent_talker;
 } fake_dev_t;
 
 typedef struct {

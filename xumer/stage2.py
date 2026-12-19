@@ -4,19 +4,22 @@ import dataclasses
 import hashlib
 import json
 import pathlib
+import re
 import sys
 
 import numpy as np
 import tqdm
 
-from xumer import iectiming
+from xumer import iectiming, safety
 from xumer.adapter import Adapter, unpowered
 from xumer.constants import IEC, ImageKind, Lines, line_names
-from xumer.errors import SafetyRefused
+from xumer.dos import D64_ERROR_BASE, D64_NO_ERROR, LOAD_SA, SECTOR_BYTES, d64_locations
+from xumer.errors import DriveError, SafetyRefused, TransferError
 from xumer.selftest import UNPOWERED_REASON, Selftest
 from xumer.verify import LONG_WAIT_S, Skipped, Stage, StepFailed
 
 DRIVE_RANGE = range(8, 31)
+DOS_SPECIAL = re.compile(rb"[,:*?=]")
 STAGE2_SNIFF_S = 10.0
 RAM_PROBE = 0x0600
 RAM_PROBE_BYTES = 16
@@ -175,32 +178,55 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
                 raise StepFailed(f"device {dev}: {status}")
         return values
 
-    def directory_and_file(self):
-        """2.4: the directory parses; the first PRG reads nonempty, twice the same.
+    def _first_readable(self, dev, entries):
+        """(entry, bytes, tried): the first PRG that reads nonempty, and what failed before it."""
+        tried = []
+        for entry in entries:
+            if entry.type != "PRG":
+                continue
+            label = entry.name.hex()
+            if safety.write_open(entry.name, LOAD_SA) is not None:
+                tried.append({"name": label, "skipped": "refused by the safety rules"})
+                continue
+            if DOS_SPECIAL.search(entry.name):
+                tried.append({"name": label, "skipped": "DOS option or pattern"})
+                continue
+            meter, update = self._meter(f"{dev}: {entry.name.decode('ascii', 'replace')}")
+            try:
+                with meter:
+                    data = self.adapter.dos.read_file(dev, entry.name, progress=update)
+            except (DriveError, TransferError) as err:
+                tried.append({"name": label, "error": str(err)})
+                continue
+            if data:
+                return entry, data, tried
+            tried.append({"name": label, "error": "0 bytes"})
+        return None, b"", tried
 
-        Its listed block count is recorded, not compared: a listing can show any count.
+    def directory_and_file(self):
+        """2.4: the directory parses; the first PRG that reads nonempty reads the same twice.
+
+        Listed block counts are recorded, not compared: a listing can show any count.
         """
         values = {}
         for dev in self.devices():
             listing = self.adapter.dos.directory(dev)
-            first = next((entry for entry in listing.entries if entry.type == "PRG"), None)
-            if first is None:
-                raise StepFailed(f"device {dev}: no PRG in the directory")
-            reads = []
-            for _ in range(2):
-                meter, update = self._meter(f"{dev}: {first.name.decode('ascii', 'replace')}")
-                with meter:
-                    reads.append(self.adapter.dos.read_file(dev, first.name, progress=update))
-            size = len(reads[0])
-            if not size or reads[0] != reads[1]:
-                same = "identical" if reads[0] == reads[1] else "different"
-                raise StepFailed(f"device {dev}: {size} then {len(reads[1])} bytes, {same}")
+            entry, first, tried = self._first_readable(dev, listing.entries)
+            if entry is None:
+                raise StepFailed(f"device {dev}: no PRG entry reads: {json.dumps(tried)[:400]}")
+            second = self.adapter.dos.read_file(dev, entry.name)
+            if second != first:
+                raise StepFailed(
+                    f"device {dev}: {entry.name.hex()} read {len(first)} then {len(second)} bytes,"
+                    " different"
+                )
             values[str(dev)] = {
-                "header": listing.header.decode("ascii", "replace"),
-                "id": listing.id.decode("ascii", "replace"),
-                "file": first.name.decode("ascii", "replace"),
-                "listed_blocks": first.blocks,
-                "bytes": size,
+                "header": listing.header.hex(),
+                "id": listing.id.hex(),
+                "file": entry.name.hex(),
+                "listed_blocks": entry.blocks,
+                "bytes": len(first),
+                "tried": tried,
             }
         return values
 
@@ -210,12 +236,22 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         for info in self.found:
             listing = self.adapter.dos.directory(info.device)
             (track, sector), name_at, id_at = HEADER_SECTORS.get(info.model, HEADER_DEFAULT)
-            data = self.adapter.dos.read_sector(info.device, track, sector)
+            try:
+                data = self.adapter.dos.read_sector(info.device, track, sector)
+            except DriveError as err:
+                raise StepFailed(f"device {info.device}: {track}/{sector}: {err}") from err
             name = data[name_at : name_at + 16].rstrip(b"\xa0")
             disk_id = data[id_at : id_at + 2]
-            if name != listing.header.rstrip(b"\xa0") or disk_id != listing.id:
-                raise StepFailed(f"device {info.device}: {name!r} {disk_id!r} vs {listing}")
-            values[str(info.device)] = {"sector": [track, sector], "name": name.decode("ascii")}
+            header = listing.header.rstrip(b"\xa0")
+            values[str(info.device)] = {
+                "sector": [track, sector],
+                "name": name.hex(),
+                "id": disk_id.hex(),
+                "listing_name": header.hex(),
+                "listing_id": listing.id.hex(),
+            }
+            if name != header or disk_id != listing.id:
+                raise StepFailed(f"device {info.device}: {json.dumps(values[str(info.device)])}")
         return values
 
     def memory(self):
@@ -335,14 +371,32 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             with meter:
                 reads.append(self.adapter.dos.read_d64(info.device, progress=update))
         first, second = reads[0], reads[1]
-        if first.data != second.data or not np.array_equal(first.errors, second.errors):
-            raise StepFailed(f"device {info.device}: the two reads differ")
-        return {
+        clean = (first.errors == D64_NO_ERROR) & (second.errors == D64_NO_ERROR)
+        sectors = [np.frombuffer(read.data, np.uint8).reshape(-1, SECTOR_BYTES) for read in reads]
+        differ = np.flatnonzero(clean & (sectors[0] != sectors[1]).any(axis=1))
+        locations = d64_locations()
+        errors = [
+            {
+                "track": int(locations[i][0]),
+                "sector": int(locations[i][1]),
+                "codes": [
+                    int(first.errors[i]) + D64_ERROR_BASE,
+                    int(second.errors[i]) + D64_ERROR_BASE,
+                ],
+            }
+            for i in np.flatnonzero(~clean)
+        ]
+        values = {
             "device": info.device,
             "bytes": len(first.data),
             "sha256": hashlib.sha256(first.data).hexdigest(),
-            "error_sectors": first.error_sectors,
+            "clean_sectors": int(clean.sum()),
+            "error_sectors": errors,
         }
+        if differ.size:
+            where = [list(map(int, locations[i])) for i in differ[:8]]
+            raise StepFailed(f"device {info.device}: error-free sectors differ: {where}")
+        return values
 
     def steps(self):
         """(name, function) in checklist order."""

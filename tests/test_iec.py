@@ -11,7 +11,6 @@ from xumer.errors import (
     NotSupported,
     SafetyRefused,
     TransferError,
-    XumerTimeout,
 )
 from xumer.fake import FakeBackend
 from xumer.stage2 import CountingBackend
@@ -95,12 +94,13 @@ def test_unpowered_bus_is_busy(clock):
             adapter.iec.listen(8)
 
 
-def test_nothing_to_say_times_out(clock):
+def test_nothing_to_say_is_a_frame_error_before_any_byte(clock):
     board = drive_board(clock, {8: "1541"})
     with opened(clock, board)[0] as adapter:
         adapter.iec.talk(8, 3)
-        with pytest.raises(XumerTimeout):
-            adapter.iec.read(timeout=0.2)
+        with pytest.raises(TransferError) as err:
+            adapter.iec.read()
+        assert err.value.status.code == 3 and err.value.status.count == 0
 
 
 def test_argument_checks(clock):

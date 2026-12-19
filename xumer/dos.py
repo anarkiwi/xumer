@@ -11,7 +11,13 @@ from vagrant_moses.roms import DRIVE_ROMS
 
 from xumer import safety
 from xumer.constants import HOST
-from xumer.errors import DeviceNotPresent, DriveError, NotSupported, SafetyRefused
+from xumer.errors import (
+    DeviceNotPresent,
+    DriveError,
+    NotSupported,
+    SafetyRefused,
+    TransferError,
+)
 
 COMMAND_CHANNEL = 15
 LOAD_SA = 0
@@ -60,6 +66,11 @@ def drive_roms():
 def rom_model(name):
     """The drive model a ROM name gives: dos1541 is a 1541."""
     return name.removeprefix(ROM_PREFIX)
+
+
+def d64_locations():
+    """(track, sector) of each sector of a 35-track image, in image order."""
+    return [(t, s) for t in range(1, D64_TRACKS + 1) for s in range(sectors_per_track(t))]
 
 
 def sectors_per_track(track):
@@ -220,7 +231,10 @@ class Dos:
         out = bytearray()
         eoi = False
         while not eoi and len(out) < limit:
-            data, eoi = self.iec.read(min(READ_CHUNK, limit - len(out)), timeout=timeout)
+            try:
+                data, eoi = self.iec.read(min(READ_CHUNK, limit - len(out)), timeout=timeout)
+            except TransferError as err:
+                raise TransferError(str(err), bytes(out) + err.partial, err.status) from err
             out += data
             if progress is not None:
                 progress(len(out), None)
@@ -383,7 +397,7 @@ class Dos:
         timeout = timeout or DOS_TIMEOUT_S
         self.iec.open(dev, LOAD_SA, b"$", timeout=timeout)
         try:
-            program = self._read_channel(dev, LOAD_SA, MEMORY_END, timeout)
+            program = self._load(dev, MEMORY_END, timeout)
         finally:
             self.iec.close(dev, LOAD_SA, timeout=timeout)
         return parse_directory(program)
@@ -394,9 +408,21 @@ class Dos:
         self.iec.open(dev, LOAD_SA, safety.as_bytes(name), timeout=timeout)
         try:
             self._succeeded(dev, timeout)
-            return self._read_channel(dev, LOAD_SA, MEMORY_END * 16, timeout, progress)
+            return self._load(dev, MEMORY_END * 16, timeout, progress)
         finally:
             self.iec.close(dev, LOAD_SA, timeout=timeout)
+
+    def _load(self, dev, limit, timeout, progress=None):
+        """Read the load channel; when it fails before a byte, the drive's error status."""
+        try:
+            return self._read_channel(dev, LOAD_SA, limit, timeout, progress)
+        except TransferError as err:
+            if err.partial:
+                raise
+            status = self.status(dev, timeout=timeout)
+            if not status.ok:
+                raise status.error() from err
+            raise
 
     def _block(self, dev, track, sector, timeout):
         self._send(dev, f"U1:{BUFFER_SA} 0 {track} {sector}".encode("ascii"), timeout)
