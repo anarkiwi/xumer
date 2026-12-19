@@ -182,6 +182,11 @@ static void dev_send(fake_dev_t *d) {
     }
     return;
   case D_T_PREP:
+    if (d->silent_talker && d->timer >= DEV_STEP_US) {
+      d->lines = 0;
+      d->state = D_IDLE;
+      return;
+    }
     if (d->tx_i < d->n_tx && d->timer >= DEV_STEP_US) {
       d->lines &= (uint8_t)~CLK;
       d->timer = 0;

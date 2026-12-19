@@ -321,6 +321,11 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
 
     def _open(self, sa, name):
         if name == b"$":
+            bad = [key for key in (self.model.header, self.model.directory) if key in self.errors]
+            if bad:
+                self.channels.pop(sa, None)
+                self.set_status(self.errors[bad[0]], *bad[0])
+                return
             self.channels[sa] = {
                 "data": directory_listing(self.disk),
                 "pos": 0,

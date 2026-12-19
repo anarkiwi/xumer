@@ -197,7 +197,7 @@ class Ops:
             return
         answer = self.bus.drive(talker[0]).talk_bytes(talker[1], in_len)
         if answer is None:
-            result.code = Status.timeout
+            result.code = Status.frame
             return
         data, eoi = answer
         result.data, result.count, result.eoi = bytes(data), len(data), eoi and len(data) > 0

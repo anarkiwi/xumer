@@ -493,3 +493,35 @@ ambiguity and the reading implemented; the specification side decides.
     **Resolved: as implemented.** Trailing 0xA0 is removed from both names
     for the comparison only
     ([verification](verification.md#stage-2-iec-with-drives), step 2.5).
+96. **A talker that never sends.** Stage 2.4 on hardware (1571, JiffyDOS
+    6.0 ROM) and three runs of `xumer trace --active -- dir 8` got `frame`,
+    count 0, from the first iec_read after `iec_open 8 0 "$"` and
+    `iec_talk 8 0`. The traces (`trace-dir8-1/2/3.session.jsonl`) agree to the
+    microsecond:
+    - The turnaround is normal. The adapter asserts DATA, releases CLK,
+      then releases ATN, and the drive asserts CLK about 63 µs later.
+    - By the time iec_read starts, the drive has released CLK (talker ready
+      to send).
+    - The adapter releases DATA. No CLK comes, so after `eoi_detect_us` it
+      acknowledges EOI, holding DATA for about 180 µs, and releases it.
+    - The drive never asserts CLK again, and no edge from it is seen before
+      `bit_wait_max_us` ends the op.
+
+    In the 2.4 run, iec_talk itself took 1.75 s: the drive did not release
+    DATA for the first ATN byte until then, so it was busy (no bound applies
+    there, and the talk ended `ok`). This is the C64's read-timeout case
+    (ST bit 1 after EOI, which LOAD reports as FILE NOT FOUND): the drive
+    has nothing to send on the channel. The adapter's lines and timing match
+    iec.md. The cause is in the drive's state, which only its error channel
+    shows, and none of the failing runs read it. The host now reads the
+    error channel when a load-channel read fails before its first byte
+    (directory, read_file) and raises the drive's DriveError, with the frame
+    as its cause. The firmware keeps reporting `frame`.
+
+    Questions for the spec:
+    1. Should iec_read report "talker ready, EOI acknowledged, then silent"
+       apart from a frame error inside a byte, for example as count 0 with
+       a flag?
+    2. Should host-api.md say that the error channel is read after such a
+       read?
+

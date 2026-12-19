@@ -9,7 +9,7 @@ from tests.helpers import drive_board
 from xumer import dos as doslib
 from xumer import safety
 from xumer.adapter import Adapter
-from xumer.errors import DriveError, NotSupported, SafetyRefused
+from xumer.errors import DriveError, NotSupported, SafetyRefused, TransferError
 from xumer.fake import FakeBackend
 from xumer.fakedrive import FakeDrive, rom_entries, synthetic_disk, synthetic_rom
 
@@ -310,3 +310,32 @@ def test_memory_read_drains_the_trailing_return(clock, board):
             dos.status(8)
         assert dos.read_memory(8, 0xBF00, 300) == bytes(board.iec.devices[8].memory[0xBF00:0xC02C])
         assert dos.status(8).code == 73
+
+
+def test_a_load_that_fails_before_a_byte_reports_the_drive_status(clock, board):
+    board.iec.devices[10].errors[(18, 1)] = 21
+    board.iec.devices[10].disk.files["EMPTY"] = b""
+    with opened(clock, board) as adapter:
+        with pytest.raises(DriveError) as err:
+            adapter.dos.directory(10)
+        assert err.value.code == 21 and isinstance(err.value.__cause__, TransferError)
+        with pytest.raises(TransferError) as failed:
+            adapter.dos.read_file(10, "EMPTY")
+        assert failed.value.status.count == 0 and not failed.value.partial
+
+
+def test_a_load_that_fails_after_bytes_keeps_them(clock, board, monkeypatch):
+    with opened(clock, board) as adapter:
+        real = adapter.iec.read
+        calls = []
+
+        def flaky(*args, **kwargs):
+            calls.append(1)
+            if len(calls) > 2:
+                raise TransferError("op 0x27: frame", b"xy")
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(adapter.iec, "read", flaky)
+        with pytest.raises(TransferError) as err:
+            adapter.dos.read_file(10, "DATA")
+        assert len(err.value.partial) == 2048 + 2

@@ -395,7 +395,33 @@ static void test_other_device_absent(void) {
   CHECK(fake.dev.talking);
 }
 
+/* A talker that releases CLK after the turnaround and then never sends:
+ * the listener takes EOI, acknowledges it, and the talker stays silent. */
+static void test_silent_talker(void) {
+  static const uint8_t bytes[] = "0";
+  setup(HARNESS_FULL);
+  fake_device(DEV, bytes, 1);
+  fake.dev.silent_talker = 1;
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  command(XU_OPS_IEC_READ, 0, 0, 0, 0, 64, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_FRAME);
+  CHECK_EQ(count(), 0);
+  CHECK(!(flags() & (1U << XU_STATUS_FLAGS_EOI)));
+  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(engine.role, XU_ROLE_NONE);
+  fake.dev.silent_talker = 0;
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  command(XU_OPS_IEC_READ, 0, 0, 0, 0, 64, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), 1);
+}
+
 void test_iec(void) {
+  test_silent_talker();
   test_other_device_absent();
   test_role_release();
   test_line_ops();

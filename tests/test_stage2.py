@@ -5,13 +5,16 @@ import hashlib
 import io
 import json
 
+import numpy as np
 import pytest
 
 from tests.helpers import BUILD_A, BUILD_B, drive_board, full_data, write_hex
 from xumer import cli
 from xumer.constants import Lines
+from xumer.dos import D64Result
+from xumer.errors import DriveError
 from xumer.fake import FakeBackend
-from xumer.fakedrive import FakeDrive, rom_entries, synthetic_rom
+from xumer.fakedrive import FakeDrive, rom_entries, synthetic_disk, synthetic_rom
 from xumer.session import RecordingBackend, ReplayBackend
 from xumer.stage2 import Stage2, Stage2Config
 from xumer.verify import passed_stage1
@@ -210,7 +213,10 @@ def test_stage2_records_a_listed_count_that_differs_from_the_file(clock, board, 
 
 @pytest.mark.parametrize(
     "reads, error",
-    [([b"", b""], "0 then 0 bytes, identical"), ([b"ab", b"ac"], "2 then 2 bytes, different")],
+    [
+        ([b"", b"", b""], "no PRG entry reads"),
+        ([b"ab", b"ac"], "read 2 then 2 bytes, different"),
+    ],
 )
 def test_stage2_fails_an_empty_or_unstable_read(
     clock, board, full_hex, tmp_path, monkeypatch, reads, error
@@ -222,3 +228,71 @@ def test_stage2_fails_an_empty_or_unstable_read(
     assert not stage.run()
     assert lines[-1]["step"] == "2.4 directory and file"
     assert error in lines[-1]["values"]["error"]
+
+
+ODD_FILES = (
+    (b"@SAVE", 10),
+    (b"A,B", 10),
+    (b"WILD*", 10),
+    (b"GONE", 0),
+    (b"GOOD", 500),
+)
+
+
+def odd_board(clock):
+    board = drive_board(clock, {8: "1541"})
+    board.iec.edges = [(0.2, Lines.CLK | Lines.DATA), (1.5, Lines(0))]
+    disk = synthetic_disk("1541", files=ODD_FILES)
+    disk.files[b"GONE"] = b""
+    board.iec.devices[8] = FakeDrive("1541", disk=disk)
+    return board
+
+
+def test_stage2_tries_prg_entries_in_order_and_records_bytes(clock, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board = odd_board(clock)
+    board.iec.devices[8].errors[(1, 0)] = 23
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path, drives=[8])
+    assert stage.run(), lines[-1]
+    steps = {line["step"]: line for line in lines}
+    found = steps["2.4 directory and file"]["values"]["8"]
+    assert found["file"] == b"GOOD".hex() and found["bytes"] == 502
+    assert [entry["name"] for entry in found["tried"]] == [name.hex() for name, _ in ODD_FILES[:4]]
+    assert [entry.get("skipped", "")[:4] for entry in found["tried"]] == [
+        "refu",
+        "DOS ",
+        "DOS ",
+        "",
+    ]
+    assert "frame" in found["tried"][3]["error"]
+    header = steps["2.5 sector"]["values"]["8"]
+    assert header["name"] == b"XUMER 1541".hex() == header["listing_name"]
+    d64 = steps["2.12 read_d64"]["values"]
+    assert d64["error_sectors"] == [{"track": 1, "sector": 0, "codes": [23, 23]}]
+    assert d64["clean_sectors"] == 682
+
+
+def test_stage2_fails_an_unreadable_header_sector(clock, board, full_hex, tmp_path, monkeypatch):
+    stage1_record(tmp_path / "art", BUILD_A)
+
+    def unreadable(*_args, **_kwargs):
+        raise DriveError(21, "READ ERROR", 18, 0)
+
+    monkeypatch.setattr("xumer.dos.Dos.read_sector", unreadable)
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert not stage.run()
+    assert lines[-1]["step"] == "2.5 sector" and "18/0" in lines[-1]["values"]["error"]
+
+
+def test_stage2_fails_when_clean_sectors_differ(clock, board, full_hex, tmp_path, monkeypatch):
+    stage1_record(tmp_path / "art", BUILD_A)
+    errors = np.full(683, 1, dtype=np.uint8)
+    images = iter([bytes(683 * 256), bytes(256) + b"\x01" + bytes(682 * 256 - 1)])
+    monkeypatch.setattr(
+        "xumer.dos.Dos.read_d64",
+        lambda *args, **kwargs: D64Result(next(images), errors.copy(), []),
+    )
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert not stage.run()
+    assert lines[-1]["step"] == "2.12 read_d64"
+    assert "error-free sectors differ: [[1, 1]]" in lines[-1]["values"]["error"]
