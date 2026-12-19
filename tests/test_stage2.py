@@ -194,3 +194,31 @@ def test_cli_verify_stage2_and_active_trace(clock, board, full_hex, tmp_path, mo
         )
         == 2
     )
+
+
+def test_stage2_records_a_listed_count_that_differs_from_the_file(clock, board, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    for drive in board.iec.devices.values():
+        drive.disk.listed["HELLO"] = 664
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert stage.run(), lines[-1]
+    step = next(line for line in lines if line["step"] == "2.4 directory and file")
+    size = len(board.iec.devices[8].disk.files["HELLO"])
+    assert step["values"]["8"]["listed_blocks"] == 664
+    assert step["values"]["8"]["bytes"] == size and size < 664 * 254
+
+
+@pytest.mark.parametrize(
+    "reads, error",
+    [([b"", b""], "0 then 0 bytes, identical"), ([b"ab", b"ac"], "2 then 2 bytes, different")],
+)
+def test_stage2_fails_an_empty_or_unstable_read(
+    clock, board, full_hex, tmp_path, monkeypatch, reads, error
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    stage1_record(tmp_path / "art", BUILD_A)
+    answers = iter(reads)
+    monkeypatch.setattr("xumer.dos.Dos.read_file", lambda *args, **kwargs: next(answers))
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert not stage.run()
+    assert lines[-1]["step"] == "2.4 directory and file"
+    assert error in lines[-1]["values"]["error"]

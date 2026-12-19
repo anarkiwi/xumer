@@ -163,6 +163,7 @@ class Disk:
     name: str
     disk_id: str
     files: dict
+    listed: dict = dataclasses.field(default_factory=dict)
 
     def sector(self, track, sector):
         """One sector's bytes; zeros if unused; None if it does not exist."""
@@ -243,7 +244,7 @@ def directory_listing(disk):
     name = raw_name(disk.name)[:16].ljust(16, b" ")
     lines = [basic_line(0x0101, 0, b'\x12"' + name + b'" ' + disk.disk_id.encode() + b" 2A")]
     for file_name, body in disk.files.items():
-        blocks = -(-len(body) // CHAIN_DATA)
+        blocks = disk.listed.get(file_name, -(-len(body) // CHAIN_DATA))
         lines.append(basic_line(0x0101, blocks, entry_text(blocks, file_name)))
     lines.append(basic_line(0x0101, disk.blocks_free(), b"BLOCKS FREE."))
     return LOAD_ADDRESS.to_bytes(2, "little") + b"".join(lines) + b"\x00\x00"
