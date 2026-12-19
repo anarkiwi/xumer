@@ -17,6 +17,7 @@ from xumer.errors import (
     NotSupported,
     SafetyRefused,
     TransferError,
+    XumerError,
 )
 
 COMMAND_CHANNEL = 15
@@ -226,6 +227,14 @@ class Dos:
             self.roms = drive_roms()
         return self.roms
 
+    @staticmethod
+    def _end_quietly(end, timeout):
+        """UNTALK or UNLISTEN after a failed transfer, so no drive is left talking or listening."""
+        try:
+            end(timeout=timeout)
+        except XumerError:
+            pass
+
     def _read_channel(self, dev, sa, limit, timeout, progress=None):
         self.iec.talk(dev, sa, timeout=timeout)
         out = bytearray()
@@ -233,8 +242,11 @@ class Dos:
         while not eoi and len(out) < limit:
             try:
                 data, eoi = self.iec.read(min(READ_CHUNK, limit - len(out)), timeout=timeout)
-            except TransferError as err:
-                raise TransferError(str(err), bytes(out) + err.partial, err.status) from err
+            except XumerError as err:
+                self._end_quietly(self.iec.untalk, timeout)
+                if isinstance(err, TransferError):
+                    raise TransferError(str(err), bytes(out) + err.partial, err.status) from err
+                raise
             out += data
             if progress is not None:
                 progress(len(out), None)
@@ -245,7 +257,11 @@ class Dos:
 
     def _send(self, dev, cmd, timeout, allow_disk_write=False, confirm=False):
         self.iec.listen(dev, COMMAND_CHANNEL, timeout=timeout)
-        self.iec.write(cmd, allow_disk_write=allow_disk_write, confirm=confirm, timeout=timeout)
+        try:
+            self.iec.write(cmd, allow_disk_write=allow_disk_write, confirm=confirm, timeout=timeout)
+        except XumerError:
+            self._end_quietly(self.iec.unlisten, timeout)
+            raise
         self.iec.unlisten(timeout=timeout)
 
     def status(self, dev, *, timeout=None):
@@ -342,15 +358,21 @@ class Dos:
         if self.write_protected(dev):
             raise DriveError(26, "WRITE PROTECT ON")
 
-    def _identify(self, dev, progress, timeout):
-        """(matched ROM name or None, SHA-256 by candidate size)."""
+    def _identify(self, dev, progress, timeout, model=None):
+        """(matched ROM name or None, SHA-256 by candidate size).
+
+        With model (the 73 text's, else the one found before), only its ROMs are candidates.
+        """
         last = self.read_memory(dev, MEMORY_END - PAGE, PAGE, timeout=timeout)
         self.pages[dev] = last
-        key = (dev, hashlib.sha256(last).hexdigest())
+        key = (dev, hashlib.sha256(last).hexdigest(), model)
         if key in self._cache:
             return self._cache[key]
         data, name, digests = last, None, {}
-        for candidate, rom in sorted(self._roms().items(), key=lambda item: item[1].size):
+        roms = self._roms().items()
+        if model is not None and any(rom_model(name) == model for name, _ in roms):
+            roms = [(name, rom) for name, rom in roms if rom_model(name) == model]
+        for candidate, rom in sorted(roms, key=lambda item: item[1].size):
             if rom.size > len(data):
                 more = rom.size - len(data)
                 data = (
@@ -385,7 +407,9 @@ class Dos:
                 status = self.status(dev, timeout=timeout)
             except DeviceNotPresent:
                 continue
-            rom, digests = self._identify(dev, progress, timeout) if hash_rom else (None, {})
+            named = MODEL.search(status.text)
+            named = named.group(1) if named else self.models.get(dev)
+            rom, digests = self._identify(dev, progress, timeout, named) if hash_rom else (None, {})
             model, digest = self._model(rom, status, digests)
             if model is not None:
                 self.models[dev] = model

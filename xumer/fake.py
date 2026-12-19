@@ -128,6 +128,7 @@ class FakeIec:
     held: Lines = Lines(0)
     unpowered_lines: Lines = UNPOWERED
     boot_s: float = 1.2
+    boot_lines: Lines = Lines.CLK | Lines.DATA
     release_clocks: int = 6
     drives: bool = False
     crosstalk: Lines = Lines(0)
@@ -224,6 +225,7 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         self.host_toggles = {EP_IN: 0, EP_OUT: 0}
         self.role = None
         self._bus = None
+        self._booting = False
 
     @property
     def caps(self):
@@ -556,6 +558,7 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
             drive.reset()
         self._bus = None
         if settle_ms == 0:
+            self._booting = True
             self._status(Status.ok, due=end)
         elif iec.powered and not iec.held & (Lines.CLK | Lines.DATA) and boot_ms <= settle_ms:
             self._status(Status.ok, detail=boot_ms, due=end + iec.boot_s)
@@ -571,7 +574,9 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         run = self.running
         start = self.clock.now
         scale = 1.0 + self.board.clock_ppm * 1e-6
-        records = sniff_records(ms, run.in_len // RECORD_BYTES, self.lines(), self.board.iec.edges)
+        first = self.lines() | (self.board.iec.boot_lines if self._booting else Lines(0))
+        self._booting = False
+        records = sniff_records(ms, run.in_len // RECORD_BYTES, first, self.board.iec.edges)
         due = [start + t / scale for t, _ in records]
         data = np.array([r for _, r in records], dtype="<u4").tobytes()
         per = BANK_BYTES // RECORD_BYTES

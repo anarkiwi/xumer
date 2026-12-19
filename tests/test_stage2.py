@@ -156,12 +156,48 @@ def test_stage2_skips_d64_without_a_1541_or_1571(clock, full_hex, tmp_path):
     assert lines[-1]["result"] == "skipped"
 
 
-def test_stage2_fails_without_boot_edges(clock, full_hex, tmp_path):
+@pytest.mark.parametrize(
+    "boot_lines, edges, error",
+    [
+        (Lines.CLK | Lines.DATA, [], "CLK|DATA still held at the sniff's end"),
+        (Lines.DATA, [(0.5, Lines.CLK)], "CLK still held"),
+        (Lines(0), [], "released at the sniff's start"),
+    ],
+)
+def test_stage2_fails_without_a_boot_release(clock, full_hex, tmp_path, boot_lines, edges, error):
     stage1_record(tmp_path / "art", BUILD_A)
     board = drive_board(clock)
+    board.iec.boot_lines, board.iec.edges = boot_lines, edges
     stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
     assert not stage.run()
-    assert lines[-1]["step"] == "2.1 bus reset"
+    assert lines[-1]["step"] == "2.1 bus reset" and error in lines[-1]["values"]["error"]
+
+
+def test_stage2_takes_one_wired_or_release_from_three_drives(clock, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board = drive_board(clock)
+    assert len(board.iec.devices) == 3
+    board.iec.edges = [(1.5, Lines(0))]
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert stage.run(), lines[-1]
+    sniff = lines[2]["values"]["sniff"]
+    assert sniff["edges"] == 2 and sniff["first_lines"] == "CLK|DATA"
+
+
+def test_stage2_names_the_lines_a_reset_waited_on(clock, board, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    find = stage.find_drives
+
+    def find_then_hang():
+        values = find()
+        board.iec.held = Lines.DATA
+        return values
+
+    stage.find_drives = find_then_hang
+    assert not stage.run()
+    assert lines[-1]["step"] == "2.3 status"
+    assert lines[-1]["values"]["error"] == "op 0x02: timeout: DATA held"
 
 
 def test_cli_verify_stage2_and_active_trace(clock, board, full_hex, tmp_path, monkeypatch):

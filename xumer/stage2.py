@@ -141,14 +141,21 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         return {"lines": line_names(bus), "build_id": self.adapter.identity.build_id}
 
     def bus_reset(self):
-        """2.1: reset settles; a sniff just after a no-settle reset shows the drives boot."""
+        """2.1: reset settles; a sniff just after a no-settle reset starts held and ends released.
+
+        The lines are a wired OR, so several drives may give a single release.
+        """
         result = self.adapter.reset_bus(settle=float(IEC["reset_settle_default_s"]))
         self.adapter.reset_bus(settle=None)
         trace = self.adapter.sniff(self.config.sniff_s)
         _, lines, _ = trace.edges
         summary = trace.summary()
-        if lines.size < 2 or lines[-1] & (Lines.CLK | Lines.DATA):
-            raise StepFailed(f"no boot release after reset: {summary}")
+        boot = Lines.CLK | Lines.DATA
+        if not lines.size or not lines[0] & boot:
+            raise StepFailed(f"CLK and DATA released at the sniff's start: {summary}")
+        if lines[-1] & boot:
+            held = line_names(Lines(int(lines[-1])) & boot)
+            raise StepFailed(f"{held} still held at the sniff's end: {summary}")
         self.adapter.wait_lines(Lines.CLK | Lines.DATA, Lines(0), timeout=LONG_WAIT_S)
         return {"settle_s": result.settle_s, "sniff": summary}
 

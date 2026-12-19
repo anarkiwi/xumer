@@ -9,7 +9,7 @@ from tests.helpers import drive_board
 from xumer import dos as doslib
 from xumer import safety
 from xumer.adapter import Adapter
-from xumer.errors import DriveError, NotSupported, SafetyRefused, TransferError
+from xumer.errors import DriveError, NotSupported, SafetyRefused, TransferError, XumerTimeout
 from xumer.fake import FakeBackend
 from xumer.fakedrive import FakeDrive, rom_entries, synthetic_disk, synthetic_rom
 
@@ -339,3 +339,53 @@ def test_a_load_that_fails_after_bytes_keeps_them(clock, board, monkeypatch):
         with pytest.raises(TransferError) as err:
             adapter.dos.read_file(10, "DATA")
         assert len(err.value.partial) == 2048 + 2
+
+
+def test_identify_reads_only_the_named_models_roms(clock, board):
+    with opened(clock, board, rom_entries(seed=5)) as adapter:
+        dos = adapter.dos
+        starts = []
+        read = dos.read_memory
+
+        def recorded(dev, addr, length, **kwargs):
+            starts.append((dev, addr))
+            return read(dev, addr, length, **kwargs)
+
+        dos.read_memory = recorded
+        found = dos.drives([10, 8])
+        assert [(i.rom, i.model) for i in found] == [(None, "1541"), (None, "1571")]
+        assert min(addr for dev, addr in starts if dev == 10) == 0xC000
+        assert min(addr for dev, addr in starts if dev == 8) == 0x8000
+
+
+def test_a_failed_transfer_ends_the_talk_or_listen(clock, board, monkeypatch):
+    with opened(clock, board) as adapter:
+        iec = adapter.iec
+        ended = []
+        for name in ("untalk", "unlisten"):
+            real = getattr(iec, name)
+            monkeypatch.setattr(
+                iec,
+                name,
+                lambda *, timeout=None, real=real, name=name: ended.append(name) or real(),
+            )
+
+        def broken(*args, **kwargs):
+            raise TransferError("op 0x13: frame", b"x")
+
+        monkeypatch.setattr(iec, "read", broken)
+        with pytest.raises(TransferError) as err:
+            adapter.dos.status(8)
+        assert err.value.partial == b"x" and ended == ["untalk"]
+        monkeypatch.setattr(iec, "write", broken)
+        with pytest.raises(TransferError):
+            adapter.dos.execute(8, 0x0300)
+        assert ended == ["untalk", "unlisten"]
+
+        def quiet(*args, **kwargs):
+            raise XumerTimeout("op 0x13: timeout")
+
+        monkeypatch.setattr(iec, "read", quiet)
+        monkeypatch.setattr(iec, "untalk", quiet)
+        with pytest.raises(XumerTimeout):
+            adapter.dos.status(8)
