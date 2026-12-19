@@ -789,6 +789,8 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
         self.dfu_delay = 1.0
         self.start_delay = 1.0
         self.reboot_delay = 1.0
+        self.stale_s = 0.0
+        self._stale = None
         self.iec = FakeIec()
         self.clock_ppm = 0.0
         self.port_enabled = True
@@ -823,7 +825,12 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
             self.device = None
 
     def switch(self, mode, delay, reset_cause=0):
-        """Leave the bus now and come back as mode after delay seconds."""
+        """Leave the bus now and come back as mode after delay seconds.
+
+        For stale_s the host still lists the old device, which can no longer be opened.
+        """
+        if self.stale_s:
+            self._stale = (self.clock.now + self.stale_s, self.info())
         self.device = None
         self._guard = None
         self._pending = (self.clock.now + delay, mode, reset_cause)
@@ -866,6 +873,8 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
         """DeviceInfo of the device on the bus, or None."""
         device = self.present()
         if device is None:
+            if self._stale is not None and self.clock.now < self._stale[0]:
+                return self._stale[1]
             return None
         return DeviceInfo(device.vid, device.pid, self.bus, self.address)
 
@@ -943,11 +952,11 @@ class FakeBackend(Backend):
 
     def open(self, info):
         for board in self.boards:
-            if board.info() == info:
+            if board.info() == info and board.present() is not None:
                 handle = FakeHandle(board, board.present(), info)
                 self.opened.append(handle)
                 return handle
-        raise Disconnected(f"{info.ident} is gone")
+        raise Disconnected(f"{info.ident} at {info.bus}:{info.address} is gone")
 
     def close(self):
         self.closed = True

@@ -8,8 +8,10 @@ import pytest
 from tests.helpers import BUILD_B, image_data, write_hex
 from xumer import cli, hexfile
 from xumer.fake import FakeBackend
+from xumer.flash import DFU_WAIT_S
 from xumer.verify import Stage0, Stage0Config, StepFailed, Sysfs
 
+NO_DEVICE = "dfu-programmer: no device present.\n"
 V14 = image_data("cc" * 20)
 V14[700:704] = 0
 
@@ -29,6 +31,7 @@ class Bench:
         self.start_mode = "upstream"
         self.enter_exit = 0
         self.enter_mode = "bootloader"
+        self.no_device = {}
 
     def run(self, argv, **kwargs):
         assert kwargs["timeout"] > 0
@@ -38,6 +41,9 @@ class Bench:
         code = 0
         if "raise" in self.fail:
             raise FileNotFoundError("not found")
+        if self.no_device.get(name):
+            self.no_device[name] -= 1
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr=NO_DEVICE)
         if name in self.fail:
             code = 1
         elif name == "v14-enter":
@@ -309,6 +315,33 @@ def test_bus_leaving_command_fails_without_its_device(
     assert not st.run()
     assert st.lines[-1]["step"] == "0.2 enter DFU from v14"
     assert message.format(exit_code) in st.lines[-1]["values"]["error"]
+
+
+@pytest.mark.parametrize("command", ["erase", "flash", "start"])
+def test_dfu_programmer_retries_no_device_present(bench, board, hex_b, tmp_path, command):
+    board.flash[:] = hexfile.load(hex_b).data
+    board.switch("app", 0)
+    board.claim_busy_s = 2.0
+    bench.no_device[command] = 3
+    st = stage(bench, hex_b, tmp_path, round_trips=1)
+    assert st.run(), st.lines[-1]
+    assert sum(call[2:3] == [command] for call in bench.calls) == 5
+
+
+def test_dfu_programmer_gives_up_after_the_enumeration_wait(bench, board, hex_b, tmp_path):
+    board.flash[:] = hexfile.load(hex_b).data
+    board.switch("app", 0)
+    bench.no_device["erase"] = 10**6
+    st = stage(bench, hex_b, tmp_path, round_trips=1)
+    start = bench.clock.now
+    assert not st.run()
+    assert bench.clock.now - start >= DFU_WAIT_S
+    assert st.lines[-1]["step"] == "0.2 enter DFU from v14"
+    assert "erase exited 1: dfu-programmer: no device present" in st.lines[-1]["values"]["error"]
+    bench.no_device.clear()
+    board.switch("upstream", 0)
+    with pytest.raises(StepFailed, match="erase: no bootloader"):
+        st.dfu("erase")
 
 
 def test_erase_and_flash_keep_their_exit_status(bench, board, hex_b, tmp_path):

@@ -706,3 +706,24 @@ Raised while implementing fast_open, fast_close and XB.
        - `error` when the adapter cannot be reached.
      - `recovered` counts as passing when a later stage looks for this
        stage's record; `held` and `error` do not.
+122. **Step 2.4 on a blank disk.** A listing with no PRG entry is
+     recorded with its header, id and entry count, and with `file` as "not
+     run: no PRG entry listed". If PRG entries are listed but every one is
+     skipped by the name rules, the step still fails, because none reads.
+     A blank disk passes 2.5, which reads the header sector, and 2.12,
+     which reads all 683 sectors of a formatted 1541 or 1571 disk.
+123. **dfu-programmer after the bootloader enumerates.** Stage 0 runs each
+     dfu-programmer command only once 03eb:2ff0 is listed (within
+     `dfu_wait_ms`). While the command answers "no device present", it is
+     run again every `claim_retry_poll_ms` until `dfu_wait_ms` after that
+     wait began; another service may be holding the device just after it
+     enumerates. Any other failure is not retried. The exit status of
+     `start` is still recorded, not checked.
+124. **Reopening after a reboot.** For a short time after a reboot, the
+     host can still list the old device at its old address, and opening it
+     then gives `Disconnected`. Step 1.8:
+     - notes the old DeviceInfo before rebooting and never takes a device
+       at that address for the new one;
+     - finds the application by VID:PID and serial;
+     - retries `Disconnected` and "not found" every 0.1 s until
+       `app_wait_ms`.

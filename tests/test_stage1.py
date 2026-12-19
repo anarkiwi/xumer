@@ -8,7 +8,9 @@ import pytest
 from tests.helpers import BUILD_A, BUILD_B, full_data, image_data, write_hex
 from xumer import cli
 from xumer.fake import FakeBackend, FakeBoard
-from xumer.verify import Stage1, Stage1Config, passed_stage0
+from xumer.errors import Disconnected
+from xumer.flash import APP_WAIT_S, Flasher
+from xumer.verify import Stage1, Stage1Config, StepFailed, passed_stage0
 
 
 def stage0_record(artifacts, build_id, guard="pass"):
@@ -124,6 +126,27 @@ def test_failing_steps(clock, minimal_board, full_hex, tmp_path):
     minimal_board.reboot_delay = 30.0
     with pytest.raises(Exception, match="adapter"):
         st.reboots()
+
+
+def test_reboot_reopens_by_serial_not_the_old_address(
+    clock, minimal_board, full_hex, tmp_path, monkeypatch
+):
+    stage0_record(tmp_path / "art", BUILD_A)
+    st, _ = make(clock, minimal_board, full_hex, tmp_path)
+    st.flash_full()
+    minimal_board.stale_s = 0.5
+    before = minimal_board.address
+    assert st.reboots() == {"reset_causes": ["0x08", "0x08"]}
+    assert minimal_board.address == before + 2
+
+    def gone(_):
+        raise Disconnected("1209:0001 at 1:9 is gone")
+
+    monkeypatch.setattr(Flasher, "identify_app", gone)
+    start = clock.now
+    with pytest.raises(StepFailed, match="no application within 10 s: 1209:0001 at 1:9 is gone"):
+        st.reboots()
+    assert clock.now - start >= APP_WAIT_S
 
 
 def test_cli_stage1(clock, minimal_board, full_hex, tmp_path):

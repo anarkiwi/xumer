@@ -12,6 +12,7 @@ from xumer import hexfile
 from xumer.adapter import Adapter, is_app, is_bootloader, unpowered
 from xumer.constants import (
     ALL_LINES,
+    CLAIM_POLL_S,
     MINIMAL_CAPS,
     PID,
     TIMING,
@@ -24,13 +25,14 @@ from xumer.constants import (
     line_names,
 )
 from xumer.flash import APP_WAIT_S, DFU_WAIT_S, POLL_S, Flasher, is_upstream
-from xumer.errors import XumerError, XumerTimeout
+from xumer.errors import AdapterNotFound, Disconnected, XumerError, XumerTimeout
 from xumer.selftest import UNPOWERED_REASON, Selftest
 
 ROUND_TRIP_LIMIT_S = 10.0
 GUARD_HOLD_S = (TIMING["enumeration_guard_ms"] + TIMING["enumeration_guard_slack_ms"]) / 1000
 CONTROL_HOLD_S = TIMING["enumeration_guard_control_ms"] / 1000
 EXTERNAL_TIMEOUT_S = 30.0
+NO_DFU_DEVICE = "no device present"
 WAIT_TIMEOUT_S = 0.05
 LONG_WAIT_S = 60.0
 ABORT_LIMIT_S = TIMING["control_service_max_ms"] / 1000
@@ -300,6 +302,28 @@ class Stage0(Stage):
             raise StepFailed(f"missing: {', '.join(missing)}")
         return {str(path): sha256_file(path) for path in paths}
 
+    def dfu(self, command, *args, check=True):
+        """dfu-programmer once the bootloader has enumerated, retrying "no device present".
+
+        The retries end DFU_WAIT_S after the wait for the bootloader began.
+        """
+        argv = [self.config.dfu_programmer, "atmega32u2", command, *args]
+        start = self.clock.monotonic()
+        try:
+            self.flasher().wait_for(is_bootloader, DFU_WAIT_S, "bootloader (03eb:2ff0)")
+        except XumerTimeout as err:
+            raise StepFailed(f"{' '.join(argv)}: {err}") from err
+        while True:
+            result = self.launch(argv)
+            if result.returncode == 0 or NO_DFU_DEVICE not in result.stderr:
+                break
+            if self.clock.monotonic() - start >= DFU_WAIT_S:
+                break
+            self.clock.sleep(CLAIM_POLL_S)
+        if check and result.returncode != 0:
+            raise StepFailed(f"{' '.join(argv)} exited {result.returncode}: {result.stderr[-200:]}")
+        return result
+
     def to_v14(self):
         """Put v14 on the adapter from xumer or the bootloader with dfu-programmer."""
         flasher = self.flasher()
@@ -310,14 +334,10 @@ class Stage0(Stage):
             flasher.enter()
         elif state != "bootloader":
             raise StepFailed("no adapter found")
-        dfu = self.config.dfu_programmer
         out = {"from": state}
-        for argv in (
-            [dfu, "atmega32u2", "erase"],
-            [dfu, "atmega32u2", "flash", str(self.config.v14_hex)],
-        ):
-            out[argv[2]] = self.external(argv)
-        started = self.launch([dfu, "atmega32u2", "start"])
+        out["erase"] = self.dfu("erase").stdout[-200:]
+        out["flash"] = self.dfu("flash", str(self.config.v14_hex)).stdout[-200:]
+        started = self.dfu("start", check=False)
         out["start_exit"] = started.returncode
         start = self.clock.monotonic()
         try:
@@ -488,15 +508,34 @@ class Stage1(Stage):
             "identity": identity.as_dict(),
         }
 
-    def _wait_app(self):
+    def _wait_app(self, old=None):
+        """Identity of the application once it is back, found by VID:PID and serial.
+
+        old: the DeviceInfo it had before a reboot, never taken for the new one.
+        A device that leaves while being opened is retried within APP_WAIT_S.
+        """
         flasher = self.flasher()
-        flasher.wait_for(lambda info: is_app(info) or is_bootloader(info), APP_WAIT_S, "adapter")
-        if any(is_bootloader(info) for info in self.backend.devices()):
-            raise StepFailed("the bootloader came back instead of the application")
-        flasher.wait_for(
-            flasher.is_xumer_app, APP_WAIT_S, "xumer application"
-        )  # pylint: disable=protected-access
-        return flasher.identify_app()
+        limit = self.clock.monotonic() + APP_WAIT_S
+        while True:
+            left = max(limit - self.clock.monotonic(), 0.0)
+            try:
+                flasher.wait_for(
+                    lambda info: info != old and (is_app(info) or is_bootloader(info)),
+                    left,
+                    "adapter",
+                )
+                if any(is_bootloader(info) for info in self.backend.devices()):
+                    raise StepFailed("the bootloader came back instead of the application")
+                flasher.wait_for(
+                    lambda info: info != old and flasher.is_xumer_app(info),
+                    left,
+                    "xumer application",
+                )
+                return flasher.identify_app()
+            except (Disconnected, AdapterNotFound) as err:
+                if self.clock.monotonic() >= limit:
+                    raise StepFailed(f"no application within {APP_WAIT_S:g} s: {err}") from err
+                self.clock.sleep(POLL_S)
 
     def outputs_released(self):
         """1.1a: the outputs byte of lines reads 0 at each point of the checklist."""
@@ -621,8 +660,9 @@ class Stage1(Stage):
             with Adapter.open(
                 self.config.serial, backend=self.backend, clock=self.clock
             ) as adapter:
+                old = adapter.handle.info
                 adapter.reboot()
-            identity = self._wait_app()
+            identity = self._wait_app(old)
             self.check_identity(identity)
             if not identity.reset_cause & WDRF:
                 raise StepFailed(f"reset cause 0x{identity.reset_cause:02x} without WDRF")
