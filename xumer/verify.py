@@ -117,7 +117,6 @@ class Sysfs:
 
 RECOVERED = "recovered"
 RETRIED = "retried"
-RESET_ATTEMPTS = 3
 
 
 class Stage:

@@ -727,17 +727,31 @@ Raised while implementing fast_open, fast_close and XB.
      - finds the application by VID:PID and serial;
      - retries `Disconnected` and "not found" every 0.1 s until
        `app_wait_ms`.
-125. **Where the reset attempt count lives.** The spec digest in the
-     identify block is SHA-256 over the whole `spec/xumer.toml`. Any change
-     to that file changes the firmware image, even a key the firmware never
-     reads. So the attempt count is a host constant, `RESET_ATTEMPTS` = 3 in
-     `xumer/verify.py`, and the toml is unchanged. How the retries work:
-     - Each failed attempt is recorded as its own line, `<step>: reset
-       attempt N`, with result `retried`, the held lines and the error.
-       `retried` counts as passing when a later stage reads the record.
-     - Retried resets: 2.1's settled reset, 2.3's reset, the stage
-       recovery's reset, and stage 3's reset after a failed monitor
-       session (which replaced `Monitor.recover`).
-     - Step 2.1's no-settle reset has no settle to time out. Its sniff
-       ending with CLK or DATA held counts as the failed attempt, so that
-       reset and sniff are retried in the same way.
+125. **Reset by state: where the constants live, and what is recorded.**
+     The spec digest in the identify block is SHA-256 over the whole
+     `spec/xumer.toml`, so any change to that file changes the firmware
+     image. The reset constants therefore live in `xumer/adapter.py`, not in
+     the toml: `RESET_BOOT_CLK_MS` = 500 and `RESET_ATTEMPTS` = 3. The
+     firmware is unchanged; the host issues `bus_reset` with `settle_ms` 0
+     and then two `lines_wait`.
+     - **Bounds and milestones** come from the adapter's own waits (the
+       `lines_wait` detail). Host latency between the commands is left out,
+       so a replayed session asks for the same bounds. The boot-done bound
+       is the settle bound less the boot-started time.
+     - **No powered drive:** if the `bus_reset` status shows the unpowered
+       pattern, there is no boot to follow. The reset counts as done at once
+       (settle 0, one attempt).
+     - **Records:** each attempt whose boot did not start becomes its own
+       line, `<step>: reset attempt N`, with result `retried` and its held
+       lines. `retried` counts as passing when a later stage reads the
+       record. A boot that starts but does not finish within the bound
+       fails with the held lines and is not retried.
+     - **Users:** stages 2 and 3 use the same reset for 2.1, 2.3, the stage
+       recovery and stage 3's recovery after a failed monitor session
+       (`Monitor.recover` is gone), and so does `xumer reset`.
+     - **2.1's sniff:** the sniff follows a no-settle reset. When it ends
+       with CLK or DATA held, the attempt is recorded and a reset by state
+       recovers the drives before the no-settle reset and sniff run again,
+       up to three times.
+     - **Docs:** host-api.md's `reset_bus` signature now shows the 500 ms
+       default and no `timeout` argument.

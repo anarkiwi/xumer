@@ -160,11 +160,15 @@ def test_trace_and_sniff(full, clock, tmp_path):
 def test_bus_reset(full, clock):
     backend = FakeBackend(clock, [full])
     code, text = run(["--json", "reset"], backend, clock)
-    assert (code, json.loads(text)) == (0, {"settle_s": 1.2, "lines": "none"})
+    assert (code, json.loads(text)) == (
+        0,
+        {"settle_s": 0.0, "clk_s": 0.0, "attempts": 1, "lines": "none"},
+    )
     code, text = run(["reset", "--no-settle"], backend, clock)
-    assert text.strip() == "bus reset: settle None s, lines none"
-    full.iec.powered = False
+    assert text.strip() == "bus reset: boot started None s, done None s, 1 attempt(s), lines none"
+    full.iec.held = Lines.CLK
     code, text = run(["reset", "--settle", "0.5"], backend, clock)
-    assert code == 1 and "timeout" in text
+    assert code == 1 and "boot did not start in 3 attempts, CLK held" in text
+    full.iec.held = Lines(0)
     code, text = run(["reset", "--reboot"], backend, clock)
     assert code == 2 and "--reboot needs --adapter" in text

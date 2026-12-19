@@ -51,6 +51,7 @@ from xumer.errors import (
     InBootloader,
     NotSupported,
     ProtocolError,
+    ResetFailed,
     TransferError,
     XumerError,
     XumerTimeout,
@@ -67,6 +68,8 @@ ECHO_CHUNK = 2 * BANK_BYTES
 SNIFF_READ = 2 * BANK_BYTES
 SNIFF_MARGIN_S = 1.0
 RESET_MARGIN_S = 1.0
+RESET_BOOT_CLK_MS = 500
+RESET_ATTEMPTS = 3
 U16_MAX = 0xFFFF
 CLOCKS_PER_US = CLOCK_HZ / 1_000_000
 UNPOWERED_TEXT = "bus unpowered: no pull-ups"
@@ -100,10 +103,18 @@ class LineState:
 
 @dataclasses.dataclass(frozen=True)
 class ResetResult:
-    """bus_reset: settle time (None without a settle wait) and the lines at the end."""
+    """A reset by state (docs/spec/iec.md#reset-by-state).
+
+    settle_s and clk_s: seconds from the release of RESET to boot done and to
+    boot started (None without the wait). failed: (attempt, lines) of each
+    attempt whose boot did not start.
+    """
 
     settle_s: float | None
     lines: Lines
+    attempts: int = 1
+    clk_s: float | None = None
+    failed: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -596,17 +607,61 @@ class Adapter:  # pylint: disable=too-many-public-methods
         _, status = self.run(Op.release_time, params=params, timeout=timeout)
         return status.detail / CLOCKS_PER_US
 
-    def reset_bus(self, *, hold_ms=IEC["reset_hold_ms"], settle=30.0, timeout=None):
-        """bus_reset: RESET for hold_ms, then (settle not None) wait for CLK and DATA."""
+    def _release_reset(self, hold_ms):
+        """bus_reset with no settle: RESET for hold_ms, then released; the lines."""
+        params = struct.pack("<HH", hold_ms, 0)
+        _, status = self.run(Op.bus_reset, params=params, timeout=hold_ms / 1000 + RESET_MARGIN_S)
+        return Lines(status.lines)
+
+    def _until_released(self, mask, seconds):
+        """lines_wait for mask released within seconds; (seconds waited or None, lines)."""
+        seconds = max(seconds, TIMEOUT_MIN_MS / 1000)
+        try:
+            _, status = self.run(Op.lines_wait, params=bytes([int(mask), 0]), timeout=seconds)
+        except XumerTimeout as err:
+            if err.lines is None:
+                raise
+            return None, Lines(err.lines)
+        return status.detail / 1e6, Lines(status.lines)
+
+    def reset_bus(self, *, hold_ms=IEC["reset_hold_ms"], settle=30.0):
+        """Reset by state (docs/spec/iec.md#reset-by-state); settle None: release RESET only.
+
+        Each attempt waits RESET_BOOT_CLK_MS for CLK released (boot started), at
+        most RESET_ATTEMPTS times; then CLK and DATA within settle of the release.
+        Times come from the adapter's own waits, so a replay asks the same bounds.
+        """
         self.need(Caps.bus_reset)
-        settle_ms = 0 if settle is None else int(round(settle * 1000))
-        if not 0 < hold_ms <= U16_MAX or not 0 <= settle_ms <= U16_MAX:
-            raise ValueError(f"hold_ms and settle_ms 0..{U16_MAX}")
-        if timeout is None:
-            timeout = hold_ms / 1000 + settle_ms / 1000 + RESET_MARGIN_S
-        params = struct.pack("<HH", hold_ms, settle_ms)
-        _, status = self.run(Op.bus_reset, params=params, timeout=timeout)
-        return ResetResult(None if settle is None else status.detail / 1000, Lines(status.lines))
+        if not 0 < hold_ms <= U16_MAX or (settle is not None and settle <= 0):
+            raise ValueError(f"hold_ms 1..{U16_MAX}, settle above 0")
+        if settle is None:
+            return ResetResult(None, self._release_reset(hold_ms))
+        self.need(Caps.raw)
+        failed = []
+        for attempt in range(1, RESET_ATTEMPTS + 1):
+            lines = self._release_reset(hold_ms)
+            if unpowered(lines):
+                return ResetResult(0.0, lines, attempt, 0.0, tuple(failed))
+            clk_s, lines = self._until_released(Lines.CLK, RESET_BOOT_CLK_MS / 1000)
+            if clk_s is not None:
+                break
+            failed.append((attempt, lines))
+        else:
+            held = line_names(lines & (Lines.CLK | Lines.DATA))
+            raise ResetFailed(
+                f"bus reset: boot did not start in {RESET_ATTEMPTS} attempts, {held} held",
+                lines=lines,
+                failed=tuple(failed),
+            )
+        done, lines = self._until_released(Lines.CLK | Lines.DATA, settle - clk_s)
+        if done is None:
+            held = line_names(lines & (Lines.CLK | Lines.DATA))
+            raise ResetFailed(
+                f"bus reset: boot not done within {settle:g} s, {held} held",
+                lines=lines,
+                failed=tuple(failed),
+            )
+        return ResetResult(clk_s + done, lines, attempt, clk_s, tuple(failed))
 
     def sniff(self, duration, *, max_bytes=1 << 22, progress=None):
         """Record the bus for duration seconds, asserting nothing (docs/spec/trace.md#sniff)."""

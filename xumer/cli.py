@@ -193,8 +193,17 @@ def cmd_reset(args, backend, out, clock):
         if not args.adapter:
             settle = None if args.no_settle else args.settle
             result = adapter.reset_bus(hold_ms=args.hold_ms, settle=settle)
-            values = {"settle_s": result.settle_s, "lines": line_names(result.lines)}
-            out.emit(values, f"bus reset: settle {result.settle_s} s, lines {values['lines']}")
+            values = {
+                "settle_s": None if result.settle_s is None else round(result.settle_s, 3),
+                "clk_s": None if result.clk_s is None else round(result.clk_s, 3),
+                "attempts": result.attempts,
+                "lines": line_names(result.lines),
+            }
+            out.emit(
+                values,
+                f"bus reset: boot started {values['clk_s']} s, done {values['settle_s']} s,"
+                f" {result.attempts} attempt(s), lines {values['lines']}",
+            )
             return OK
         if args.reboot:
             adapter.reboot()
