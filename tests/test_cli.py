@@ -103,7 +103,7 @@ def test_usage_errors():
     with pytest.raises(SystemExit):
         cli.parser().parse_args(["flash"])
     with pytest.raises(SystemExit):
-        cli.parser().parse_args(["verify", "--stage", "2", "--hex", "x"])
+        cli.parser().parse_args(["verify", "--stage", "3", "--hex", "x"])
 
 
 @pytest.fixture(name="full")

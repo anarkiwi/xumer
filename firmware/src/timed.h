@@ -10,8 +10,53 @@
   ((XU_RELEASE_MAX_CLOCKS + XU_BUDGETS_POLL_CLOCKS - 1) /                      \
    XU_BUDGETS_POLL_CLOCKS)
 
+/* The IEC wait loop's state (timed.S), byte offsets. */
+#define XU_IECWAIT_MASK 0
+#define XU_IECWAIT_VALUE 1
+#define XU_IECWAIT_ACT 2
+#define XU_IECWAIT_ROOM 3
+#define XU_IECWAIT_LIMIT 4
+#define XU_IECWAIT_START 6
+#define XU_IECWAIT_SAMPLE 8
+#define XU_IECWAIT_MET 9
+#define XU_IECWAIT_STAMP 10
+#define XU_IECWAIT_EDGES 12
+#define XU_IECWAIT_EDGE_BYTES 3
+/* A sample is port D's input bits with the ATN input added at its port C bit
+ * position, which is a port D output bit. */
+#define XU_IECWAIT_INPUTS                                                      \
+  ((1 << XU_PINS_CLK_IN_BIT) | (1 << XU_PINS_DATA_IN_BIT) |                    \
+   (1 << XU_PINS_SRQ_IN_BIT) | (1 << XU_PINS_RESET_IN_BIT))
+#define XU_IECWAIT_ATN (1 << XU_PINS_ATN_IN_BIT)
+/* A port D output bit: never set in a sample. */
+#define XU_IECWAIT_NONE (1 << XU_PINS_CLK_OUT_BIT)
+/* A wait stays under half a wrap of fine time, so the wrap it may span is
+ * placed by its start stamp alone. */
+#define XU_IECWAIT_LIMIT_MAX 0x7000
+/* Clocks from a sample to its stamp read, and from a sample to the act write;
+ * tools/cyclecheck.py checks both in the linked ELF. */
+#define XU_IECWAIT_STAMP_OFFSET 8
+#define XU_IECWAIT_ACT_CLOCKS 17
+
 #ifndef __ASSEMBLER__
 #include <stdint.h>
+
+#define XU_IECWAIT_EDGE_MAX 6
+
+typedef struct {
+  uint8_t mask;
+  uint8_t value;
+  uint8_t act;
+  uint8_t room;
+  uint16_t limit;
+  uint16_t start;
+  uint8_t sample;
+  uint8_t met;
+  uint16_t stamp;
+  uint8_t edges[XU_IECWAIT_EDGE_MAX][XU_IECWAIT_EDGE_BYTES];
+} xu_iecwait_t;
+
+uint8_t xu_iec_wait_loop(xu_iecwait_t *w);
 
 uint16_t xu_release_atn(void);
 uint16_t xu_release_clk(void);

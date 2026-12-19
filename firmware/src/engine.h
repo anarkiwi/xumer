@@ -20,6 +20,48 @@
 #define XU_SNIFF_WRAP_DEN 512UL
 #define XU_SNIFF_BUDGET_MAX 0xFFFFFFUL
 
+#define XU_IEC_PROG 8
+#define XU_IEC_CMD 4
+
+typedef enum {
+  XU_ROLE_NONE,
+  XU_ROLE_TALKER,
+  XU_ROLE_LISTENER,
+} xu_role_t;
+
+/* Active trace state (docs/spec/trace.md#active-trace). */
+typedef struct {
+  uint8_t on;
+  uint8_t end;
+  uint8_t pending;
+  uint8_t lines;
+  uint8_t outputs;
+  uint32_t wraps;
+  uint32_t left;
+} xu_trace_t;
+
+/* A running IEC op: its segments, command bytes, OUT bytes and byte state. */
+typedef struct {
+  uint8_t prog[XU_IEC_PROG];
+  uint8_t pc;
+  uint8_t cmd[XU_IEC_CMD];
+  uint8_t cmd_i;
+  uint8_t seg_left;
+  uint8_t buf[XU_USB_BANK_BYTES];
+  uint8_t buf_len;
+  uint8_t buf_i;
+  uint8_t holdoff;
+  uint8_t byte;
+  uint8_t eoi;
+  uint8_t framed;
+  uint8_t seen;
+  uint32_t t_seen;
+  uint32_t t_frame;
+  uint32_t t_mark;
+  uint32_t t_rise;
+  uint8_t rising;
+} xu_iec_t;
+
 typedef enum {
   XU_ENG_IDLE,
   XU_ENG_DISCARD,
@@ -47,6 +89,9 @@ typedef struct {
   uint32_t mark;
   uint32_t aux;
   xu_session_t session;
+  uint8_t role;
+  xu_trace_t trace;
+  xu_iec_t iec;
   uint8_t status[XU_USB_STATUS_BYTES];
 } xu_engine_t;
 
@@ -70,6 +115,16 @@ uint8_t xu_engine_abort(xu_engine_t *e,
 
 /* The lines request's reply: bus lines and adapter outputs. */
 void xu_engine_lines(const xu_engine_t *e, uint8_t reply[2]);
+
+/* End the running command with its status block: release the outputs (an
+ * accepted lines_set and a held IEC role keep theirs), end fine time. */
+void xu_engine_finish(xu_engine_t *e, uint8_t code);
+
+/* Drive the adapter's outputs and remember them. */
+void xu_engine_outputs(xu_engine_t *e, uint8_t outputs);
+
+/* Write one trace record into the current IN bank. */
+void xu_engine_put_record(xu_engine_t *e, uint32_t record);
 
 /* Sniff wraps for a duration in ms, rounded up. */
 uint32_t xu_sniff_wraps(uint32_t ms);

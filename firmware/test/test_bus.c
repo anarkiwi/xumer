@@ -12,6 +12,9 @@ void test_bus(void) {
   CHECK_EQ(xu_lines_from_pins((uint8_t)~0x20, 0xFF), XU_LINE(SRQ));
   CHECK_EQ(xu_lines_from_pins((uint8_t)~0x80, 0xFF), XU_LINE(RESET));
   CHECK_EQ(xu_lines_from_pins(0xFF, (uint8_t)~0x40), XU_LINE(ATN));
+  CHECK_EQ(xu_portd_inputs_from_lines(XU_LINES_ALL), 0x02 | 0x04 | 0x20 | 0x80);
+  CHECK_EQ(xu_portd_inputs_from_lines(XU_LINE(ATN)), 0);
+  CHECK_EQ(xu_portd_inputs_from_lines(XU_LINE(DATA)), 0x04);
   /* outputs: CLK PD0, DATA PD3, SRQ PD4, RESET PD6, ATN PC7; high asserts */
   CHECK_EQ(xu_portd_from_outputs(XU_LINE(CLK)), 0x01);
   CHECK_EQ(xu_portd_from_outputs(XU_LINE(DATA)), 0x08);

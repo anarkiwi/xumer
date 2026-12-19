@@ -361,3 +361,104 @@ ambiguity and the reading implemented; the specification side decides.
     call (libusb_clear_halt) sends the request and resets it. The host
     uses that call. A raw transfer leaves the IN toggle wrong after an odd
     number of IN packets, and the next status is lost.
+72. **Held IEC role.** [iec.md](iec.md#held-lines-between-commands) says
+    only lines_set leaves an output asserted, but
+    [op semantics](iec.md#op-semantics) has iec_listen "stay talker (CLK
+    asserted)" and iec_talk end as listener, and the next iec_write or
+    iec_read continues that role. Releasing CLK after LISTEN lets the drive
+    time out and take EOI. The firmware keeps CLK (talker) or DATA
+    (listener) asserted after a successful iec op, and only the next iec op
+    continues from it. Any other command, any error, abort, reboot and a
+    watchdog reset release it.
+    **Resolved: confirmed.** The IEC role is held only between iec ops;
+    lines_set starts from released outputs too
+    ([iec](iec.md#held-lines-between-commands), guarantee 1 in
+    [errors](errors.md#guarantees)).
+73. **Traced commands with OUT data.** usb.md refuses a command with both
+    out_len and in_len (echo aside). A traced iec_write, iec_open or
+    iec_atn needs both: the data out and the records in. The firmware
+    accepts both when the trace flag is set.
+74. **Traced iec_read length.** With the trace flag, in_len bounds the
+    record bytes, so a traced read ends at EOI or at in_len / 4 data bytes,
+    and EDGE records share that budget: a traced read can return fewer
+    bytes than asked when the budget runs out (END overrun).
+75. **Active trace budget.** When in_len has no room for another record
+    the trace stops with END(overrun) and the flag `trace_overrun`, and the
+    command goes on. The wait loop keeps 6 edges per wait; changes past
+    that set `trace_overrun` too.
+76. **IEC parameter ranges.** dev above 30, a secondary address above 31
+    (0xFF = none) on listen and talk, a channel above 15 on open and close,
+    and iec_atn `after` above 2 get `bad_request`. The host library takes
+    dev 4-30 and sa 0-15 as host-api.md says.
+77. **Line ops on fine time.** bus_reset, lines_set, lines_wait,
+    release_time and the iec ops run Timer 1 at the CPU clock for their
+    whole duration, and wait in slices of `bit_wait_max_us` with USB
+    serviced between them; the coarse clock is advanced by the elapsed time
+    at the end.
+78. **bus_busy.** An iec op also gets `bus_busy` when RESET reads asserted
+    at its start, not only ATN.
+79. **FakeAdapter drives.** host-api.md asks for vagrant-moses drives at
+    line level. Stage 2's fake bus is transaction level: a DOS-like
+    responder (channels, `$`, files, `#` buffers, U1, M-R, M-W, M-E, the
+    error channel) over a disk and ROM generated from a seed, and active
+    traces synthesized from the [iec] values and typical drive timing. The
+    line-level vagrant-moses bus is left for when its drive models are
+    available here.
+    **Resolved: transaction level.** Line-level drive models are
+    registered by clients from their side
+    ([host-api](host-api.md#fakeadapter)).
+80. **vagrant-moses licence.** cleanroom.md lists vagrant-moses as
+    Apache-2.0. Its 0.38.1 wheel's metadata says `License-Expression:
+    GPL-2.0-or-later` (it bundles libresidfp). xumer imports only
+    `vagrant_moses.roms.DRIVE_ROMS`, lazily. Which licence applies to the
+    dependency needs a decision.
+    **Resolved: no dependency.** The ROM digests are facts in
+    `[drive_roms]` of `spec/xumer.toml`, generated into `xumer/spec.py`
+    ([host-api](host-api.md#dos-helpers), [cleanroom](../cleanroom.md)).
+81. **1541-II.** verification.md expects a 1541-II on device 10, but
+    `DRIVE_ROMS` has no 1541-II ROM (only dos1541, dos1571, dos1581). A
+    1541-II whose ROM differs fails step 2.2. Its model then comes from the
+    73 status text.
+    **Resolved: an unmatched ROM is not a failure.** Its SHA-256 is
+    recorded and its model comes from the 73 text; only a drive with no
+    model fails 2.2 ([verification](verification.md#stage-2-iec-with-drives),
+    [host-api](host-api.md#dos-helpers)).
+82. **Model without a ROM match.** `drives()` takes the model from the
+    matched `[drive_roms]` entry, otherwise from "1541", "1571" or "1581" in
+    the status text, otherwise None (the I/O rules then use the union).
+    Without a match, the recorded SHA-256 is of the top bytes at the size
+    of that model's `[drive_roms]` entry, or at the largest size read when
+    the model has none.
+83. **1581 header sector.** Step 2.5 says `read_sector(18, 0)`. On a 1581
+    the header is track 40 sector 0 (name at 0x04, id at 0x16), so the
+    stage reads that there.
+84. **Job queue.** host-api.md does not give the job queue's addresses per
+    model. The host treats 0x0000-0x00FF as the job queue on every model:
+    M-W into it (by command or write_memory) needs both flags.
+85. **Refused reads.** host-api.md says read_memory "refuses" I/O ranges
+    without naming the exception. It raises `SafetyRefused`.
+86. **Safety in Iec.** `Iec.open`, `Iec.write`, `Iec.listen` and
+    `Iec.atn` take the allow-disk-write and confirm flags. listen with
+    secondary 1 and ATN bytes 0x61 or 0xF1 count as secondary address 1.
+    A write to channel 15 is checked as a DOS command. A listen sent
+    before a refused write has already gone to the bus; `Dos.command`
+    checks before it sends anything.
+87. **Step 2.6 and 2.7 RAM.** The round trip and the RTS upload use 16
+    bytes at 0x0600, read first and restored after. The vectors are
+    compared with the ROM's last page as read in step 2.2.
+88. **Stage 2 prerequisite and identity.** Stage 2 does not flash. It needs
+    a stage 1 record of the build with no failed step and 1.8 passed, and
+    the running image must be that build.
+89. **Status 73 after a command.** `Dos.command` raises `DriveError` for any
+    status of 20 and up, so a UJ reset (73) raises too.
+90. **Released lines read late.** iec.md: a line the adapter released does
+    not read released before `rise_clocks`. The iec wait loop waits out the
+    rest of that time before a wait on a line it just released (the frame
+    handshake after a last bit of 0, the turnaround's CLK).
+91. **Between bytes after ATN.** The firmware applies `between_bytes_us`
+    only between bytes of one ATN or one data phase. After ATN is asserted
+    or released the next byte starts after `frame_to_atn_release_us` and the
+    handshake, and the timing check skips that pair.
+92. **Replay and the clock check.** Replay does not reproduce timing, so a
+    replayed stage 2 passes every step up to 2.10 and fails selftest's
+    clock check in 2.11.

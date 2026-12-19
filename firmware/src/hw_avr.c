@@ -3,6 +3,7 @@
  * touches an IEC pin or the LED. */
 #include <avr/io.h>
 #include <avr/wdt.h>
+#include <stddef.h>
 
 #include <LUFA/Drivers/USB/USB.h>
 
@@ -20,7 +21,26 @@
 
 _Static_assert(XU_TIMER_DIVIDER == 64, "timer 1 runs at clk/64 (CS11, CS10)");
 
+#define FINE_HALF 0x8000U
+
+_Static_assert(XU_IECWAIT_EDGE_MAX == XU_WAIT_EDGES, "edge buffers agree");
+_Static_assert(offsetof(xu_iecwait_t, limit) == XU_IECWAIT_LIMIT, "layout");
+_Static_assert(offsetof(xu_iecwait_t, start) == XU_IECWAIT_START, "layout");
+_Static_assert(offsetof(xu_iecwait_t, sample) == XU_IECWAIT_SAMPLE, "layout");
+_Static_assert(offsetof(xu_iecwait_t, met) == XU_IECWAIT_MET, "layout");
+_Static_assert(offsetof(xu_iecwait_t, stamp) == XU_IECWAIT_STAMP, "layout");
+_Static_assert(offsetof(xu_iecwait_t, edges) == XU_IECWAIT_EDGES, "layout");
+
 static xu_clock_t clock;
+
+/* Fine time: wraps of Timer 1 at the CPU clock, and the coarse time at its
+ * start. */
+static struct {
+  uint8_t on;
+  uint32_t wraps;
+  uint32_t base;
+} fine;
+static uint8_t outputs_now;
 
 void xu_hw_bus_init(void) {
 #if XU_IMAGE_HAS_LINES
@@ -49,7 +69,107 @@ void xu_hw_timer_init(void) {
 #endif
 }
 
-uint32_t xu_hw_now(void) { return xu_clock_advance(&clock, TCNT1); }
+uint32_t xu_hw_fine_now(void) {
+  uint16_t t = TCNT1;
+  if (TIFR1 & (1 << TOV1)) {
+    TIFR1 = 1 << TOV1;
+    fine.wraps++;
+    t = TCNT1;
+  }
+  return (fine.wraps << 16) | t;
+}
+
+uint32_t xu_hw_now(void) {
+  if (fine.on) {
+    return fine.base + xu_hw_fine_now() / XU_TIMER_DIVIDER;
+  }
+  return xu_clock_advance(&clock, TCNT1);
+}
+
+void xu_hw_fine_begin(void) {
+  if (fine.on) {
+    return;
+  }
+  fine.base = xu_hw_now();
+  fine.wraps = 0;
+  TCCR1B = 0;
+  TCNT1 = 0;
+  TIFR1 = 1 << TOV1;
+  TCCR1B = TIMER1_CPU_CLOCK;
+  fine.on = 1;
+}
+
+void xu_hw_fine_end(void) {
+  if (!fine.on) {
+    return;
+  }
+  uint32_t elapsed = xu_hw_fine_now() / XU_TIMER_DIVIDER;
+  TCCR1B = 0;
+  TIFR1 = 1 << TOV1;
+  TCNT1 = 0;
+  TCCR1B = TIMER1_RUN;
+  fine.on = 0;
+  xu_clock_jump(&clock, elapsed, 0);
+}
+
+#if XU_IMAGE_HAS_LINES
+static uint8_t sample_bits(uint8_t lines) {
+  uint8_t pins = (uint8_t)(xu_portd_inputs_from_lines(lines) |
+                           ((lines & XU_LINE(ATN)) ? XU_IECWAIT_ATN : 0));
+  return pins;
+}
+#endif
+
+void xu_hw_wait(xu_wait_t *w) {
+#if XU_IMAGE_HAS_LINES
+  xu_iecwait_t a;
+  uint8_t act = w->act == XU_WAIT_NO_ACT ? outputs_now : w->act;
+  a.mask = w->mask ? sample_bits(w->mask) : XU_IECWAIT_NONE;
+  a.value =
+      w->mask ? (uint8_t)(a.mask & ~sample_bits(w->value)) : XU_IECWAIT_NONE;
+  a.act = xu_portd_from_outputs(act);
+  a.room = XU_WAIT_EDGES;
+  a.limit = w->limit > XU_WAIT_LIMIT_MAX ? XU_WAIT_LIMIT_MAX : w->limit;
+  wdt_reset();
+  uint32_t base = xu_hw_fine_now() & 0xFFFF0000UL;
+  uint8_t met = xu_iec_wait_loop(&a);
+  uint32_t after = 0;
+  if (TIFR1 & (1 << TOV1)) {
+    TIFR1 = 1 << TOV1;
+    fine.wraps++;
+    if (a.start < FINE_HALF) {
+      base += 0x10000UL;
+    } else {
+      after = 0x10000UL;
+    }
+  }
+  w->count = (uint8_t)(XU_WAIT_EDGES - a.room);
+  for (uint8_t i = 0; i < w->count; i++) {
+    uint16_t stamp = (uint16_t)(a.edges[i][0] | (a.edges[i][1] << 8));
+    w->edge[i].t =
+        base + stamp - XU_IECWAIT_STAMP_OFFSET + (stamp < a.start ? after : 0);
+    w->edge[i].lines = xu_lines_from_pins(a.edges[i][2], a.edges[i][2]);
+  }
+  w->lost = 0;
+  w->met = met;
+  w->lines = xu_lines_from_pins(a.sample, a.sample);
+  if (met) {
+    if (w->act != XU_WAIT_NO_ACT) {
+      outputs_now = w->act;
+    }
+    w->t = base + a.stamp - XU_IECWAIT_STAMP_OFFSET +
+           (a.stamp < a.start ? after : 0);
+  } else {
+    w->t = xu_hw_fine_now();
+  }
+#else
+  w->met = 0;
+  w->count = 0;
+  w->lost = 0;
+  w->lines = 0;
+  w->t = 0;
+#endif
+}
 
 uint8_t xu_hw_lines(void) {
 #if XU_IMAGE_HAS_LINES
@@ -61,6 +181,7 @@ uint8_t xu_hw_lines(void) {
 }
 
 void xu_hw_outputs(uint8_t outputs) {
+  outputs_now = outputs;
 #if XU_IMAGE_HAS_LINES
   PORTD = xu_portd_from_outputs(outputs);
   PORTC = (uint8_t)((PORTC & XU_PIN(LED)) | xu_portc_from_outputs(outputs));
@@ -117,8 +238,8 @@ void xu_hw_in_commit(void) {
   Endpoint_SelectEndpoint(ENDPOINT_CONTROLEP);
 }
 
-uint16_t xu_hw_release(uint8_t line) {
 #if XU_IMAGE_HAS_LINES
+static uint16_t release_line(uint8_t line) {
   switch (line) {
   case XU_LINES_ATN:
     return xu_release_atn();
@@ -131,6 +252,34 @@ uint16_t xu_hw_release(uint8_t line) {
   default:
     return xu_release_reset();
   }
+}
+
+/* Fine time across a release_time poll, which can outlast a wrap: the wrap
+ * count follows from the time the polls took. */
+static void fine_resync(uint32_t before, uint16_t polls) {
+  uint32_t guess = before + (uint32_t)(polls ? polls : XU_RELEASE_POLLS) *
+                                XU_BUDGETS_POLL_CLOCKS;
+  uint16_t now = TCNT1;
+  TIFR1 = 1 << TOV1;
+  uint32_t t = (guess & 0xFFFF0000UL) | now;
+  if (t + FINE_HALF < guess) {
+    t += 0x10000UL;
+  } else if (t > guess + FINE_HALF) {
+    t -= 0x10000UL;
+  }
+  fine.wraps = t >> 16;
+}
+#endif
+
+uint16_t xu_hw_release(uint8_t line) {
+#if XU_IMAGE_HAS_LINES
+  uint32_t before = fine.on ? xu_hw_fine_now() : 0;
+  uint16_t polls = release_line(line);
+  outputs_now = (uint8_t)(outputs_now & ~(1U << line));
+  if (fine.on) {
+    fine_resync(before, polls);
+  }
+  return polls;
 #else
   (void)line;
   return 0;

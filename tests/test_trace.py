@@ -28,6 +28,7 @@ def test_edges_take_the_latest_time_count():
         "records": 7,
         "time_records": 3,
         "edges": 3,
+        "data": 0,
         "first_lines": "ATN|CLK|DATA",
         "end": "duration",
         "seconds": round(2 * 65536 / 16e6, 6),

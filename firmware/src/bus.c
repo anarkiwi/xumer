@@ -14,6 +14,13 @@ static uint8_t pin_if(uint8_t outputs, uint8_t line, uint8_t pin) {
   return (outputs & line) ? pin : 0;
 }
 
+uint8_t xu_portd_inputs_from_lines(uint8_t lines) {
+  return (uint8_t)(pin_if(lines, XU_LINE(CLK), XU_PIN(CLK_IN)) |
+                   pin_if(lines, XU_LINE(DATA), XU_PIN(DATA_IN)) |
+                   pin_if(lines, XU_LINE(SRQ), XU_PIN(SRQ_IN)) |
+                   pin_if(lines, XU_LINE(RESET), XU_PIN(RESET_IN)));
+}
+
 uint8_t xu_portd_from_outputs(uint8_t outputs) {
   return (uint8_t)(pin_if(outputs, XU_LINE(CLK), XU_PIN(CLK_OUT)) |
                    pin_if(outputs, XU_LINE(DATA), XU_PIN(DATA_OUT)) |

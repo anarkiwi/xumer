@@ -8,11 +8,12 @@ import pathlib
 import shlex
 import sys
 
+import numpy as np
 import tqdm
 
-from xumer import __version__, udev
+from xumer import __version__, iectiming, udev
 from xumer.adapter import Adapter, SystemClock, is_bootloader, make_backend
-from xumer.constants import ALL_LINES, CONTROL_TIMEOUT_S, IEC, Lines, line_names
+from xumer.constants import ALL_LINES, CONTROL_TIMEOUT_S, IEC, Lines, Op, line_names
 from xumer.errors import (
     AccessDenied,
     AdapterNotFound,
@@ -23,6 +24,7 @@ from xumer.errors import (
 from xumer.flash import Flasher
 from xumer.identity import caps_names
 from xumer.selftest import Selftest
+from xumer.stage2 import Stage2, Stage2Config
 from xumer.verify import Stage0, Stage0Config, Stage1, Stage1Config
 
 OK, FAILED, USAGE = 0, 1, 2
@@ -94,27 +96,38 @@ def parser():
     for name, helptext in (("trace", "trace the bus"), ("sniff", "sniff the bus for S seconds")):
         trace = sub.add_parser(name, parents=[common], help=helptext)
         if name == "trace":
-            trace.add_argument("--sniff", type=float, required=True, metavar="S")
+            how = trace.add_mutually_exclusive_group(required=True)
+            how.add_argument("--sniff", type=float, metavar="S")
+            how.add_argument("--active", action="store_true", help="trace one op: status DEV, ...")
+            trace.add_argument("op", nargs="*", help="with --active: status DEV | dir DEV | reset")
         else:
             trace.add_argument("sniff", type=float, metavar="S")
         trace.add_argument("--out", type=pathlib.Path, help="write records and events (.npz)")
         trace.add_argument("--no-progress", action="store_true")
+    _verify_parser(sub, common)
+    rules = sub.add_parser("udev", parents=[common], help="print or install the udev rule")
+    rules.add_argument("--install", action="store_true", help="write the rule and reload (root)")
+    return top
+
+
+def _verify_parser(sub, common):
+    """The verify subcommand's options."""
     verify = sub.add_parser("verify", parents=[common], help="run a hardware checklist stage")
-    verify.add_argument("--stage", type=int, required=True, choices=[0, 1])
+    verify.add_argument("--stage", type=int, required=True, choices=[0, 1, 2])
     verify.add_argument(
-        "--hex", type=pathlib.Path, required=True, help="stage 0: the minimal image; 1: full"
+        "--hex", type=pathlib.Path, required=True, help="stage 0: the minimal image; 1, 2: full"
+    )
+    verify.add_argument(
+        "--drives", help="stage 2: device numbers, comma separated (default: search 8-30)"
     )
     verify.add_argument("--v14-hex", type=pathlib.Path)
     verify.add_argument("--v14-tool", type=pathlib.Path, action="append", default=[])
     verify.add_argument("--v14-enter", help="command that enters DFU from v14")
     verify.add_argument("--v14-check", help="command that exits 0 when v14 is seen")
     verify.add_argument("--dfu-programmer", default="dfu-programmer")
-    verify.add_argument("--no-reset", action="store_true", help="stage 1: no RESET loopback")
+    verify.add_argument("--no-reset", action="store_true", help="stages 1, 2: no RESET loopback")
     verify.add_argument("--artifacts", type=pathlib.Path, default=pathlib.Path("artifacts"))
     verify.add_argument("--no-progress", action="store_true")
-    rules = sub.add_parser("udev", parents=[common], help="print or install the udev rule")
-    rules.add_argument("--install", action="store_true", help="write the rule and reload (root)")
-    return top
 
 
 def cmd_identify(args, backend, out, clock):
@@ -258,8 +271,56 @@ def watch(adapter, bus, out, clock, seconds):
         pass
 
 
+ACTIVE_OPS = {"status": 1, "dir": 1, "reset": 0}
+
+
+def active_op(adapter, op):
+    """Run one traced op of `trace --active`; returns the device it addressed or None."""
+    if not op or op[0] not in ACTIVE_OPS or len(op) != ACTIVE_OPS[op[0]] + 1:
+        raise ValueError("trace --active takes: status DEV | dir DEV | reset")
+    if op[0] == "reset":
+        adapter.reset_bus()
+        return None
+    dev = int(op[1])
+    if op[0] == "status":
+        adapter.dos.status(dev)
+    else:
+        adapter.dos.directory(dev)
+    return dev
+
+
+def cmd_trace_active(args, backend, out, clock):
+    """xumer trace --active -- OP ARGS."""
+    with Adapter.open(args.serial, backend=backend, timeout=args.timeout, clock=clock) as adapter:
+        with adapter.traced() as log:
+            dev = active_op(adapter, args.op)
+    analysis = iectiming.analyse(log.ops, [Op(trace.status.op).name for trace in log.ops])
+    arrays = {}
+    for index, trace in enumerate(log.ops):
+        name = Op(trace.status.op).name
+        events = trace.events(device=dev)
+        arrays[f"records_{index}"], arrays[f"events_{index}"] = trace.records, events
+        out.emit({"op": name, **trace.summary()}, f"{name}: {trace.summary()}")
+        if args.out is None:
+            for event in events:
+                fields = {key: event[key].item() for key in events.dtype.names}
+                text = (
+                    f"  {event['time_s'] * 1e6:12.3f} us {line_names(Lines(int(event['lines'])))}"
+                    f" out={line_names(Lines(int(event['outputs'])))} driver={event['driver']}"
+                )
+                out.emit(fields, text)
+    if args.out is not None:
+        np.savez(args.out, **arrays)
+        out.emit({"out": str(args.out)}, f"wrote {args.out}")
+    report = analysis.report()
+    out.emit({"timing": report}, f"timing: {'ok' if report['ok'] else 'FAIL'} {report['problems']}")
+    return OK if analysis.ok else FAILED
+
+
 def cmd_trace(args, backend, out, clock):
     """xumer trace --sniff S / xumer sniff S."""
+    if getattr(args, "active", False):
+        return cmd_trace_active(args, backend, out, clock)
     with Adapter.open(args.serial, backend=backend, timeout=args.timeout, clock=clock) as adapter:
         with tqdm.tqdm(
             unit="B", unit_scale=True, desc="sniff", file=sys.stderr, disable=args.no_progress
@@ -303,11 +364,21 @@ def cmd_verify(args, backend, out, clock):
             serial=args.serial,
         )
         stage = Stage0(config, backend, clock, report=report, progress=progress)
-    else:
+    elif args.stage == 1:
         config = Stage1Config(
             hex=args.hex, artifacts=args.artifacts, serial=args.serial, no_reset=args.no_reset
         )
         stage = Stage1(config, backend, clock, report=report, progress=progress)
+    else:
+        drives = None if args.drives is None else [int(d) for d in args.drives.split(",")]
+        config = Stage2Config(
+            hex=args.hex,
+            artifacts=args.artifacts,
+            serial=args.serial,
+            drives=drives,
+            no_reset=args.no_reset,
+        )
+        stage = Stage2(config, backend, clock, report=report, progress=progress)
     passed = stage.run()
     path = stage.write(datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ"))
     out.emit({"record": str(path), "passed": passed}, f"record: {path}")

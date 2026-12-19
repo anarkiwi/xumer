@@ -1,0 +1,10 @@
+00000011 A xc_iecwait_act_clocks
+00007000 A xc_iecwait_limit_max
+00000008 A xc_iecwait_stamp_offset
+000037b4 T xt_iecwait_act
+00003748 T xt_iecwait_enter
+000037d8 T xt_iecwait_exit
+00003772 T xt_iecwait_loop
+00003772 T xt_iecwait_sample
+00003794 T xt_iecwait_stamp
+00003766 T xt_iecwait_start

@@ -43,8 +43,12 @@ from xumer.constants import (
     Status,
 )
 from xumer.dfu import COMMAND_FRAME, SUFFIX_BYTES, DfuState, DfuStatus, Request
+from xumer.spec import SPEC
 from xumer.errors import Busy, Disconnected, Stalled, XumerTimeout
+from xumer.fakebus import IecBus, Ops, Synth, duration, role_outputs
+from xumer.fakebus import end as end_record
 
+SPEC_FLAGS = SPEC["status_flags"]
 WDRF = 0x08
 PORF = 0x01
 COMMAND = struct.Struct("<HBBHBBIII")
@@ -53,6 +57,11 @@ ENUMERATION_GUARD_S = TIMING["enumeration_guard_ms"] / 1000
 WRAP_S = 65536 / CLOCK_HZ
 RELEASE_TIMEOUT_CLOCKS = 65536
 RECORD_BYTES = TRACE["record_bytes"]
+TRACE_IN_MIN = 3 * RECORD_BYTES
+FLAG_EOI_LAST = 1 << 1
+FLAG_TRACE = 1 << 7
+SA_NONE = 0xFF
+DEVICE_MAX = 30
 # op: (plen, takes OUT, gives IN, capability)
 OPS = {
     Op.echo: (0, True, True, Caps.echo),
@@ -61,7 +70,18 @@ OPS = {
     Op.lines_wait: (2, False, False, Caps.raw),
     Op.release_time: (3, False, False, Caps.release_time),
     Op.sniff: (4, False, True, Caps.trace_sniff),
+    Op.iec_listen: (2, False, False, Caps.iec),
+    Op.iec_talk: (2, False, False, Caps.iec),
+    Op.iec_unlisten: (0, False, False, Caps.iec),
+    Op.iec_untalk: (0, False, False, Caps.iec),
+    Op.iec_open: (2, True, False, Caps.iec),
+    Op.iec_close: (2, False, False, Caps.iec),
+    Op.iec_write: (0, True, False, Caps.iec),
+    Op.iec_read: (0, False, True, Caps.iec),
+    Op.iec_atn: (1, True, False, Caps.iec),
 }
+IEC_OPS = {op for op, entry in OPS.items() if entry[3] == Caps.iec}
+TRACEABLE = IEC_OPS | {Op.bus_reset, Op.lines_set, Op.lines_wait, Op.release_time}
 
 
 class FakeClock:
@@ -95,6 +115,7 @@ class FakeIec:
     drives: bool = False
     crosstalk: Lines = Lines(0)
     edges: list = dataclasses.field(default_factory=list)
+    devices: dict = dataclasses.field(default_factory=dict)
 
     def read(self, outputs):
         """Bus lines for the adapter outputs given.
@@ -104,7 +125,7 @@ class FakeIec:
         lines = Lines(outputs) | self.held
         if not self.powered:
             lines |= self.unpowered_lines
-        elif self.drives and outputs & Lines.ATN:
+        elif (self.drives or self.devices) and outputs & Lines.ATN:
             lines |= Lines.DATA
         if outputs:
             lines |= self.crosstalk
@@ -122,6 +143,9 @@ class Running:
     out_left: int
     timeout_s: float
     sent: int = 0
+    flags: int = 0
+    params: bytes = b""
+    out: bytearray = dataclasses.field(default_factory=bytearray)
 
 
 def sniff_records(ms, budget, lines, edges):
@@ -142,9 +166,8 @@ def sniff_records(ms, budget, lines, edges):
     return out
 
 
-def end_record(code):
-    """An END record."""
-    return TRACE["kind_end"] << 30 | code
+STATUS_FLAG_EOI = 1 << SPEC_FLAGS["eoi"]
+STATUS_FLAG_OVERRUN = 1 << SPEC_FLAGS["trace_overrun"]
 
 
 class FakeApp:  # pylint: disable=too-many-instance-attributes
@@ -168,6 +191,15 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         self.last = (0, 0, 0)
         self.toggles = {EP_IN: 0, EP_OUT: 0}
         self.host_toggles = {EP_IN: 0, EP_OUT: 0}
+        self.role = None
+        self._bus = None
+
+    @property
+    def bus(self):
+        """The addressing state of the board's IEC bus."""
+        if self._bus is None or self._bus.iec is not self.board.iec:
+            self._bus = IecBus(self.board.iec)
+        return self._bus
 
     @property
     def clock(self):
@@ -182,6 +214,7 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
 
     def release(self):
         """Release every adapter output."""
+        self.role = None
         if "keep_outputs" not in self.board.faults:
             self.outputs = Lines(0)
 
@@ -290,6 +323,14 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         run = self.running
         take = data[: run.out_left]
         run.out_left -= len(take)
+        if run.op != Op.echo:
+            run.out += take
+            if run.out_left == 0:
+                if run.code != Status.ok:
+                    self._status(run.code)
+                else:
+                    self._iec(run.params)
+            return
         if run.code == Status.ok and run.op == Op.echo:
             room = max(0, run.in_len - run.sent)
             echoed = take[:room]
@@ -320,28 +361,90 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
             or not TIMEOUT_MIN_MS <= timeout_ms <= TIMEOUT_MAX_MS
         ):
             return Status.bad_request
+        traced = flags & FLAG_TRACE
+        if out_len and in_len and op != Op.echo and not traced:
+            return Status.bad_request
         if entry is not None and (
             plen != entry[0] or (out_len and not entry[1]) or not params_ok(op, params, in_len)
         ):
             return Status.bad_request
-        if entry is None or not self.caps & entry[3] or flags:
+        if traced and op in TRACEABLE and in_len < TRACE_IN_MIN:
+            return Status.bad_request
+        if entry is None or not self.caps & entry[3]:
+            return Status.not_supported
+        if traced and (op not in TRACEABLE or not self.caps & Caps.trace_active):
             return Status.not_supported
         return Status.ok
 
     def _command(self, header):
-        _, op, _, tag, plen, _, out_len, in_len, timeout_ms = COMMAND.unpack_from(header)
+        _, op, flags, tag, plen, _, out_len, in_len, timeout_ms = COMMAND.unpack_from(header)
         params = header[COMMAND.size : COMMAND.size + plen]
         code = self.verdict(header)
-        if code != Status.ok or op != Op.lines_set:
+        keep = code == Status.ok and op in IEC_OPS
+        if keep:
+            self.outputs = Lines(role_outputs(self.role))
+        elif code != Status.ok or op != Op.lines_set or self.role is not None:
             self.release()
-        self.running = Running(op, tag, code, in_len, out_len, timeout_ms / 1000)
+        self.running = Running(op, tag, code, in_len, out_len, timeout_ms / 1000, 0, flags, params)
         self.last = (tag, op, 0)
         if out_len:
             return
         if code != Status.ok:
             self._status(code)
             return
+        if op in IEC_OPS:
+            self._iec(params)
+            return
+        if flags & FLAG_TRACE:
+            self._records(Synth(int(self.outputs), 0).finish(in_len // RECORD_BYTES)[0])
         getattr(self, f"_op_{Op(op).name}")(params)
+
+    def _records(self, records, due=None):
+        """Push trace records as IN packets; returns the bytes pushed."""
+        data = np.asarray(records, dtype="<u4").tobytes()
+        for start in range(0, len(data), BANK_BYTES):
+            self._push(data[start : start + BANK_BYTES], due)
+        self.running.sent = len(data)
+        if len(data) % BANK_BYTES == 0 and len(data) < self.running.in_len:
+            self._push(b"", due)
+        return len(data)
+
+    def _iec(self, params):
+        """An IEC op on the simulated bus; traced, its records come before the status."""
+        run = self.running
+        if self.lines() & (Lines.ATN | Lines.RESET):
+            self.release()
+            self._status(Status.bus_busy)
+            return
+        role = self.role
+        if run.op == Op.iec_write:
+            params = bytes([bool(run.flags & FLAG_EOI_LAST)])
+        traced = run.flags & FLAG_TRACE
+        limit = run.in_len // RECORD_BYTES if traced else run.in_len
+        result = Ops(self.bus).run(run.op, params, bytes(run.out), limit)
+        self.role = self.bus.role if result.code == Status.ok else None
+        if run.op in (Op.iec_write, Op.iec_read) and result.code == Status.ok:
+            self.role = role
+        self.outputs = Lines(role_outputs(self.role))
+        due = self.clock.now + duration(result.script)
+        if result.code == Status.timeout:
+            due = self.clock.now + run.timeout_s
+        flags = STATUS_FLAG_EOI if result.eoi else 0
+        if traced:
+            device = {"talker": int(Lines.DATA), "listener": int(Lines.CLK)}.get(role, 0)
+            synth = Synth(role_outputs(role), device)
+            synth.play(result.script)
+            records, overrun = synth.finish(run.in_len // RECORD_BYTES)
+            self._records(records, due)
+            flags |= STATUS_FLAG_OVERRUN if overrun else 0
+        elif result.data:
+            for start in range(0, len(result.data), BANK_BYTES):
+                self._push(result.data[start : start + BANK_BYTES], due)
+            run.sent = len(result.data)
+            if run.sent % BANK_BYTES == 0 and run.sent < run.in_len:
+                self._push(b"", due)
+        self.last = (run.tag, run.op, result.count)
+        self._status(result.code, count=result.count, flags=flags, due=due)
 
     def _op_lines_set(self, params):
         mask, value = params
@@ -377,6 +480,9 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
             return
         end = self.clock.now + hold_ms / 1000
         boot_ms = int(round(iec.boot_s * 1000))
+        for drive in iec.devices.values():
+            drive.reset()
+        self._bus = None
         if settle_ms == 0:
             self._status(Status.ok, due=end)
         elif iec.powered and not iec.held & (Lines.CLK | Lines.DATA) and boot_ms <= settle_ms:
@@ -450,6 +556,12 @@ def params_ok(op, params, in_len):
     if op == Op.sniff:
         (ms,) = struct.unpack("<I", params)
         return 1 <= ms <= TRACE["sniff_duration_max_ms"] and in_len >= 3 * RECORD_BYTES
+    if op in (Op.iec_listen, Op.iec_talk):
+        return params[0] <= DEVICE_MAX and (params[1] < 0x20 or params[1] == SA_NONE)
+    if op in (Op.iec_open, Op.iec_close):
+        return params[0] <= DEVICE_MAX and params[1] < 0x10
+    if op == Op.iec_atn:
+        return params[0] <= 2
     return True
 
 

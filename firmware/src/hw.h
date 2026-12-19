@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 
+#include "timed.h"
 #include "xumer_spec.h"
 
 #define XU_SNIFF_END_NONE 0xFF
@@ -44,5 +45,42 @@ uint16_t xu_hw_release(uint8_t line);
 
 /* The sniff loop, from the IN bank position in s->bank (see timed.S). */
 void xu_hw_sniff(xu_sniff_t *s);
+
+#define XU_WAIT_EDGES 6
+#define XU_WAIT_NO_ACT 0xFF
+#define XU_WAIT_LIMIT_MAX XU_IECWAIT_LIMIT_MAX
+
+/* One change of the bus lines seen by a wait: fine time and lines after. */
+typedef struct {
+  uint32_t t;
+  uint8_t lines;
+} xu_edge_t;
+
+/* A wait on the lines (docs/spec/iec.md#adapter-obligations): poll until
+ * (lines & mask) == value, at most limit clocks. mask 0 never matches, so the
+ * wait is a delay. When it matches, the outputs become act at once unless act
+ * is XU_WAIT_NO_ACT; act may change only port D lines, never ATN. */
+typedef struct {
+  uint8_t mask;
+  uint8_t value;
+  uint8_t act;
+  uint16_t limit;
+  uint8_t met;
+  uint8_t lines;
+  uint8_t count;
+  uint8_t lost;
+  uint32_t t;
+  xu_edge_t edge[XU_WAIT_EDGES];
+} xu_wait_t;
+
+/* Fine time: Timer 1 at the CPU clock, from 0 at xu_hw_fine_begin. The coarse
+ * clock goes on from it, and continues at the end. */
+void xu_hw_fine_begin(void);
+void xu_hw_fine_end(void);
+uint32_t xu_hw_fine_now(void);
+
+/* Run a wait. Fills met, lines (at the match, or the last sample), t (fine
+ * time of the match or of the end), the edges seen and how many were lost. */
+void xu_hw_wait(xu_wait_t *w);
 
 #endif

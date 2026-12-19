@@ -1,5 +1,6 @@
 """Discovery, identification and the management requests of an adapter."""
 
+import contextlib
 import dataclasses
 import itertools
 import struct
@@ -44,9 +45,11 @@ from xumer.errors import (
     AdapterNotFound,
     BusBusy,
     Busy,
+    DeviceNotPresent,
     InBootloader,
     NotSupported,
     ProtocolError,
+    TransferError,
     XumerError,
     XumerTimeout,
 )
@@ -64,6 +67,21 @@ RESET_MARGIN_S = 1.0
 U16_MAX = 0xFFFF
 CLOCKS_PER_US = CLOCK_HZ / 1_000_000
 UNPOWERED_TEXT = "bus unpowered: no pull-ups"
+TRANSFER_ERRORS = (Status.frame, Status.sync_lost, Status.out_underrun, Status.stream_end)
+FLAG_TRACE = 1 << 7
+TRACE_BYTES = 1 << 16
+
+
+@dataclasses.dataclass
+class TraceLog:
+    """The active traces of the ops run inside Adapter.traced(), one Trace per op."""
+
+    ops: list = dataclasses.field(default_factory=list)
+    budget: int = TRACE_BYTES
+
+    def summary(self):
+        """JSON-friendly summary of each op's trace."""
+        return [{"op": Op(trace.status.op).name, **trace.summary()} for trace in self.ops]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -197,7 +215,7 @@ def make_backend(backend=None, record=None, replay=None):
     return base, close
 
 
-class Adapter:
+class Adapter:  # pylint: disable=too-many-public-methods
     """An open xumer adapter."""
 
     def __init__(  # pylint: disable=too-many-arguments
@@ -213,6 +231,9 @@ class Adapter:
         self._tags = itertools.count(1)
         self._open = True
         self._used = False
+        self._trace = None
+        self._iec = None
+        self._dos = None
 
     @classmethod
     def open(  # pylint: disable=too-many-arguments
@@ -391,11 +412,65 @@ class Adapter:
             raise BusBusy(f"{what}: {text}", lines=status.lines)
         if status.code in (Status.not_supported, Status.version):
             raise NotSupported(what, identity=self.identity)
+        if status.code == Status.no_device:
+            raise DeviceNotPresent(what)
+        if status.code in TRANSFER_ERRORS:
+            raise TransferError(what, partial=data, status=status)
         raise ProtocolError(what)
 
     def run(self, op, **kwargs):
         """command() whose status must be ok; returns (IN data, status)."""
         data, status = self.command(op, **kwargs)
+        return data, self.checked(status, data)
+
+    @property
+    def iec(self):
+        """Standard IEC ops (xumer.iec.Iec)."""
+        if self._iec is None:
+            from xumer.iec import Iec  # pylint: disable=import-outside-toplevel
+
+            self._iec = Iec(self, self._writable)
+        return self._iec
+
+    def _writable(self, dev):
+        self.dos.ensure_writable(dev)
+
+    @property
+    def dos(self):
+        """DOS helpers (xumer.dos.Dos)."""
+        if self._dos is None:
+            from xumer.dos import Dos  # pylint: disable=import-outside-toplevel
+
+            self._dos = Dos(self)
+        return self._dos
+
+    @contextlib.contextmanager
+    def traced(self, budget=TRACE_BYTES):
+        """Run the bus ops inside with the trace flag; yields a TraceLog of their traces."""
+        self.need(Caps.trace_active)
+        if self._trace is not None:
+            raise ValueError("traced() does not nest")
+        log = TraceLog(budget=budget - budget % TRACE["record_bytes"])
+        self._trace = log
+        try:
+            yield log
+        finally:
+            self._trace = None
+
+    def bus_command(self, op, *, params=b"", out=b"", in_len=0, flags=0, timeout=None):
+        """A bus op, traced inside traced(); (IN data, status), raising on a bad status.
+
+        Traced, IN carries records: data bytes come back from its DATA records.
+        """
+        log = self._trace
+        if log is None:
+            return self.run(op, flags=flags, params=params, out=out, in_len=in_len, timeout=timeout)
+        raw, status = self.command(
+            op, flags=flags | FLAG_TRACE, params=params, out=out, in_len=log.budget, timeout=timeout
+        )
+        trace = tracing.parse(raw, status=status, active=True)
+        log.ops.append(trace)
+        data = trace.data_bytes(from_bus=True)[:in_len] if in_len else b""
         return data, self.checked(status, data)
 
     def echo(self, data, *, timeout=None):

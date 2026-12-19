@@ -1,0 +1,391 @@
+#include <string.h>
+
+#include "bus.h"
+#include "check.h"
+#include "fake_hw.h"
+#include "harness.h"
+
+#define ATN XU_LINE(ATN)
+#define CLK XU_LINE(CLK)
+#define DATA XU_LINE(DATA)
+#define RESET XU_LINE(RESET)
+#define TRACE (1U << XU_FLAGS_TRACE)
+#define EOI_LAST (1U << XU_FLAGS_EOI_LAST)
+#define DEV 8
+#define POLLS 2000
+
+static uint8_t op_status(void) { return status()[3]; }
+
+static uint8_t flags(void) { return status()[6]; }
+
+static void iec(uint8_t op, uint8_t a, uint8_t b) {
+  uint8_t p[2] = {a, b};
+  uint8_t plen = op == XU_OPS_IEC_UNLISTEN || op == XU_OPS_IEC_UNTALK ? 0 : 2;
+  command(op, 0, p, plen, 0, 0, 1000);
+  CHECK(run(POLLS));
+}
+
+static void send(uint8_t op, uint8_t fl, const uint8_t *p, uint8_t plen,
+                 const uint8_t *data, uint32_t n) {
+  command(op, fl, p, plen, n, 0, 1000);
+  for (uint32_t i = 0; i < n; i += 32) {
+    fake_send(data + i, (uint8_t)(n - i < 32 ? n - i : 32));
+  }
+  CHECK(run(POLLS));
+}
+
+static uint32_t received(uint8_t *buf, unsigned first) {
+  uint32_t n = 0;
+  for (unsigned p = first; p < fake.in_count - 1; p++) {
+    memcpy(buf + n, fake.in[p].data, fake.in[p].len);
+    n += fake.in[p].len;
+  }
+  return n;
+}
+
+static void test_listen_write(void) {
+  static const uint8_t bytes[] = "HELLO, DRIVE";
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  iec(XU_OPS_IEC_LISTEN, DEV, 2);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK(fake.dev.listening);
+  CHECK_EQ(fake.dev.n_rx, 2);
+  CHECK_EQ(fake.dev.rx[0], XU_IEC_LISTEN + DEV);
+  CHECK_EQ(fake.dev.rx[1], XU_IEC_SECOND + 2);
+  CHECK(fake.dev.rx_atn[1]);
+  /* the adapter stays talker between commands */
+  CHECK_EQ(fake.outputs, CLK);
+  send(XU_OPS_IEC_WRITE, EOI_LAST, 0, 0, bytes, sizeof(bytes) - 1);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), sizeof(bytes) - 1);
+  CHECK_EQ(fake.dev.n_rx, 2 + sizeof(bytes) - 1);
+  CHECK(memcmp(fake.dev.rx + 2, bytes, sizeof(bytes) - 1) == 0);
+  CHECK(!fake.dev.rx_atn[2]);
+  CHECK(!fake.dev.rx_eoi[2]);
+  CHECK(fake.dev.rx_eoi[fake.dev.n_rx - 1]);
+  CHECK_EQ(fake.outputs, CLK);
+  iec(XU_OPS_IEC_UNLISTEN, 0, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK(!fake.dev.listening);
+  CHECK_EQ(fake.dev.rx[fake.dev.n_rx - 1], XU_IEC_UNLISTEN);
+  CHECK_EQ(fake.outputs, 0);
+}
+
+static void test_write_without_eoi(void) {
+  static const uint8_t bytes[40] = {1, 2, 3};
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  fake.dev.holdoff_us = 1500;
+  iec(XU_OPS_IEC_LISTEN, DEV, 0xFF);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(fake.dev.n_rx, 1);
+  send(XU_OPS_IEC_WRITE, 0, 0, 0, bytes, sizeof(bytes));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), sizeof(bytes));
+  CHECK(!fake.dev.rx_eoi[fake.dev.n_rx - 1]);
+  /* a listener that never acknowledges the frame */
+  fake.dev.no_frame_ack = 1;
+  send(XU_OPS_IEC_WRITE, 0, 0, 0, bytes, 2);
+  CHECK_EQ(op_status(), XU_STATUS_FRAME);
+  CHECK_EQ(count(), 0);
+  CHECK_EQ(fake.outputs, 0);
+}
+
+static void test_talk_read(void) {
+  static const uint8_t bytes[] = "00, OK,00,00\r";
+  uint8_t buf[64];
+  setup(HARNESS_FULL);
+  fake_device(DEV, bytes, sizeof(bytes) - 1);
+  iec(XU_OPS_IEC_TALK, DEV, 15);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK(fake.dev.talking);
+  CHECK_EQ(fake.outputs, DATA);
+  unsigned first = fake.in_count;
+  command(XU_OPS_IEC_READ, 0, 0, 0, 0, 64, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), sizeof(bytes) - 1);
+  CHECK(flags() & (1U << XU_STATUS_FLAGS_EOI));
+  CHECK_EQ(received(buf, first), sizeof(bytes) - 1);
+  CHECK(memcmp(buf, bytes, sizeof(bytes) - 1) == 0);
+  CHECK_EQ(fake.outputs, DATA);
+  iec(XU_OPS_IEC_UNTALK, 0, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK(!fake.dev.talking);
+  CHECK_EQ(fake.outputs, 0);
+}
+
+static void test_read_limit(void) {
+  static const uint8_t bytes[] = "0123456789";
+  uint8_t buf[64];
+  setup(HARNESS_FULL);
+  fake_device(DEV, bytes, sizeof(bytes) - 1);
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  unsigned first = fake.in_count;
+  command(XU_OPS_IEC_READ, 0, 0, 0, 0, 4, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), 4);
+  CHECK(!(flags() & (1U << XU_STATUS_FLAGS_EOI)));
+  CHECK_EQ(received(buf, first), 4);
+  first = fake.in_count;
+  command(XU_OPS_IEC_READ, 0, 0, 0, 0, 64, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(count(), 6);
+  CHECK_EQ(received(buf, first), 6);
+  CHECK(memcmp(buf, bytes + 4, 6) == 0);
+  /* the talker stops mid-byte */
+  fake_device(DEV, bytes, sizeof(bytes) - 1);
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  fake.dev.stall_bits = 1;
+  command(XU_OPS_IEC_READ, 0, 0, 0, 0, 64, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_FRAME);
+  CHECK_EQ(fake.outputs, 0);
+  /* a talker that never answers keeps the read waiting to its timeout */
+  fake_device(DEV, bytes, 0);
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  command(XU_OPS_IEC_READ, 0, 0, 0, 0, 64, 5);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
+  CHECK_EQ(fake.outputs, 0);
+}
+
+static void test_open_close(void) {
+  static const uint8_t name[] = "$";
+  uint8_t p[2] = {DEV, 0};
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  send(XU_OPS_IEC_OPEN, 0, p, 2, name, 1);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(fake.dev.n_rx, 4);
+  CHECK_EQ(fake.dev.rx[1], XU_IEC_OPEN);
+  CHECK_EQ(fake.dev.rx[2], '$');
+  CHECK(fake.dev.rx_eoi[2]);
+  CHECK_EQ(fake.dev.rx[3], XU_IEC_UNLISTEN);
+  CHECK_EQ(count(), 1);
+  CHECK_EQ(fake.outputs, 0);
+  iec(XU_OPS_IEC_CLOSE, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(fake.dev.rx[5], XU_IEC_CLOSE);
+  CHECK_EQ(fake.dev.rx[6], XU_IEC_UNLISTEN);
+}
+
+static void test_atn(void) {
+  uint8_t bytes[2] = {XU_IEC_LISTEN + DEV, XU_IEC_SECOND + 3};
+  uint8_t after = 0;
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  send(XU_OPS_IEC_ATN, 0, &after, 1, bytes, 2);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), 2);
+  CHECK(fake.dev.listening);
+  CHECK_EQ(fake.outputs, CLK);
+  bytes[0] = XU_IEC_UNLISTEN;
+  after = 2;
+  send(XU_OPS_IEC_ATN, 0, &after, 1, bytes, 1);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(fake.outputs, 0);
+}
+
+static void test_failures(void) {
+  setup(HARNESS_FULL);
+  iec(XU_OPS_IEC_LISTEN, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_NO_DEVICE);
+  CHECK_EQ(fake.outputs, 0);
+  fake.lines = ATN;
+  iec(XU_OPS_IEC_LISTEN, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_BUS_BUSY);
+  fake.lines = RESET;
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_BUS_BUSY);
+  fake.lines = 0;
+  /* a device that answers ATN but never turns the bus around */
+  fake_device(DEV, (const uint8_t *)"X", 1);
+  fake.dev.no_turnaround = 1;
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_NO_DEVICE);
+  CHECK_EQ(fake.outputs, 0);
+  /* a listener that holds off past the command timeout */
+  fake_device(DEV, 0, 0);
+  fake.dev.holdoff_us = 10000000;
+  uint8_t p[2] = {DEV, 0};
+  command(XU_OPS_IEC_LISTEN, 0, p, 2, 0, 0, 3);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
+  CHECK_EQ(fake.outputs, 0);
+  /* abort mid-command releases the bus */
+  fake_device(DEV, 0, 0);
+  fake.dev.holdoff_us = 10000000;
+  command(XU_OPS_IEC_LISTEN, 0, p, 2, 0, 0, 1000);
+  CHECK_EQ(run(3), 0);
+  uint8_t reply[8];
+  CHECK_EQ(xu_engine_abort(&engine, reply), 1);
+  CHECK_EQ(fake.outputs, 0);
+}
+
+static uint32_t rec(unsigned packet, unsigned i) {
+  return xu_get32(fake.in[packet].data + 4 * i);
+}
+
+static unsigned records(unsigned first, uint32_t *out, unsigned max) {
+  unsigned n = 0;
+  for (unsigned p = first; p < fake.in_count - 1; p++) {
+    for (unsigned i = 0; i < fake.in[p].len / 4 && n < max; i++) {
+      out[n++] = rec(p, i);
+    }
+  }
+  return n;
+}
+
+#define KIND_OF(r) ((r) >> 30)
+
+static void test_traced(void) {
+  static const uint8_t bytes[] = "AB";
+  uint32_t r[512];
+  setup(HARNESS_FULL);
+  fake_device(DEV, bytes, 2);
+  uint8_t p[2] = {DEV, 15};
+  unsigned first = fake.in_count;
+  command(XU_OPS_IEC_TALK, TRACE, p, 2, 0, 2048, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  unsigned n = records(first, r, 512);
+  CHECK(n > 4);
+  CHECK_EQ(KIND_OF(r[0]), XU_TRACE_KIND_TIME);
+  CHECK_EQ(r[0] & 0x3FFFFFFF, 0);
+  CHECK_EQ(KIND_OF(r[n - 1]), XU_TRACE_KIND_END);
+  CHECK_EQ(r[n - 1] & 0xFF, XU_TRACE_END_DONE);
+  unsigned data = 0;
+  for (unsigned i = 0; i < n; i++) {
+    if (KIND_OF(r[i]) == XU_TRACE_KIND_DATA) {
+      CHECK(r[i] & (1UL << 10));
+      data++;
+    }
+  }
+  CHECK_EQ(data, 2);
+  /* a traced read: DATA records carry the bytes and the EOI */
+  first = fake.in_count;
+  command(XU_OPS_IEC_READ, TRACE, 0, 0, 0, 2048, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), 2);
+  n = records(first, r, 512);
+  unsigned got = 0;
+  for (unsigned i = 0; i < n; i++) {
+    if (KIND_OF(r[i]) == XU_TRACE_KIND_DATA) {
+      CHECK(r[i] & (1UL << 8));
+      CHECK_EQ(r[i] & 0xFF, bytes[got]);
+      CHECK_EQ((r[i] >> 9) & 1, got == 1);
+      got++;
+    }
+  }
+  CHECK_EQ(got, 2);
+  /* a record budget too small for the command ends the trace with overrun */
+  iec(XU_OPS_IEC_UNTALK, 0, 0);
+  fake_device(DEV, 0, 0);
+  first = fake.in_count;
+  command(XU_OPS_IEC_LISTEN, TRACE, p, 2, 0, 16, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK(flags() & (1U << XU_STATUS_FLAGS_TRACE_OVERRUN));
+  n = records(first, r, 512);
+  CHECK_EQ(n, 4);
+  CHECK_EQ(KIND_OF(r[3]), XU_TRACE_KIND_END);
+  CHECK_EQ(r[3] & 0xFF, XU_TRACE_END_OVERRUN);
+  /* a traced write with OUT data and records together */
+  first = fake.in_count;
+  command(XU_OPS_IEC_WRITE, TRACE | EOI_LAST, 0, 0, 2, 2048, 1000);
+  fake_send(bytes, 2);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), 2);
+  CHECK(fake.dev.rx_eoi[fake.dev.n_rx - 1]);
+  /* lost wait edges mark the trace overrun */
+  fake.wait_lost = 1;
+  command(XU_OPS_IEC_UNLISTEN, TRACE, p, 0, 0, 2048, 1000);
+  CHECK(run(POLLS));
+  CHECK(flags() & (1U << XU_STATUS_FLAGS_TRACE_OVERRUN));
+  fake.wait_lost = 0;
+}
+
+static void test_trace_end_waits(void) {
+  uint8_t p[2] = {CLK, CLK};
+  setup(HARNESS_FULL);
+  fake.host_reads = 0;
+  fake.busy = 2;
+  command(XU_OPS_LINES_SET, TRACE, p, 2, 0, 64, 2);
+  CHECK_EQ(run(POLLS), 0);
+  fake.host_reads = 1;
+  fake.busy = 0;
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
+  command(XU_OPS_LINES_SET, TRACE, p, 2, 0, 64, 100);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+}
+
+static void test_line_ops(void) {
+  uint8_t all[2] = {CLK | DATA, CLK | DATA};
+  uint8_t never[2] = {CLK, DATA};
+  setup(HARNESS_FULL);
+  /* a value outside the mask never matches: the wait runs to its timeout */
+  command(XU_OPS_LINES_WAIT, 0, never, 2, 0, 0, 3);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
+  /* an IEC op starts by dropping raw outputs lines_set held */
+  command(XU_OPS_LINES_SET, 0, all, 2, 0, 0, 100);
+  CHECK(run(POLLS));
+  CHECK_EQ(fake.outputs, CLK | DATA);
+  fake_device(DEV, 0, 0);
+  iec(XU_OPS_IEC_LISTEN, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(fake.outputs, CLK);
+}
+
+static void test_role_release(void) {
+  uint8_t clk_only[2] = {CLK, CLK};
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  iec(XU_OPS_IEC_LISTEN, DEV, 2);
+  CHECK_EQ(engine.role, XU_ROLE_TALKER);
+  CHECK_EQ(fake.outputs, CLK);
+  /* a non-IEC command releases the role */
+  command(XU_OPS_ECHO, 0, 0, 0, 0, 0, 100);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(engine.role, XU_ROLE_NONE);
+  CHECK_EQ(fake.outputs, 0);
+  iec(XU_OPS_IEC_TALK, DEV, 15);
+  CHECK_EQ(engine.role, XU_ROLE_LISTENER);
+  CHECK_EQ(fake.outputs, DATA);
+  /* lines_set does not inherit the listener's DATA outside its mask */
+  command(XU_OPS_LINES_SET, 0, clk_only, 2, 0, 0, 100);
+  CHECK(run(POLLS));
+  CHECK_EQ(engine.role, XU_ROLE_NONE);
+  CHECK_EQ(fake.outputs, CLK);
+  /* an error status from an IEC op releases the role it took */
+  fake_device(DEV, 0, 0);
+  iec(XU_OPS_IEC_LISTEN, DEV, 2);
+  CHECK_EQ(engine.role, XU_ROLE_TALKER);
+  fake.dev.no_frame_ack = 1;
+  send(XU_OPS_IEC_WRITE, 0, 0, 0, (const uint8_t *)"AB", 2);
+  CHECK_EQ(op_status(), XU_STATUS_FRAME);
+  CHECK_EQ(engine.role, XU_ROLE_NONE);
+  CHECK_EQ(fake.outputs, 0);
+}
+
+void test_iec(void) {
+  test_role_release();
+  test_line_ops();
+  test_listen_write();
+  test_write_without_eoi();
+  test_talk_read();
+  test_read_limit();
+  test_open_close();
+  test_atn();
+  test_failures();
+  test_traced();
+  test_trace_end_waits();
+}

@@ -10,7 +10,7 @@ from xumer.spec import SPEC_DIGEST
 
 BUILD_A = "aa" * 20
 BUILD_B = "bb" * 20
-FULL_CAPS = 0x60F
+FULL_CAPS = 0x71F
 
 
 def identify_bytes(build_id=BUILD_A, kind=0, caps=1, major=0, minor=1, digest=SPEC_DIGEST):
@@ -57,3 +57,14 @@ def full_board(clock, build_id=BUILD_A, **iec):
 def full_data(build_id=BUILD_A):
     """Application bytes of a full image."""
     return image_data(build_id, kind=1, caps=FULL_CAPS)
+
+
+def drive_board(clock, drives=None, **iec):
+    """A powered full-image board with FakeDrives, by device number and model."""
+    from xumer.fakedrive import FakeDrive  # pylint: disable=import-outside-toplevel
+
+    iec.setdefault("powered", True)
+    board = full_board(clock, **iec)
+    drives = {8: "1571", 9: "1581", 10: "1541"} if drives is None else drives
+    board.iec.devices = {dev: FakeDrive(model) for dev, model in drives.items()}
+    return board

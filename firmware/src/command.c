@@ -8,6 +8,13 @@
 #define TRACEABLE 4
 #define CAP(name) (1UL << XU_CAPS_##name)
 #define SNIFF_IN_MIN (3 * XU_TRACE_RECORD_BYTES)
+#define XU_IEC_SA_NONE 0xFF
+/* Device numbers fit LISTEN and TALK below UNLISTEN and UNTALK; a secondary
+ * address fits 0x60 + sa, a channel fits OPEN and CLOSE. */
+#define XU_IEC_DEVICE_MAX (XU_IEC_UNLISTEN - XU_IEC_LISTEN - 1)
+#define XU_IEC_SECOND_MAX (0x7F - XU_IEC_SECOND)
+#define XU_IEC_CHANNEL_MAX (0xFF - XU_IEC_OPEN)
+#define XU_IEC_AFTER_MAX 2
 
 typedef struct {
   uint8_t op;
@@ -80,8 +87,22 @@ static uint8_t lines_params_ok(const xu_cmd_t *c) {
   return !(c->params[0] & ~XU_LINES_ALL) && !(c->params[1] & ~XU_LINES_ALL);
 }
 
+static uint8_t sa_ok(uint8_t sa, uint8_t max, uint8_t none_ok) {
+  return sa <= max || (none_ok && sa == XU_IEC_SA_NONE);
+}
+
 static uint8_t params_ok(const xu_cmd_t *c) {
   switch (c->op) {
+  case XU_OPS_IEC_LISTEN:
+  case XU_OPS_IEC_TALK:
+    return c->params[0] <= XU_IEC_DEVICE_MAX &&
+           sa_ok(c->params[1], XU_IEC_SECOND_MAX, 1);
+  case XU_OPS_IEC_OPEN:
+  case XU_OPS_IEC_CLOSE:
+    return c->params[0] <= XU_IEC_DEVICE_MAX &&
+           sa_ok(c->params[1], XU_IEC_CHANNEL_MAX, 0);
+  case XU_OPS_IEC_ATN:
+    return c->params[0] <= XU_IEC_AFTER_MAX;
   case XU_OPS_LINES_SET:
   case XU_OPS_LINES_WAIT:
     return lines_params_ok(c);
@@ -133,11 +154,16 @@ uint8_t xu_cmd_decode(const uint8_t *buf, uint8_t len, xu_cmd_t *cmd) {
       c.plen > XU_USB_PARAMS_MAX_BYTES || len != HEADER_BYTES + c.plen ||
       !info || c.timeout_ms < XU_USB_TIMEOUT_MIN_MS ||
       c.timeout_ms > XU_USB_TIMEOUT_MAX_MS ||
-      (c.out_len != 0 && c.in_len != 0 && c.op != XU_OPS_ECHO)) {
+      (c.out_len != 0 && c.in_len != 0 && c.op != XU_OPS_ECHO &&
+       !(c.flags & XU_FLAG(TRACE)))) {
     return XU_STATUS_BAD_REQUEST;
   }
   if (c.plen != info->plen || (c.out_len && !(info->dirs & TAKES_OUT)) ||
       !params_ok(&c)) {
+    return XU_STATUS_BAD_REQUEST;
+  }
+  if ((c.flags & XU_FLAG(TRACE)) && (info->dirs & TRACEABLE) &&
+      c.in_len < SNIFF_IN_MIN) {
     return XU_STATUS_BAD_REQUEST;
   }
   return XU_STATUS_OK;

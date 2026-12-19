@@ -291,9 +291,55 @@ def check_release(section, code, points, consts, spec, report):
     report.row(section, "longest path", f"<= {limit}", longest, longest <= limit)
 
 
+IEC_RESPONSES = (
+    ("ready seen -> CLK asserted", "ready_to_clk_max_us"),
+    ("8th bit -> frame ack", "listener_frame_ack_max_us"),
+    ("EOI ack -> CLK asserted", "eoi_talker_resume_max_us"),
+)
+HALF_WRAP_CLOCKS = 32768
+
+
+def check_iecwait(section, code, points, consts, spec, report):
+    """The IEC wait loop: sample period, stamp and act offsets, the response bounds."""
+    trace, iec = spec["trace"], spec["iec"]
+    sample, stamp, act = points["sample"], points["stamp"], points["act"]
+    back = paths(code, sample, {points["loop"]})
+    idle = [c for end, c, trail in back if end is not None and stamp not in trail]
+    change = [c for end, c, trail in back if end is not None and stamp in trail]
+    most = trace["active_sample_max_clocks"]
+    report.row(section, "sample period", f"<= {most}", sorted(set(idle)), max(idle) <= most)
+    after = trace["sniff_after_event_max_clocks"]
+    report.row(
+        section, "change -> next sample", f"<= {after}", sorted(set(change)), max(change) <= after
+    )
+    report.exact(
+        section,
+        "sample -> timestamp read",
+        consts["xc_iecwait_stamp_offset"],
+        ending(paths(code, sample, {stamp, points["loop"]}), stamp),
+    )
+    acting = ending(paths(code, sample, {act, points["loop"]}), act)
+    report.exact(section, "sample -> act write", consts["xc_iecwait_act_clocks"], acting)
+    for name, key in IEC_RESPONSES:
+        limit = iec[key] * CLOCKS_PER_MS // 1000
+        report.row(section, name, f"<= {limit}", max(acting), max(acting) <= limit)
+    limit_max = consts["xc_iecwait_limit_max"]
+    report.row(
+        section,
+        "limit under half a wrap",
+        f"< {HALF_WRAP_CLOCKS}",
+        limit_max,
+        limit_max < HALF_WRAP_CLOCKS,
+    )
+    longest = limit_max + max(idle + change)
+    bound = spec["usb"]["timing"]["control_service_max_ms"] * CLOCKS_PER_MS
+    report.row(section, "longest path", f"<= {bound}", longest, longest <= bound)
+
+
 RULES = {
     "sniff": (check_sniff, {"enter", "exit", "sync", "loop", "sample", "stamp", "bank"}),
     "release": (check_release, {"enter", "exit", "release", "loop", "sample"}),
+    "iecwait": (check_iecwait, {"enter", "exit", "start", "loop", "sample", "stamp", "act"}),
 }
 
 
