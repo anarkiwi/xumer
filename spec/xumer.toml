@@ -78,6 +78,8 @@ enumeration_guard_control_ms = 10000
 detach_hold_ms = 1
 bootloop_limit = 2
 watchdog_ms = 64
+claim_retry_ms = 5000
+claim_retry_poll_ms = 50
 
 [image_kind]
 minimal = 0

@@ -2,7 +2,7 @@
 
 # pylint: disable=line-too-long
 
-SPEC_DIGEST = bytes.fromhex("b2b5c60f5a2d6971")
+SPEC_DIGEST = bytes.fromhex("f75f33345e52c48f")
 
 SPEC = {
     "spec": {
@@ -69,6 +69,8 @@ SPEC = {
             "detach_hold_ms": 1,
             "bootloop_limit": 2,
             "watchdog_ms": 64,
+            "claim_retry_ms": 5000,
+            "claim_retry_poll_ms": 50,
         },
     },
     "image_kind": {
