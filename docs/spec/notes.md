@@ -589,3 +589,60 @@ Raised while implementing fast_open, fast_close and XB.
      `Outcome` (code, count, detail, flags, seconds); a bare `Status` is
      still accepted. A timed-transport capability is reported only when
      every op it serves has a model, fast_open and fast_close included.
+106. **SRQ read longest path.** Rule 6 bounds a timed section by
+     `control_service_max_ms` (400 000 clocks). The checker bounds an SRQ
+     read burst at 1 MHz with every next fall at its last allowed poll
+     (`next_polls`): a full slice, the grace polls and 63 such bytes come
+     to 398 545 clocks. The drive's own byte period (40 cycles) gives about
+     361 000. The margin under the bound is small: a longer slice or more
+     next-fall polls would break it.
+107. **Stream ends on the host.** host-api.md gives `srq_stream` a
+     `StreamResult` and lists `stream_end` under `TransferError` without
+     saying which an end other than done produces. `srq_stream` returns the
+     result for done and raises `TransferError` for the others, with the
+     parsed `StreamResult` as `.partial` and the status block as `.status`.
+108. **Stream lengths in the firmware.** The loop counts data units left in
+     24 bits and metadata bytes in 32, so an `in_len` above 2^24 data units
+     (about 1 GiB) is served as 2^24 - 1 data units: the stream ends
+     truncated there rather than at `in_len`.
+109. **Overrun point and the tail order.** The loop checks the IN bank
+     (UEINTX RWAL) for every byte after its framing check, so overrun is
+     the first byte with no room, which is lost. At an end other than done
+     ATN is asserted first, and the rest of the data unit and the terminal
+     unit go out while it is held; the status block follows both.
+110. **Queued IN reads.** `stream_inflight` queued transfers are kept by
+     the libusb backend only. FakeAdapter, record and replay read the same
+     transfer sizes one at a time. A session recorded during a stream
+     therefore runs the stream without the queue.
+111. **Drive end names and an early stop.** `StreamResult.drive_end` names
+     0x40, 0x44 and 0x48 "done", "no_index_or_timeout" and "atn". The host
+     API has no early stop (ceasing to drain IN); a client that needs one
+     limits the stream's length, which ends it truncated.
+112. **Which clock program is which.** The manifest gives both 1571 clock
+     programs purpose `clock` and the same `clock` list, and no field says
+     which speed each one selects. The tool takes clock2_1571.bin for 2 MHz
+     and clock1_1571.bin for 1 MHz from the file names.
+113. **Stage 3 transfer and stream choices.** verification.md does not say
+     these, so the tool makes these choices:
+     - Blocks go to 0xC000, as W then R. The first R block is confirmed
+       against a memory-read of the same range after the session.
+     - "Every length 1-4096 once" runs each length once at an offset of
+       7 × length mod 64 from 0xC000: R for odd lengths (compared with
+       that block) and W for even ones.
+     - Rates are bytes over the whole R or W command times, against
+       0.8 × the drive-bound rate at the monitor's clock.
+     - The 1571 stream reads track 18, side 0. DOS places the head there
+       with read_sector(18, 0), and the stream must decode every sector of
+       the track, each equal to read_sector.
+     - The prep always waits 0.5 s for the motor.
+     - The 1581 list reads 10 IDs, with tmo = 20.
+     - Step 3.5 stops draining for 0.1 s after the first 4096-byte
+       transfer of a five-revolution 1571 stream (or a 1581 ID stream).
+       With no second adapter, its ATN hold is recorded as not observed.
+114. **"Not run".** A step with no drive code model behind it on FakeAdapter
+     is recorded as `not run` (MonitorHub answers `not_supported` for a
+     drive it does not model). Firmware never answers `not_supported` to
+     an advertised transport, so on hardware the result does not occur.
+115. **Monitor transfer timeout.** Each monitor transfer has a command
+     timeout of 2 s. That is above the drive's 1 s command window, so the
+     drive's watchdog ends a stalled command first.

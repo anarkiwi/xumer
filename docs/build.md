@@ -30,10 +30,16 @@ the sync prologue sets up and the line table's alignment; and for
 release_time the first poll, the poll period and the counted bound; and for
 the IEC wait loop its sample period, the sample to timestamp and sample to
 act-write offsets against `ready_to_clk`, `eoi_talker_resume` and
-`listener_frame_ack`, and its longest path. For the XB sections in
+`listener_frame_ack`, and its longest path. For the transport sections in
 `fast.S` it checks the go and SYNC wait (poll period, detection to the first
-write, the slice and grace counts loaded) and the burst offsets, byte loop
-period, bank hand-off and longest path against `[derived.xb.f16]`. Counted
+write, the slice and grace counts loaded); for XB the burst offsets, byte
+loop period, bank hand-off and longest path against `[derived.xb.f16]`; for
+SRQ reads the samples and first next-fall poll from each byte's detection,
+the next-fall poll period and count, and for SRQ writes the SRQ low time,
+bit and byte periods and DATA release, against `[derived.srq.*]`; for the
+capture stream the samples, framing check and first fall poll from each
+byte's detection on the plain, bank and unit paths, the fall poll period and
+the gap count. Counted
 waits (`ldi rN, K; dec rN; brne .-4`) are followed as 3K clocks. The report
 lists every constraint with its measured value.
 
@@ -55,8 +61,8 @@ of traced ops with edge times in microseconds.
 | `firmware/src/usb_poll.c` | LUFA's USB general events, polled with interrupts off |
 | `firmware/src/hw_avr.c` | the hardware layer: IEC pins, Timer 1, bulk endpoints |
 | `firmware/src/timed.S` | timed sections: the sniff loop, release_time's poll, and the IEC wait loop (sample, timestamp, act on match) |
-| `firmware/src/fast.S` | timed sections of the fast transports: the go and SYNC wait with its slice, and the XB read and write bursts |
-| `firmware/src/{bus,command,control,descriptors,engine,fast,guards,iec,identify}.c` | portable logic, unit-tested on the host against `firmware/test/fake_hw.c` (which simulates one IEC device and XB drive code) |
+| `firmware/src/fast.S` | timed sections of the fast transports: the go and SYNC wait with its slice, the XB bursts, the SRQ bursts at 1 and 2 MHz and the SRQ capture stream |
+| `firmware/src/{bus,command,control,descriptors,engine,fast,guards,iec,identify}.c` | portable logic, unit-tested on the host against `firmware/test/fake_hw.c` (which simulates one IEC device and XB, SRQ and stream drive code) |
 
 ## Tests and lint
 
@@ -91,6 +97,8 @@ xumer sniff 10 --out t.npz   # same as: xumer trace --sniff 10
 xumer verify --stage 1 --hex artifacts/firmware/full.hex
 xumer trace --active -- status 8   # one traced op: status DEV, dir DEV or reset
 xumer verify --stage 2 --hex artifacts/firmware/full.hex --drives 8,9,10
+xumer verify --stage 3 --hex artifacts/firmware/full.hex --drives 8,9,10 \
+  --drive-code DIR           # DIR from: nybulah drivecode --out DIR
 ```
 
 `xumer verify` writes a JSON lines record and a recorded USB session to
@@ -104,6 +112,12 @@ of that build running, and powered drives with readable DOS disks;
 searched). It refuses an unpowered bus. Its session file replays in tests
 (`ReplayBackend`); replay does not reproduce timing, so the selftest clock
 check in step 2.11 cannot pass on replay.
+Stage 3 needs a passing stage 2 record of the same build id and the drive
+code directory `nybulah drivecode --out DIR` writes; it refuses a file that
+does not match the manifest. Each transport runs only on the drives it
+serves, and a step with no such drive on the bus is recorded as skipped. In
+tests, `xumer.fakemonitor.MonitorHub` models the drive code on FakeAdapter;
+a drive it does not model records its steps as not run.
 
 ### Where to run `xumer verify`
 

@@ -17,6 +17,7 @@ from xumer.constants import (
     COMMAND_MAGIC,
     COMMAND_TIMEOUT_S,
     CONTROL_TIMEOUT_S,
+    HOST,
     DFU_PID,
     DFU_VID,
     EP_IN,
@@ -56,6 +57,7 @@ from xumer.errors import (
 from xumer.identity import parse_abort, parse_identify, parse_status
 from xumer.session import RecordingBackend, ReplayBackend
 from xumer.spec import SPEC_DIGEST
+from xumer import stream as streaming
 from xumer import trace as tracing
 
 COMMAND = struct.Struct("<HBBHBBIII")
@@ -69,6 +71,9 @@ CLOCKS_PER_US = CLOCK_HZ / 1_000_000
 UNPOWERED_TEXT = "bus unpowered: no pull-ups"
 TRANSFER_ERRORS = (Status.frame, Status.sync_lost, Status.out_underrun, Status.stream_end)
 FLAG_TRACE = 1 << 7
+FLAG_CLK2 = 1 << 0
+STREAM_TRANSFER = HOST["stream_transfer_bytes"]
+STREAM_INFLIGHT = HOST["stream_inflight"]
 TRACE_BYTES = 1 << 16
 
 
@@ -362,9 +367,11 @@ class Adapter:  # pylint: disable=too-many-public-methods
         self.handle.bulk_out(EP_OUT, header + bytes(params), self.timeout)
         return Pending(op, tag, timeout + self.timeout)
 
-    def receive_status(self, pending):
-        """Read and check the status block of a sent command."""
-        status = parse_status(self.handle.bulk_in(EP_IN, STATUS_BYTES, pending.deadline))
+    def receive_status(self, pending, raw=None):
+        """Read (unless raw holds it) and check the status block of a sent command."""
+        if raw is None:
+            raw = self.handle.bulk_in(EP_IN, STATUS_BYTES, pending.deadline)
+        status = parse_status(raw)
         if status.tag != pending.tag or status.op != pending.op:
             raise ProtocolError(
                 f"status for op 0x{status.op:02x} tag {status.tag}, "
@@ -394,6 +401,25 @@ class Adapter:  # pylint: disable=too-many-public-methods
         except XumerTimeout as err:
             self._timed_out(pending, b"".join(chunks), err)
         return b"".join(chunks), status, arrivals
+
+    def receive_queued(self, pending, in_len, *, progress=None):
+        """IN data up to in_len in queued transfers (host stream defaults), then the status."""
+        sizes = [min(STREAM_TRANSFER, in_len - at) for at in range(0, in_len, STREAM_TRANSFER)]
+        on_data = None if progress is None else progress.update
+        data = b""
+        try:
+            data, after = self.handle.bulk_in_queued(
+                EP_IN,
+                sizes,
+                STATUS_BYTES,
+                inflight=STREAM_INFLIGHT,
+                timeout=pending.deadline,
+                on_data=on_data,
+            )
+            status = self.receive_status(pending, after)
+        except XumerTimeout as err:
+            self._timed_out(pending, data, err)
+        return data, status
 
     def send_out(self, pending, data, *, chunk, progress=None):
         """OUT data, chunk bytes per write, then the status; a timeout aborts and raises."""
@@ -602,3 +628,29 @@ class Adapter:  # pylint: disable=too-many-public-methods
         from xumer.fast import XB  # pylint: disable=import-outside-toplevel
 
         return XB(self)
+
+    def srq_stream(self, max_bytes, *, timeout, progress=None):
+        """Capture stream of up to max_bytes drive bytes (transports.md#srq-capture-stream).
+
+        Ends other than done raise TransferError with the StreamResult as .partial.
+        """
+        self.need(Caps.stream)
+        in_len = streaming.in_len_for(max_bytes)
+        pending = self.send(Op.srq_stream, flags=FLAG_CLK2, in_len=in_len, timeout=timeout)
+        data, status = self.receive_queued(pending, in_len, progress=progress)
+        if status.code not in (Status.ok, Status.stream_end):
+            self.checked(status, data)
+        result = streaming.parse(data)
+        if result.status != "done" or status.code != Status.ok:
+            raise TransferError(
+                f"op 0x{status.op:02x}: stream ended: {result.status}",
+                partial=result,
+                status=status,
+            )
+        return result
+
+    def srq(self, clock=1):
+        """The SRQ transport at the drive's clock in MHz (xumer.fast.Srq)."""
+        from xumer.fast import Srq  # pylint: disable=import-outside-toplevel
+
+        return Srq(self, clock)

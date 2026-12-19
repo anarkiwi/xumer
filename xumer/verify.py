@@ -186,9 +186,7 @@ class Stage:
     def prerequisite(self):
         """A passing record of the stage before, for the same build id."""
         before = self.number - 1
-        found = (passed_stage0 if before == 0 else passed_stage1)(
-            self.config.artifacts, self.target.build_id
-        )
+        found = PASSED[before](self.config.artifacts, self.target.build_id)
         if found is None:
             image = "minimal" if before == 0 else "full"
             raise StepFailed(
@@ -207,6 +205,8 @@ class Stage:
                 return False
             if isinstance(values, Skipped):
                 self.record(name, "skipped", {"reason": values.reason})
+            elif isinstance(values, NotRun):
+                self.record(name, "not run", {"reason": values.reason, **values.values})
             else:
                 self.record(name, "pass", values)
         return True
@@ -227,6 +227,14 @@ class Skipped:
     """A step that did not run, and why."""
 
     reason: str
+
+
+@dataclasses.dataclass(frozen=True)
+class NotRun:
+    """A step that could not run here: no model of the drive code (FakeAdapter)."""
+
+    reason: str
+    values: dict = dataclasses.field(default_factory=dict)
 
 
 class Stage0(Stage):
@@ -575,7 +583,7 @@ class Stage1(Stage):
         return values
 
     def abort_wait(self):
-        """1.7: abort of a long lines_wait within 25 ms, state 1; then echo works."""
+        """1.7: abort of a long lines_wait within ABORT_LIMIT_S, state 1; then echo works."""
         with self.open() as adapter:
             bus = adapter.lines()
             value = ALL_LINES & ~bus
@@ -634,3 +642,11 @@ class Stage1(Stage):
 def passed_stage1(artifacts, build_id):
     """Path of a stage 1 record for build_id with no failed step, or None."""
     return passed_record(artifacts, 1, build_id, "1.8 reboot and boot-loop")
+
+
+def passed_stage2(artifacts, build_id):
+    """Path of a stage 2 record for build_id with no failed step, or None."""
+    return passed_record(artifacts, 2, build_id, "2.12 read_d64")
+
+
+PASSED = {0: passed_stage0, 1: passed_stage1, 2: passed_stage2}

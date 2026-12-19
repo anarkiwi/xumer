@@ -62,6 +62,28 @@ typedef struct {
   uint8_t rising;
 } xu_iec_t;
 
+/* The capture stream. The loop's state: in, the data units it may send;
+ * out, the data units left, the unit's bitmap, seq and position, the
+ * metadata count and the last byte's metadata bit (counts low byte first).
+ * Then the tail: end code, ATN stop state, unit drain position and counts. */
+typedef struct xu_stream {
+  uint8_t units[3];
+  uint8_t bitmap[XU_STREAM_BITMAP_BYTES];
+  uint8_t seq;
+  uint8_t pos;
+  uint8_t meta[4];
+  uint8_t last;
+  uint8_t end;
+  uint8_t atn;
+  uint8_t tail;
+  uint8_t terminal;
+  uint32_t payload;
+  uint32_t metas;
+  uint32_t sent;
+  uint32_t atn_start;
+  uint32_t quiet_start;
+} xu_stream_t;
+
 typedef enum {
   XU_ENG_IDLE,
   XU_ENG_DISCARD,
@@ -94,6 +116,7 @@ typedef struct {
   xu_iec_t iec;
   uint8_t burst[XU_BUDGETS_BURST_BYTES];
   uint8_t staged;
+  xu_stream_t stream;
   uint8_t status[XU_USB_STATUS_BYTES];
 } xu_engine_t;
 

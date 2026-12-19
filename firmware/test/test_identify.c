@@ -19,9 +19,9 @@ void test_identify(void) {
   CHECK_EQ(b[4], 0);
   CHECK_EQ(b[5], 1);
   CHECK_EQ(b[6] | b[7] << 8, 64);
-  /* full image: dfu_entry, echo, bus_reset, raw, iec, xb, trace_active,
-   * trace_sniff, release_time */
-  CHECK_EQ(le32(b + 8), 0x73F);
+  /* full image: dfu_entry, echo, bus_reset, raw, iec, xb, srq, stream,
+   * trace_active, trace_sniff, release_time */
+  CHECK_EQ(le32(b + 8), 0x7FF);
   CHECK_EQ(le32(b + 12), 0);
   CHECK_EQ(b[16], XU_FIRMWARE_VERSION_MAJOR);
   CHECK_EQ(b[17], XU_FIRMWARE_VERSION_MINOR);

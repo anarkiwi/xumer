@@ -352,7 +352,7 @@ static void test_unsupported(void) {
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_NOT_SUPPORTED);
   CHECK_EQ(fake.outputs, 0);
-  setup(FULL & ~(uint32_t)XU_CAP(XB));
+  setup(FULL & ~(uint32_t)(XU_CAP(XB) | XU_CAP(SRQ)));
   command(XU_OPS_ECHO, 0x80, p, 0, 0, 0, 100);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_NOT_SUPPORTED);

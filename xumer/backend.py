@@ -1,6 +1,7 @@
 """USB access: the backend interface and its libusb implementation."""
 
 import abc
+import collections
 import dataclasses
 
 from xumer.errors import (
@@ -66,6 +67,23 @@ class Handle(abc.ABC):
     def bulk_in(self, endpoint, length, timeout):
         """Read up to length bytes; a short packet ends the read."""
 
+    def bulk_in_queued(self, endpoint, sizes, after_size, *, inflight, timeout, on_data=None):
+        """IN transfers of the given sizes, then one of after_size, inflight of them queued.
+
+        The first short transfer ends the data; the transfer after it is the
+        next read's. Returns (data, the next read's bytes or None when unread).
+        """
+        del after_size, inflight
+        parts = []
+        for size in sizes:
+            part = self.bulk_in(endpoint, size, timeout)
+            parts.append(part)
+            if on_data is not None:
+                on_data(len(part))
+            if len(part) < size:
+                break
+        return b"".join(parts), None
+
     @abc.abstractmethod
     def bulk_out(self, endpoint, data, timeout):
         """Write data."""
@@ -96,6 +114,9 @@ class Backend(abc.ABC):
 
     def close(self):
         """Release backend resources."""
+
+
+EVENT_WAIT_S = 0.05
 
 
 def _ms(timeout):
@@ -159,6 +180,67 @@ class LibusbHandle(Handle):
 
     def bulk_out(self, endpoint, data, timeout):
         return self._call(self._handle.bulkWrite, endpoint, bytes(data), _ms(timeout))
+
+    def bulk_in_queued(self, endpoint, sizes, after_size, *, inflight, timeout, on_data=None):
+        plan = iter([(size, False) for size in sizes] + [(after_size, True)])
+        queue = collections.deque()
+
+        def submit():
+            entry = next(plan, None)
+            if entry is not None:
+                transfer = self._call(self._handle.getTransfer)
+                transfer.setBulk(endpoint, entry[0], timeout=_ms(timeout))
+                self._call(transfer.submit)
+                queue.append((transfer, *entry))
+
+        for _ in range(inflight):
+            submit()
+        parts, ended = [], False
+        try:
+            while queue:
+                transfer, size, is_after = queue.popleft()
+                part = self._completed(transfer)
+                if ended or is_after:
+                    return b"".join(parts), part
+                parts.append(part)
+                if on_data is not None:
+                    on_data(len(part))
+                ended = len(part) < size
+                if not ended:
+                    submit()
+            return b"".join(parts), None
+        finally:
+            self._cancel(queue)
+
+    def _events(self):
+        self._call(self._context.handleEventsTimeout, EVENT_WAIT_S)
+
+    def _completed(self, transfer):
+        """The bytes of a submitted transfer once it completes; raises for a failed one."""
+        while transfer.isSubmitted():
+            self._events()
+        usb1, status = self._usb1, transfer.getStatus()
+        if status == usb1.TRANSFER_COMPLETED:
+            return bytes(transfer.getBuffer()[: transfer.getActualLength()])
+        ident = self.info.ident
+        if status == usb1.TRANSFER_TIMED_OUT:
+            raise XumerTimeout(f"{ident}: timeout")
+        if status == usb1.TRANSFER_NO_DEVICE:
+            raise Disconnected(f"{ident}: device left the bus")
+        if status == usb1.TRANSFER_STALL:
+            raise Stalled(f"{ident}: request stalled")
+        raise XumerError(f"{ident}: transfer status {status}")
+
+    def _cancel(self, queue):
+        """Cancel queued transfers and wait until libusb gives them back."""
+        for transfer, _, _ in queue:
+            try:
+                transfer.cancel()
+            except self._usb1.USBError:
+                pass
+        for transfer, _, _ in queue:
+            while transfer.isSubmitted():
+                self._events()
 
     def clear_halt(self, endpoint, timeout):
         del timeout

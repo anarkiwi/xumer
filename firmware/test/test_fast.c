@@ -71,27 +71,27 @@ static void test_open_traced(void) {
   CHECK_EQ(n % XU_TRACE_RECORD_BYTES, 0);
 }
 
-static void xb_drive(void) {
-  fake.xb.present = 1;
-  for (unsigned i = 0; i < FAKE_XB_BYTES; i++) {
-    fake.xb.tx[i] = (uint8_t)(i * 7 + 3);
+static void drive_code(void) {
+  fake.drive.present = 1;
+  for (unsigned i = 0; i < FAKE_DRIVE_BYTES; i++) {
+    fake.drive.tx[i] = (uint8_t)(i * 7 + 3);
   }
 }
 
 static void test_xb_read(void) {
   uint8_t got[256];
   setup(HARNESS_FULL);
-  xb_drive();
+  drive_code();
   fast(XU_OPS_XB_READ, 0, 100);
   CHECK_EQ(op_status(), XU_STATUS_OK);
   CHECK_EQ(count(), 100);
   CHECK_EQ(detail(), 2);
   CHECK_EQ(flags(), 0);
-  CHECK_EQ(fake.xb.bursts, 2);
-  CHECK_EQ(fake.xb.burst[0], 64);
-  CHECK_EQ(fake.xb.burst[1], 36);
+  CHECK_EQ(fake.drive.bursts, 2);
+  CHECK_EQ(fake.drive.burst[0], 64);
+  CHECK_EQ(fake.drive.burst[1], 36);
   CHECK_EQ(received(got), 100);
-  CHECK(!memcmp(got, fake.xb.tx, 100));
+  CHECK(!memcmp(got, fake.drive.tx, 100));
   CHECK_EQ(fake.in[3].len, 4);
   CHECK_EQ(fake.outputs, 0);
 }
@@ -99,26 +99,26 @@ static void test_xb_read(void) {
 static void test_xb_read_whole_banks(void) {
   uint8_t got[256];
   setup(HARNESS_FULL);
-  xb_drive();
+  drive_code();
   fast(XU_OPS_XB_READ, 0, 64);
   CHECK_EQ(op_status(), XU_STATUS_OK);
   CHECK_EQ(received(got), 64);
   CHECK_EQ(fake.in_count, 3);
   setup(HARNESS_FULL);
-  xb_drive();
+  drive_code();
   fast(XU_OPS_XB_READ, 0, 0);
   CHECK_EQ(op_status(), XU_STATUS_OK);
-  CHECK_EQ(fake.xb.slices, 0);
+  CHECK_EQ(fake.drive.slices, 0);
 }
 
 static void test_xb_retract(void) {
   setup(HARNESS_FULL);
-  xb_drive();
-  fake.xb.misses = 3;
+  drive_code();
+  fake.drive.misses = 3;
   fast(XU_OPS_XB_READ, 0, 10);
   CHECK_EQ(op_status(), XU_STATUS_OK);
   CHECK_EQ(flags(), RETRACTED);
-  CHECK_EQ(fake.xb.slices, 4);
+  CHECK_EQ(fake.drive.slices, 4);
   CHECK_EQ(detail(), 1);
 }
 
@@ -131,24 +131,24 @@ static void test_xb_read_timeouts(void) {
   CHECK_EQ(flags(), RETRACTED);
   CHECK_EQ(fake.outputs, 0);
   setup(HARNESS_FULL);
-  xb_drive();
-  fake.xb.stop_after = 1;
+  drive_code();
+  fake.drive.stop_after = 1;
   fast(XU_OPS_XB_READ, 0, 200);
   CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
   CHECK_EQ(count(), 64);
   CHECK_EQ(detail(), 1);
   CHECK_EQ(received(got), 64);
   setup(HARNESS_FULL);
-  xb_drive();
+  drive_code();
   fake.host_reads = 0;
   command(XU_OPS_XB_READ, 0, 0, 0, 0, 200, TIMEOUT_MS);
   CHECK_EQ(run(100), 0);
-  CHECK_EQ(fake.xb.bursts, 1);
+  CHECK_EQ(fake.drive.bursts, 1);
   fake.host_reads = 1;
   fake.busy = 0;
   CHECK(run(POLLS));
   CHECK_EQ(op_status(), XU_STATUS_OK);
-  CHECK_EQ(fake.xb.bursts, 4);
+  CHECK_EQ(fake.drive.bursts, 4);
 }
 
 static void write_packets(const uint8_t *data, const uint8_t *sizes,
@@ -167,24 +167,24 @@ static void test_xb_write(void) {
     data[i] = (uint8_t)(0xA5 ^ i);
   }
   setup(HARNESS_FULL);
-  xb_drive();
+  drive_code();
   command(XU_OPS_XB_WRITE, 0, 0, 0, sizeof(data), 0, TIMEOUT_MS);
   write_packets(data, sizes, sizeof(sizes));
   CHECK(run(POLLS));
   CHECK_EQ(op_status(), XU_STATUS_OK);
   CHECK_EQ(count(), 70);
   CHECK_EQ(detail(), 2);
-  CHECK_EQ(fake.xb.n_rx, 70);
-  CHECK(!memcmp(fake.xb.rx, data, 70));
-  CHECK_EQ(fake.xb.burst[1], 6);
+  CHECK_EQ(fake.drive.n_rx, 70);
+  CHECK(!memcmp(fake.drive.rx, data, 70));
+  CHECK_EQ(fake.drive.burst[1], 6);
   setup(HARNESS_FULL);
-  xb_drive();
+  drive_code();
   command(XU_OPS_XB_WRITE, 0, 0, 0, sizeof(data), 0, TIMEOUT_MS);
   write_packets(data, odd, sizeof(odd));
   CHECK(run(POLLS));
   CHECK_EQ(op_status(), XU_STATUS_OK);
-  CHECK_EQ(fake.xb.burst[0], 64);
-  CHECK(!memcmp(fake.xb.rx, data, 70));
+  CHECK_EQ(fake.drive.burst[0], 64);
+  CHECK(!memcmp(fake.drive.rx, data, 70));
   CHECK_EQ(fake.out_count, 0);
 }
 
@@ -192,13 +192,13 @@ static void test_xb_write_errors(void) {
   static const uint8_t sizes[] = {32, 32, 6};
   uint8_t data[70] = {0};
   setup(HARNESS_FULL);
-  xb_drive();
+  drive_code();
   command(XU_OPS_XB_WRITE, 0, 0, 0, sizeof(data), 0, TIMEOUT_MS);
   write_packets(data, sizes, 1);
   CHECK(run(POLLS));
   CHECK_EQ(op_status(), XU_STATUS_OUT_UNDERRUN);
   CHECK_EQ(count(), 0);
-  CHECK_EQ(fake.xb.bursts, 0);
+  CHECK_EQ(fake.drive.bursts, 0);
   setup(HARNESS_FULL);
   command(XU_OPS_XB_WRITE, 0, 0, 0, sizeof(data), 0, TIMEOUT_MS);
   write_packets(data, sizes, sizeof(sizes));
@@ -212,6 +212,206 @@ static void test_xb_write_errors(void) {
   CHECK_EQ(op_status(), XU_STATUS_NOT_SUPPORTED);
 }
 
+static void test_srq_read(void) {
+  uint8_t got[256];
+  setup(HARNESS_FULL);
+  drive_code();
+  fast(XU_OPS_SRQ_READ, CLK2, 70);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), 70);
+  CHECK_EQ(detail(), 2);
+  CHECK(fake.drive.clk2);
+  CHECK_EQ(received(got), 70);
+  CHECK(!memcmp(got, fake.drive.tx, 70));
+  setup(HARNESS_FULL);
+  drive_code();
+  fast(XU_OPS_SRQ_READ, 0, 1);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK(!fake.drive.clk2);
+}
+
+static void test_srq_sync_lost(void) {
+  uint8_t got[256];
+  setup(HARNESS_FULL);
+  drive_code();
+  fake.drive.lose_after = 40;
+  fast(XU_OPS_SRQ_READ, 0, 100);
+  CHECK_EQ(op_status(), XU_STATUS_SYNC_LOST);
+  CHECK_EQ(count(), 40);
+  CHECK_EQ(received(got), 40);
+  CHECK(!memcmp(got, fake.drive.tx, 40));
+  CHECK_EQ(fake.in[1].len, 8);
+  CHECK_EQ(fake.outputs, 0);
+  setup(HARNESS_FULL);
+  drive_code();
+  fake.drive.lose_after = 32;
+  fast(XU_OPS_SRQ_READ, 0, 100);
+  CHECK_EQ(op_status(), XU_STATUS_SYNC_LOST);
+  CHECK_EQ(received(got), 32);
+  CHECK_EQ(fake.in[1].len, 0);
+}
+
+static void test_srq_write(void) {
+  static const uint8_t sizes[] = {32, 32, 32, 4};
+  uint8_t data[100];
+  for (unsigned i = 0; i < sizeof(data); i++) {
+    data[i] = (uint8_t)(i ^ 0x5A);
+  }
+  setup(HARNESS_FULL);
+  drive_code();
+  command(XU_OPS_SRQ_WRITE, CLK2, 0, 0, sizeof(data), 0, TIMEOUT_MS);
+  write_packets(data, sizes, sizeof(sizes));
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), 100);
+  CHECK(fake.drive.clk2);
+  CHECK(!memcmp(fake.drive.rx, data, 100));
+  setup(HARNESS_FULL);
+  command(XU_OPS_SRQ_WRITE, 0, 0, 0, sizeof(data), 0, TIMEOUT_MS);
+  write_packets(data, sizes, sizeof(sizes));
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
+  CHECK_EQ(flags(), RETRACTED);
+}
+
+#define UNIT XU_STREAM_UNIT_BYTES
+#define ATN XU_LINE(ATN)
+#define SRQ XU_LINE(SRQ)
+
+/* n stream bytes, every fifth one metadata, the drive end at end_at (0:
+ * none). */
+static void stream_code(unsigned n, unsigned end_at) {
+  drive_code();
+  fake.drive.stream_n = n;
+  for (unsigned i = 0; i < n; i++) {
+    fake.drive.meta[i] = i % 5 == 4;
+    if (fake.drive.tx[i] == XU_DRIVE_STREAM_DRIVE_END_0 ||
+        fake.drive.tx[i] == XU_DRIVE_STREAM_DRIVE_END_1 ||
+        fake.drive.tx[i] == XU_DRIVE_STREAM_DRIVE_END_2) {
+      fake.drive.tx[i] = 0;
+    }
+  }
+  if (end_at) {
+    fake.drive.tx[end_at - 1] = XU_DRIVE_STREAM_DRIVE_END_1;
+    fake.drive.meta[end_at - 1] = 1;
+  }
+}
+
+/* Check the units against the drive's first payload bytes: data units, then
+ * the terminal unit with status end. */
+static void check_units(const uint8_t *got, uint32_t len, unsigned payload,
+                        uint8_t end) {
+  unsigned units = (payload + XU_STREAM_PAYLOAD_BYTES - 1) /
+                   XU_STREAM_PAYLOAD_BYTES,
+           metas = 0;
+  CHECK_EQ(len, (units + 1) * UNIT);
+  for (unsigned u = 0; u < units; u++) {
+    const uint8_t *unit = got + u * UNIT;
+    unsigned first = u * XU_STREAM_PAYLOAD_BYTES;
+    unsigned n = payload - first < XU_STREAM_PAYLOAD_BYTES
+                     ? payload - first
+                     : XU_STREAM_PAYLOAD_BYTES;
+    CHECK_EQ(unit[XU_STREAM_TAG_OFFSET], n);
+    CHECK_EQ(unit[XU_STREAM_SEQ_OFFSET], u);
+    CHECK(!memcmp(unit, fake.drive.tx + first, n));
+    for (unsigned i = 0; i < XU_STREAM_PAYLOAD_BYTES + 1; i++) {
+      uint8_t bit = (unit[XU_STREAM_BITMAP_OFFSET + i / 8] >> (i % 8)) & 1;
+      CHECK_EQ(bit, i < n ? fake.drive.meta[first + i] : 0);
+      metas += bit;
+      if (i >= n && i < XU_STREAM_PAYLOAD_BYTES) {
+        CHECK_EQ(unit[i], 0);
+      }
+    }
+  }
+  const uint8_t *last = got + units * UNIT;
+  CHECK_EQ(last[XU_STREAM_END_UNIT_STATUS_OFFSET], end);
+  CHECK_EQ(xu_get32(last + XU_STREAM_END_UNIT_PAYLOAD_COUNT_OFFSET), payload);
+  CHECK_EQ(xu_get32(last + XU_STREAM_END_UNIT_META_COUNT_OFFSET), metas);
+  CHECK_EQ(xu_get32(last + XU_STREAM_END_UNIT_UNITS_OFFSET), units);
+  CHECK_EQ(last[XU_STREAM_SEQ_OFFSET], units);
+  CHECK_EQ(last[XU_STREAM_TAG_OFFSET], XU_STREAM_TAG_END);
+}
+
+static void stream(uint32_t in_len, uint32_t polls) {
+  command(XU_OPS_SRQ_STREAM, CLK2, 0, 0, 0, in_len, TIMEOUT_MS);
+  CHECK(run(polls));
+}
+
+static void test_stream_done(void) {
+  static const unsigned ends[] = {101, 55, 32, 1};
+  uint8_t got[1024];
+  for (unsigned k = 0; k < sizeof(ends) / sizeof(ends[0]); k++) {
+    setup(HARNESS_FULL);
+    stream_code(200, ends[k]);
+    stream(1024, 10);
+    CHECK_EQ(op_status(), XU_STATUS_OK);
+    CHECK_EQ(detail(), XU_STREAM_END_DONE);
+    uint32_t n = received(got);
+    CHECK_EQ(count(), n);
+    check_units(got, n, ends[k], XU_STREAM_END_DONE);
+    CHECK_EQ(fake.outputs, 0);
+  }
+}
+
+static void test_stream_stop(void) {
+  uint8_t got[1024];
+  setup(HARNESS_FULL);
+  stream_code(150, 0);
+  command(XU_OPS_SRQ_STREAM, CLK2, 0, 0, 0, 1024, TIMEOUT_MS);
+  CHECK_EQ(run(XU_BUDGETS_ATN_HOLD_MIN_US / 4 - 10), 0);
+  CHECK_EQ(fake.outputs, ATN);
+  CHECK(run(500));
+  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(op_status(), XU_STATUS_STREAM_END);
+  CHECK_EQ(detail(), XU_STREAM_END_TIMEOUT);
+  check_units(got, received(got), 150, XU_STREAM_END_TIMEOUT);
+  setup(HARNESS_FULL);
+  stream_code(10, 0);
+  fake.lines = SRQ;
+  command(XU_OPS_SRQ_STREAM, CLK2, 0, 0, 0, 1024, TIMEOUT_MS);
+  CHECK_EQ(run(XU_BUDGETS_ATN_HOLD_MAX_US / 4 - 10), 0);
+  CHECK(run(500));
+  CHECK_EQ(op_status(), XU_STATUS_STREAM_END);
+}
+
+static void test_stream_errors(void) {
+  uint8_t got[1024];
+  setup(HARNESS_FULL);
+  stream_code(200, 0);
+  fake.drive.framing_at = 60;
+  stream(1024, 10000);
+  CHECK_EQ(detail(), XU_STREAM_END_FRAMING);
+  check_units(got, received(got), 59, XU_STREAM_END_FRAMING);
+  setup(HARNESS_FULL);
+  stream_code(200, 0);
+  fake.drive.framing_at = 56;
+  stream(1024, 10000);
+  check_units(got, received(got), 55, XU_STREAM_END_FRAMING);
+  setup(HARNESS_FULL);
+  stream_code(200, 120);
+  stream(2 * UNIT, 10000);
+  CHECK_EQ(op_status(), XU_STATUS_STREAM_END);
+  CHECK_EQ(detail(), XU_STREAM_END_TRUNCATED);
+  check_units(got, received(got), 55, XU_STREAM_END_TRUNCATED);
+  CHECK_EQ(count(), 2 * UNIT);
+  setup(HARNESS_FULL);
+  stream_code(200, 0);
+  fake.host_reads = 0;
+  command(XU_OPS_SRQ_STREAM, CLK2, 0, 0, 0, 1024, TIMEOUT_MS);
+  CHECK_EQ(run(100), 0);
+  fake.host_reads = 1;
+  fake.busy = 0;
+  CHECK(run(10000));
+  CHECK_EQ(detail(), XU_STREAM_END_OVERRUN);
+  check_units(got, received(got), 55, XU_STREAM_END_OVERRUN);
+  setup(HARNESS_FULL);
+  stream(1024, POLLS);
+  CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
+  CHECK_EQ(count(), 0);
+  CHECK_EQ(flags(), RETRACTED);
+  CHECK_EQ(received(got), 0);
+}
+
 void test_fast(void) {
   test_open_close();
   test_open_needs_clk_alone();
@@ -222,4 +422,10 @@ void test_fast(void) {
   test_xb_read_timeouts();
   test_xb_write();
   test_xb_write_errors();
+  test_srq_read();
+  test_srq_sync_lost();
+  test_srq_write();
+  test_stream_done();
+  test_stream_stop();
+  test_stream_errors();
 }

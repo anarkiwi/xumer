@@ -320,3 +320,77 @@ def test_cyclecheck_counted_wait():
     assert cyclecheck.successors(code[0x102], code) == [(0x106, 767)]
     other = cyclecheck.parse_disassembly(text.replace("ldi\tr24", "ldi\tr25"))
     assert cyclecheck.counted_wait(other[0x102], other) is None
+
+
+SRQ = (DATA / "timed_srq.dis").read_text()
+SRQ_NM = (DATA / "timed_srq.nm").read_text()
+
+
+def check_srq(disassembly=SRQ):
+    return check_timed(disassembly, SRQ_NM)
+
+
+def srq_changed(old, new):
+    assert SRQ.count(old) == 1
+    return SRQ.replace(old, new)
+
+
+def test_cyclecheck_srq_passes():
+    lines, failures = check_srq()
+    assert not failures
+    assert "srq_read_f16 | detection -> sample7 | = 485 | [485] | ok" in lines
+    assert "srq_read_f8 | detection -> first next-fall poll | = 273 | [273] | ok" in lines
+    assert "srq_write_f16 | bit period | = 83 | [83] | ok" in lines
+    assert "srq_write_f8 | SRQ assertion -> release | = 21 | [21] | ok" in lines
+
+
+def test_cyclecheck_srq_catches_changes():
+    late = srq_changed("3e94:\tbc e0       \tldi\tr27, 0x0C", "3e94:\tbc e0       \tldi\tr27, 0x0D")
+    assert failing(check_srq(late)) == {"detection -> first next-fall poll"}
+    polls = srq_changed(
+        "3e92:\t8a e8       \tldi\tr24, 0x8A", "3e92:\t8a e8       \tldi\tr24, 0x89"
+    )
+    assert failing(check_srq(polls)) == {"next-fall counter loads polls + 1"}
+    slow = srq_changed("3ea4:\t00 00       \tnop", "3ea4:\t00 00       \tlpm")
+    assert failing(check_srq(slow)) == {"next-fall poll period"}
+    entry = srq_changed("3eae:\t00 00       \tnop", "3eae:\t00 00       \tlpm")
+    assert {f"detection -> sample{j}" for j in range(8)} <= failing(check_srq(entry))
+    boundary = srq_changed(
+        "4028:\tb2 e0       \tldi\tr27, 0x02", "4028:\tb2 e0       \tldi\tr27, 0x03"
+    )
+    assert failing(check_srq(boundary)) == {"bit period", "byte period"}
+
+
+STREAM = (DATA / "timed_stream.dis").read_text()
+STREAM_NM = (DATA / "timed_stream.nm").read_text()
+
+
+def stream_changed(old, new):
+    assert STREAM.count(old) == 1
+    return STREAM.replace(old, new)
+
+
+def test_cyclecheck_stream_passes():
+    lines, failures = check_timed(STREAM, STREAM_NM)
+    assert not failures
+    assert "srq_stream | detection -> framing check | = 256 | [256] | ok" in lines
+    assert "srq_stream | detection -> first fall poll | = 306 | [306] | ok" in lines
+    assert "srq_stream | fall polls x period | 320000 to +1 % | 320004 | ok" in lines
+
+
+def test_cyclecheck_stream_catches_changes():
+    frame = stream_changed(
+        "47b4:\tb2 e0       \tldi\tr27, 0x02", "47b4:\tb2 e0       \tldi\tr27, 0x03"
+    )
+    assert failing(check_timed(frame, STREAM_NM)) == {
+        "detection -> framing check",
+        "detection -> first fall poll",
+    }
+    bank = stream_changed(
+        "47e6:\tb8 e0       \tldi\tr27, 0x08", "47e6:\tb8 e0       \tldi\tr27, 0x09"
+    )
+    assert failing(check_timed(bank, STREAM_NM)) == {"detection -> first fall poll"}
+    gap = stream_changed(
+        "4826:\t90 ed       \tldi\tr25, 0xD0", "4826:\t90 ed       \tldi\tr25, 0xD3"
+    )
+    assert failing(check_timed(gap, STREAM_NM)) == {"fall polls x period"}
