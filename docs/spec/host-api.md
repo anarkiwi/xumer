@@ -124,7 +124,7 @@ class Dos:
 - `drives()`: for each device, a presence probe (talk to channel 15, read
   the status to EOI, untalk; see [iec](iec.md#presence)). With `hash_rom`,
   it reads the drive's ROM over memory-read and compares the SHA-256 with
-  the digests in `[drive_roms]` of `spec/xumer.toml`, reading the top `size`
+  the digests in `vagrant_moses.roms.DRIVE_ROMS`, reading the top `size`
   bytes ending at 0xFFFF for each candidate size. `DriveInfo`: device,
   status at probe, ROM name or `None`, sha256, model (from the matched ROM,
   else from the drive's 73 power-up text, else `None`).

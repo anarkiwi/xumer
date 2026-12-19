@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Host library and tool for the xumer ZoomFloppy firmware"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["libusb1>=3.3", "numpy>=2.0", "tqdm>=4.66"]
+dependencies = ["libusb1>=3.3", "numpy>=2.0", "tqdm>=4.66", "vagrant-moses>=0.39.0"]
 
 [project.scripts]
 xumer = "xumer.cli:main_exit"
@@ -44,4 +44,4 @@ line-length = 100
 
 [tool.pysayme]
 roots = ["tools", "tests", "xumer"]
-dists = ["pytest", "numpy", "tqdm", "libusb1"]
+dists = ["pytest", "numpy", "tqdm", "libusb1", "vagrant-moses"]

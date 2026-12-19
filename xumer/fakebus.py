@@ -82,6 +82,17 @@ class IecBus:
         else:
             self._secondary(byte)
 
+    def attending(self, byte):
+        """Whether a device still listens under ATN after this byte.
+
+        A device not addressed by a LISTEN or TALK stops listening until ATN ends.
+        """
+        if byte in (IEC["unlisten"], IEC["untalk"]):
+            return True
+        if byte & ~DEVICE_MASK in (IEC["listen"], IEC["talk"]):
+            return self.drive(byte & DEVICE_MASK) is not None
+        return True
+
     def _secondary(self, byte):
         sa = byte & 0x0F
         kind = byte & COMMAND_MASK
@@ -114,9 +125,15 @@ class Ops:
             result.code = Status.no_device
             return False
         result.script.append(("atn",))
+        attending = True
         for byte in commands:
+            if not attending:
+                result.script.append(("release",))
+                result.code = Status.no_device
+                return False
             result.script.append(("byte", byte, False, False, True))
             self.bus.command(byte)
+            attending = self.bus.attending(byte)
         if after == AFTER_TURN:
             if self.bus.talker is None:
                 result.script.append(("turn", False))
@@ -134,7 +151,7 @@ class Ops:
 
     def _send(self, result, data, eoi):
         if not self.bus.listeners:
-            result.code = Status.frame
+            result.code = Status.no_device
             return
         self.bus.receive(data)
         for index, byte in enumerate(data):

@@ -413,8 +413,10 @@ ambiguity and the reading implemented; the specification side decides.
     `vagrant_moses.roms.DRIVE_ROMS`, lazily. Which licence applies to the
     dependency needs a decision.
     **Resolved: no dependency.** The ROM digests are facts in
-    `[drive_roms]` of `spec/xumer.toml`, generated into `xumer/spec.py`
-    ([host-api](host-api.md#dos-helpers), [cleanroom](../cleanroom.md)).
+    [drive_roms] (since removed) of `spec/xumer.toml`, generated into
+    `xumer/spec.py` ([host-api](host-api.md#dos-helpers), [cleanroom](../cleanroom.md)).
+    Superseded: the user is not concerned by the licence. xumer takes the
+    digests from `vagrant_moses.roms.DRIVE_ROMS` directly; no copy is kept.
 81. **1541-II.** verification.md expects a 1541-II on device 10, but
     `DRIVE_ROMS` has no 1541-II ROM (only dos1541, dos1571, dos1581). A
     1541-II whose ROM differs fails step 2.2. Its model then comes from the
@@ -424,10 +426,10 @@ ambiguity and the reading implemented; the specification side decides.
     model fails 2.2 ([verification](verification.md#stage-2-iec-with-drives),
     [host-api](host-api.md#dos-helpers)).
 82. **Model without a ROM match.** `drives()` takes the model from the
-    matched `[drive_roms]` entry, otherwise from "1541", "1571" or "1581" in
+    matched ROM's name (dos1541 → 1541), otherwise from "1541", "1571" or "1581" in
     the status text, otherwise None (the I/O rules then use the union).
     Without a match, the recorded SHA-256 is of the top bytes at the size
-    of that model's `[drive_roms]` entry, or at the largest size read when
+    of that model's `DRIVE_ROMS` entry, or at the largest size read when
     the model has none.
 83. **1581 header sector.** Step 2.5 says `read_sector(18, 0)`. On a 1581
     the header is track 40 sector 0 (name at 0x04, id at 0x16), so the
@@ -462,3 +464,23 @@ ambiguity and the reading implemented; the specification side decides.
 92. **Replay and the clock check.** Replay does not reproduce timing, so a
     replayed stage 2 passes every step up to 2.10 and fails selftest's
     clock check in 2.11.
+93. **No listener after an unaddressed primary.** Stage 2 on hardware
+    (one 1571 at device 8, `drives()` probing 9) got `frame` from
+    `iec_talk 9 15`, so 2.2 failed with TransferError. Every device acks
+    the TALK or LISTEN byte under ATN, so the 1571 acks TALK 9 and then,
+    not addressed, stops listening until ATN ends. When the secondary
+    address goes out, nothing holds DATA: the adapter's release of CLK
+    finds DATA already released, the bits go out and no frame handshake
+    comes. iec.md and errors.md give `no_device` only for no DATA after ATN
+    and no CLK after the turnaround, and `frame` for a missing handshake,
+    so an absent device on a bus with another one is reported as `frame`.
+    The firmware now checks, before it releases CLK as talker, that a
+    listener holds DATA (step 2 of the byte), and gives `no_device` when DATA
+    reads released. This covers the secondary under ATN and the first data
+    byte to a listener that is gone. The question for the spec: add this
+    check to the byte sequence and to `no_device` in errors.md.
+94. **Memory-read reply.** The same recording shows the 1571 answering
+    `M-R` with the bytes asked for, then a CR carrying EOI. Reading only the
+    count leaves the CR, and the next status read gets `\r` alone.
+    `read_memory` now reads each reply to EOI and keeps the first count
+    bytes. The fake drive answers the same way.

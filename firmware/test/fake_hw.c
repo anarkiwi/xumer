@@ -26,6 +26,7 @@ enum {
   D_L_START2,
   D_L_LOW,
   D_L_HIGH,
+  D_ATN_IGNORE,
   D_T_TURN,
   D_T_PREP,
   D_T_WAIT,
@@ -65,7 +66,8 @@ void fake_device(uint8_t addr, const uint8_t *tx, unsigned n_tx) {
 
 static uint8_t asserted(uint8_t line) { return (fake_bus() & line) != 0; }
 
-static void dev_byte(fake_dev_t *d) {
+/* Record a byte; under ATN, 1 when it addresses another device. */
+static uint8_t dev_byte(fake_dev_t *d) {
   uint8_t b = d->shift;
   if (d->n_rx < FAKE_BYTES) {
     d->rx[d->n_rx] = b;
@@ -74,17 +76,21 @@ static void dev_byte(fake_dev_t *d) {
     d->n_rx++;
   }
   if (!d->atn) {
-    return;
+    return 0;
   }
+  uint8_t kind = (uint8_t)(b & LINE_BYTE_MASK);
+  uint8_t other = (b & DEVICE_MASK) != d->addr;
   if (b == XU_IEC_UNLISTEN) {
     d->listening = 0;
   } else if (b == XU_IEC_UNTALK) {
     d->talking = 0;
-  } else if ((b & LINE_BYTE_MASK) == XU_IEC_LISTEN) {
-    d->listening = (b & DEVICE_MASK) == d->addr;
-  } else if ((b & LINE_BYTE_MASK) == XU_IEC_TALK) {
-    d->talking = (b & DEVICE_MASK) == d->addr;
+  } else if (kind == XU_IEC_LISTEN) {
+    d->listening = !other;
+  } else if (kind == XU_IEC_TALK) {
+    d->talking = !other;
   }
+  return (kind == XU_IEC_LISTEN || kind == XU_IEC_TALK) && other &&
+         b != XU_IEC_UNLISTEN && b != XU_IEC_UNTALK;
 }
 
 static void dev_atn(fake_dev_t *d) {
@@ -94,6 +100,10 @@ static void dev_atn(fake_dev_t *d) {
     d->lines = DATA;
     d->state = D_L_READY;
     d->timer = 0;
+  } else if (!atn && d->atn && d->state == D_ATN_IGNORE) {
+    d->atn = 0;
+    d->lines = 0;
+    d->state = D_IDLE;
   } else if (!atn && d->atn && d->state == D_L_READY) {
     d->atn = 0;
     d->timer = 0;
@@ -153,9 +163,8 @@ static void dev_listen(fake_dev_t *d) {
       if (!d->no_frame_ack) {
         d->lines |= DATA;
       }
-      dev_byte(d);
       d->timer = 0;
-      d->state = D_L_READY;
+      d->state = dev_byte(d) ? D_ATN_IGNORE : D_L_READY;
     }
     return;
   }
@@ -242,7 +251,11 @@ static void dev_step(void) {
   }
   dev_atn(d);
   d->timer++;
-  if (d->state >= D_T_TURN) {
+  if (d->state == D_ATN_IGNORE) {
+    if (d->timer >= DEV_STEP_US) {
+      d->lines = 0;
+    }
+  } else if (d->state >= D_T_TURN) {
     dev_send(d);
   } else if (d->state != D_IDLE) {
     dev_listen(d);
@@ -292,7 +305,12 @@ void xu_hw_wait(xu_wait_t *w) {
 
 uint8_t xu_hw_lines(void) { return fake_bus(); }
 
-void xu_hw_outputs(uint8_t outputs) { fake.outputs = outputs; }
+void xu_hw_outputs(uint8_t outputs) {
+  fake.outputs = outputs;
+  if (fake.dev.present && !fake.dev.deaf && fake.dev.state == D_ATN_IGNORE) {
+    dev_atn(&fake.dev);
+  }
+}
 
 void xu_hw_led(uint8_t on) { fake.led = on; }
 

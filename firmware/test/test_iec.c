@@ -376,7 +376,27 @@ static void test_role_release(void) {
   CHECK_EQ(fake.outputs, 0);
 }
 
+/* One drive on the bus: it frame-acks a TALK or LISTEN for another device
+ * and then ignores the bus until ATN is released, so the secondary address
+ * finds no listener. */
+static void test_other_device_absent(void) {
+  setup(HARNESS_FULL);
+  fake_device(DEV, (const uint8_t *)"X", 1);
+  iec(XU_OPS_IEC_TALK, DEV + 1, 15);
+  CHECK_EQ(op_status(), XU_STATUS_NO_DEVICE);
+  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(fake.dev.n_rx, 1);
+  CHECK_EQ(fake.dev.rx[0], XU_IEC_TALK + DEV + 1);
+  iec(XU_OPS_IEC_LISTEN, DEV + 1, 15);
+  CHECK_EQ(op_status(), XU_STATUS_NO_DEVICE);
+  CHECK_EQ(fake.outputs, 0);
+  iec(XU_OPS_IEC_TALK, DEV, 15);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK(fake.dev.talking);
+}
+
 void test_iec(void) {
+  test_other_device_absent();
   test_role_release();
   test_line_ops();
   test_listen_write();

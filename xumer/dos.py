@@ -5,13 +5,12 @@ import dataclasses
 import hashlib
 import re
 import struct
-import typing
 
 import numpy as np
+from vagrant_moses.roms import DRIVE_ROMS
 
 from xumer import safety
 from xumer.constants import HOST
-from xumer.spec import SPEC
 from xumer.errors import DeviceNotPresent, DriveError, NotSupported, SafetyRefused
 
 COMMAND_CHANNEL = 15
@@ -31,6 +30,7 @@ D64_SECTORS = 683
 D64_TRACKS = 35
 PAGE = 256
 DOS_TIMEOUT_S = HOST["dos_command_timeout_s"]
+ROM_PREFIX = "dos"
 STATUS = re.compile(rb"^\s*(\d+)\s*,\s*([^,]*?)\s*,\s*(\d+)\s*,\s*(\d+)")
 MODEL = re.compile(r"(15[478]1)")
 DIRECTORY_PAD = b"\xa0"
@@ -43,22 +43,14 @@ RAM_END = {"1541": 0x0800, "1571": 0x0800, "1581": 0x2000}
 WRITE_PROTECT = {"1541": (0x1C00, 4), "1571": (0x1C00, 4), "1581": (0x4001, 6)}
 
 
-class Rom(typing.NamedTuple):
-    """A known drive ROM: the top size bytes ending at 0xFFFF and the model it identifies."""
-
-    size: int
-    base: int
-    sha256: str
-    model: str
-
-
 def drive_roms():
-    """The [drive_roms] digests of the spec: name to Rom."""
-    return {
-        name: Rom(entry["size"], entry["base"], entry["sha256"], entry["model"])
-        for name, entry in SPEC["drive_roms"].items()
-        if isinstance(entry, dict)
-    }
+    """vagrant-moses's DRIVE_ROMS: name to Rom(filename, base, size, sha256, url)."""
+    return DRIVE_ROMS
+
+
+def rom_model(name):
+    """The drive model a ROM name gives: dos1541 is a 1541."""
+    return name.removeprefix(ROM_PREFIX)
 
 
 def sectors_per_track(track):
@@ -246,7 +238,8 @@ class Dos:
 
     def _memory_read(self, dev, addr, count, timeout):
         self._send(dev, b"M-R" + struct.pack("<HB", addr, count), timeout)
-        return self._read_channel(dev, COMMAND_CHANNEL, count, timeout)
+        reply = self._read_channel(dev, COMMAND_CHANNEL, count + STATUS_MAX, timeout)
+        return reply[:count]
 
     def read_memory(  # pylint: disable=too-many-arguments
         self, dev, addr, length, *, allow_io=False, progress=None, timeout=None
@@ -346,10 +339,10 @@ class Dos:
         """(model, SHA-256): the matched entry's, else the 73 text's at that model's ROM size."""
         roms = self._roms()
         if rom is not None:
-            return roms[rom].model, roms[rom].sha256
+            return rom_model(rom), roms[rom].sha256
         match = MODEL.search(status.text)
         model = match.group(1) if match else None
-        sizes = [entry.size for entry in roms.values() if entry.model == model]
+        sizes = [entry.size for name, entry in roms.items() if rom_model(name) == model]
         size = sizes[0] if sizes and sizes[0] in digests else max(digests, default=None)
         return model, digests.get(size)
 

@@ -74,12 +74,15 @@ def test_absent_devices(clock):
     with opened(clock, board)[0] as adapter:
         with pytest.raises(DeviceNotPresent):
             adapter.iec.talk(12, 15)
-        adapter.iec.listen(12, 0)
-        with pytest.raises(TransferError) as err:
+        with pytest.raises(DeviceNotPresent):
+            adapter.iec.listen(12, 0)
+        adapter.iec.listen(12)
+        with pytest.raises(DeviceNotPresent):
             adapter.iec.write(b"abc")
-        assert err.value.status.code == 3
-        with pytest.raises(TransferError):
+        with pytest.raises(TransferError) as err:
             adapter.iec.read()
+        assert err.value.status.code == 3
+        assert [info.device for info in adapter.dos.drives(range(8, 13), hash_rom=False)] == [8]
     empty = full_board(clock, powered=True)
     with opened(clock, empty)[0] as adapter:
         with pytest.raises(DeviceNotPresent):

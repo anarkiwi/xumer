@@ -41,6 +41,10 @@ aligned) and `.data` after it.
 the firmware version; CI fails when they are stale. `tools/buildinfo.py`
 writes the build id and dirty flag at build time.
 
+`python tools/sessiondump.py SESSION.jsonl` decodes a recorded USB session
+(`xumer verify` and `--record`): each command, its status, and the records
+of traced ops with edge times in microseconds.
+
 | Source | Role |
 |---|---|
 | `firmware/src/main.c` | AVR glue: clock, watchdog, LUFA callbacks, management requests, DFU jump |
