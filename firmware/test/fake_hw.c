@@ -249,8 +249,24 @@ static void dev_send(fake_dev_t *d) {
   }
 }
 
+static void dev_fast(fake_dev_t *d) {
+  if (d->fast != FAKE_FAST_CLK) {
+    return;
+  }
+  if ((d->lines & CLK) && asserted(DATA)) {
+    d->lines = 0;
+    d->fast = FAKE_FAST_RELEASED;
+  } else {
+    d->lines = CLK;
+  }
+}
+
 static void dev_step(void) {
   fake_dev_t *d = &fake.dev;
+  if (d->fast) {
+    dev_fast(d);
+    return;
+  }
   if (!d->present || d->deaf) {
     return;
   }
@@ -318,6 +334,74 @@ void xu_hw_outputs(uint8_t outputs) {
 }
 
 void xu_hw_led(uint8_t on) { fake.led = on; }
+
+int16_t xu_hw_out_take(uint8_t *buf, uint8_t max) {
+  if (!fake.out_count) {
+    return -1;
+  }
+  fake_packet_t *p = &fake.out[fake.out_head];
+  uint8_t n = (uint8_t)(p->len - fake.out_pos);
+  n = n < max ? n : max;
+  memcpy(buf, p->data + fake.out_pos, n);
+  fake.out_pos = (uint8_t)(fake.out_pos + n);
+  if (fake.out_pos == p->len) {
+    fake.out_pos = 0;
+    fake.out_head = (fake.out_head + 1) % FAKE_PACKETS;
+    fake.out_count--;
+  }
+  return n;
+}
+
+uint8_t xu_hw_in_idle(void) {
+  return fake.bank_len == 0 && (fake.host_reads || fake.busy == 0);
+}
+
+/* Whether the drive answers this go; counts the slice. */
+static uint8_t xb_sync(void) {
+  fake.xb.slices++;
+  if (!fake.xb.present ||
+      (fake.xb.stop_after && fake.xb.bursts >= fake.xb.stop_after)) {
+    return 0;
+  }
+  if (fake.xb.misses) {
+    fake.xb.misses--;
+    return 0;
+  }
+  return 1;
+}
+
+static void xb_count(uint8_t n) {
+  if (fake.xb.bursts < FAKE_XB_BURSTS) {
+    fake.xb.burst[fake.xb.bursts] = n;
+  }
+  fake.xb.bursts++;
+}
+
+uint8_t xu_hw_xb_read(uint8_t n) {
+  if (!xb_sync()) {
+    return 0;
+  }
+  for (uint8_t i = 0; i < n; i++) {
+    uint8_t byte = fake.xb.tx[fake.xb.tx_i++ % FAKE_XB_BYTES];
+    xu_hw_in_put(&byte, 1);
+    if (fake.bank_len == XU_USB_BANK_BYTES) {
+      xu_hw_in_commit();
+    }
+  }
+  xb_count(n);
+  return 1;
+}
+
+uint8_t xu_hw_xb_write(const uint8_t *buf, uint8_t n) {
+  if (!xb_sync()) {
+    return 0;
+  }
+  for (uint8_t i = 0; i < n; i++) {
+    fake.xb.rx[fake.xb.n_rx++ % FAKE_XB_BYTES] = buf[i];
+  }
+  xb_count(n);
+  return 1;
+}
 
 int16_t xu_hw_out_packet(uint8_t buf[XU_USB_BANK_BYTES]) {
   if (!fake.out_count) {

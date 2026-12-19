@@ -92,6 +92,8 @@ typedef struct {
   uint8_t role;
   xu_trace_t trace;
   xu_iec_t iec;
+  uint8_t burst[XU_BUDGETS_BURST_BYTES];
+  uint8_t staged;
   uint8_t status[XU_USB_STATUS_BYTES];
 } xu_engine_t;
 

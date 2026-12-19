@@ -51,8 +51,9 @@ def test_module_matches_spec():
 def test_header_rejects_odd_strings():
     with pytest.raises(ValueError):
         gen_spec.c_string('quote"d')
-    macros = dict(gen_spec.c_macros({"a": {"neg": -3, "flag": True, "f": 1.5, "l": [1]}}))
-    assert macros == {"XU_A_NEG": "(-3)"}
+    table = {"a": {"neg": -3, "flag": True, "f": 1.5, "l": [1, [2, 3]], "s": ["x"]}}
+    macros = dict(gen_spec.c_macros(table))
+    assert macros == {"XU_A_NEG": "(-3)", "XU_A_L_0": "1", "XU_A_L_1_0": "2", "XU_A_L_1_1": "3"}
 
 
 def test_buildinfo(tmp_path, capsys):
@@ -267,3 +268,55 @@ def test_sessiondump_decodes_commands_statuses_and_traces(clock, tmp_path, capsy
     assert "END 0" in out and " us  bus " in out
     assert "> data 49" in out
     assert "< iec_talk no_device" in out
+
+
+XB = (DATA / "timed_xb.dis").read_text()
+XB_NM = (DATA / "timed_xb.nm").read_text()
+
+
+def check_xb(disassembly=XB, **consts):
+    return check_timed(disassembly, XB_NM, **consts)
+
+
+def xb_changed(old, new):
+    assert XB.count(old) == 1
+    return XB.replace(old, new)
+
+
+def test_cyclecheck_xb_passes():
+    lines, failures = check_xb()
+    assert not failures
+    assert "xb_read | detect -> sample3 | = 1093 | [1093] | ok" in lines
+    assert "xb_write | detect -> change4 | = 804 | [804] | ok" in lines
+    assert "xb_write | detect -> release | = 672 | [672] | ok" in lines
+    assert "xb_read | SYNC poll period, slice count included | = 6 | [6] | ok" in lines
+    assert "xb_read | slice polls loaded | = 53334 | [53334] | ok" in lines
+
+
+def test_cyclecheck_xb_catches_changes():
+    slow_turn = xb_changed("3bae:\t00 00       \tnop", "3bae:\t00 00       \tlpm")
+    assert failing(check_xb(slow_turn)) == {"SYNC poll period, slice count included"}
+    slow_path = xb_changed("3c26:\t00 00       \tnop", "3c26:\t00 00       \tlpm")
+    assert failing(check_xb(slow_path)) == {"byte loop period"}
+    longer = xb_changed(
+        "3bcc:\tba e0       \tldi\tr27, 0x0A", "3bcc:\tba e0       \tldi\tr27, 0x0B"
+    )
+    assert {f"detect -> sample{k}" for k in range(4)} <= failing(check_xb(longer))
+    short = xb_changed("3b80:\t86 e8       \tldi\tr24, 0x86", "3b80:\t86 e8       \tldi\tr24, 0x85")
+    assert failing(check_xb(short)) == {"slice polls loaded", "slice polls x period"}
+    grace = xb_changed("3b9c:\t88 e3       \tldi\tr24, 0x38", "3b9c:\t88 e3       \tldi\tr24, 0x37")
+    assert failing(check_xb(grace)) == {"grace polls loaded"}
+    assert failing(check_xb(xc_fast_slice_polls=60000)) == {"slice polls loaded"}
+
+
+def test_cyclecheck_counted_wait():
+    text = (
+        "     100:\t80 e0       \tldi\tr24, 0x00\t; 0\n"
+        "     102:\t8a 95       \tdec\tr24\n"
+        "     104:\tf1 f7       \tbrne\t.-4      \t; 0x102 <x>\n"
+        "     106:\t00 00       \tnop\n"
+    )
+    code = cyclecheck.parse_disassembly(text)
+    assert cyclecheck.successors(code[0x102], code) == [(0x106, 767)]
+    other = cyclecheck.parse_disassembly(text.replace("ldi\tr24", "ldi\tr25"))
+    assert cyclecheck.counted_wait(other[0x102], other) is None

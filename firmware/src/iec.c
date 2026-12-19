@@ -66,7 +66,8 @@ enum {
 
 uint8_t xu_line_op(uint8_t op) {
   return op == XU_OPS_BUS_RESET || op == XU_OPS_LINES_SET ||
-         op == XU_OPS_LINES_WAIT || op == XU_OPS_RELEASE_TIME || xu_iec_op(op);
+         op == XU_OPS_LINES_WAIT || op == XU_OPS_RELEASE_TIME ||
+         op == XU_OPS_FAST_OPEN || op == XU_OPS_FAST_CLOSE || xu_iec_op(op);
 }
 
 uint8_t xu_iec_op(uint8_t op) {
@@ -354,6 +355,22 @@ static void run_release_time(xu_engine_t *e, uint32_t now) {
   } else {
     e->detail = XU_RELEASE_POLLS * XU_BUDGETS_POLL_CLOCKS;
     done(e, now, XU_STATUS_TIMEOUT);
+  }
+}
+
+/* fast_open waits for CLK asserted alone, fast_close for CLK asserted; both
+ * then assert DATA, wait for CLK released and release DATA
+ * (docs/spec/transports.md#open-and-close). */
+static void run_fast(xu_engine_t *e, uint32_t now) {
+  if (e->phase == PHASE_START) {
+    uint8_t mask = e->cmd.op == XU_OPS_FAST_OPEN ? CLK | DATA : CLK;
+    if (wait(e, mask, CLK, DATA, SLICE)) {
+      e->phase = PHASE_RUN;
+    }
+    return;
+  }
+  if (wait(e, CLK, 0, 0, SLICE)) {
+    done(e, now, XU_STATUS_OK);
   }
 }
 
@@ -694,6 +711,10 @@ void xu_line_run(xu_engine_t *e, uint32_t now) {
     return;
   case XU_OPS_RELEASE_TIME:
     run_release_time(e, now);
+    return;
+  case XU_OPS_FAST_OPEN:
+  case XU_OPS_FAST_CLOSE:
+    run_fast(e, now);
     return;
   default:
     run_iec(e, now);

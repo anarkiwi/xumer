@@ -117,9 +117,28 @@ def parse_disassembly(text):
     return out
 
 
+def counted_wait(instr, code):
+    """Clocks of the counted wait `ldi rN, K; dec rN; brne .-4` whose dec is instr, or None.
+
+    K = 0 counts 256 turns.
+    """
+    load, branch = code.get(instr.address - 2), code.get(instr.address + instr.size)
+    if instr.mnemonic != "dec" or load is None or branch is None:
+        return None
+    if load.mnemonic != "ldi" or branch.mnemonic != "brne" or branch.target != instr.address:
+        return None
+    if load.operands.split(",")[0].strip() != instr.operands:
+        return None
+    turns = load.immediate() or 256
+    return 3 * turns - 1
+
+
 def successors(instr, code):
     """(next address, clocks) for each way execution can leave instr."""
     after = instr.address + instr.size
+    waited = counted_wait(instr, code)
+    if waited is not None:
+        return [(after + code[after].size, waited)]
     if instr.mnemonic in BRANCHES:
         return [(after, 1), (instr.target, 2)]
     if instr.mnemonic in SKIPS:
@@ -336,7 +355,127 @@ def check_iecwait(section, code, points, consts, spec, report):
     report.row(section, "longest path", f"<= {bound}", longest, longest <= bound)
 
 
+DETECTS = (("detect", "found"), ("detect1", "found1"), ("detect2", "found2"))
+SYNC_POINTS = {"enter", "exit", "go", "wait", "retract", *(p for pair in DETECTS for p in pair)}
+SLICE_ROUND = 257
+
+
+def loads_before(code, point, register):
+    """Immediates of `ldi register` before point, in address order."""
+    return [
+        i.immediate()
+        for a, i in sorted(code.items())
+        if a < point and i.mnemonic == "ldi" and i.operands.split(",")[0] == register
+    ]
+
+
+def check_sync(section, code, points, consts, spec, report):
+    """The go and SYNC wait: poll period, detection to found, slice and grace counts.
+
+    Returns the most clocks the wait can take.
+    """
+    budgets = spec["budgets"]
+    poll = budgets["poll_clocks"]
+    polls = {points[d] for d, _ in DETECTS}
+    stops = polls | {points["wait"], points.get("loop", points["exit"])}
+    period = [c for d in polls for end, c, _ in paths(code, d, stops) if end in polls]
+    report.exact(section, "SYNC poll period, slice count included", poll, period)
+    waiting = paths(code, points["wait"], stops)
+    first = [c for end, c, _ in waiting if end in polls]
+    report.exact(section, "released seen -> first SYNC poll", poll, first)
+    released = sorted(set(ending(waiting, points["wait"])))
+    report.row(
+        section, "released poll period", f"<= {2 * poll}", released, max(released) <= 2 * poll
+    )
+    found = [
+        c
+        for d, f in DETECTS
+        for c in ending(paths(code, points[d], stops | {points[f]}), points[f])
+    ]
+    report.exact(section, "detect -> found", budgets["found_clocks"], found)
+    inner, outer = (
+        loads_before(code, points["go"], "r24")[-1],
+        loads_before(code, points["go"], "r25")[-1],
+    )
+    polls_loaded = (inner or 256) + 1 + (outer - 1) * SLICE_ROUND
+    report.exact(section, "slice polls loaded", consts["xc_fast_slice_polls"], [polls_loaded])
+    slice_clocks = spec["budgets"]["slice_ms"] * CLOCKS_PER_MS
+    report.row(
+        section,
+        "slice polls x period",
+        f"{slice_clocks} to +1 %",
+        polls_loaded * poll,
+        slice_clocks <= polls_loaded * poll <= slice_clocks * 1.01,
+    )
+    f = FAST[section][0]
+    grace = -(-budgets["grace_cycles"] * f // poll)
+    loaded = loads_before(code, points["retract"], "r24")[-1]
+    report.exact(section, "grace polls loaded", grace, [loaded])
+    head = max(c for _, c, _ in paths(code, points["enter"], {points["go"]}))
+    return head + (polls_loaded + grace) * poll + outer * 2 * poll
+
+
+def check_loop(section, code, points, period, report):
+    """The byte loop's period on every path and its bank hand-off; returns its longest exit."""
+    loop = points["loop"]
+    around = paths(code, loop, {loop})
+    report.exact(section, "byte loop period", period, ending(around, loop))
+    if "bank" in points:
+        banked = sorted({points["bank"] in trail for end, _, trail in around if end == loop})
+        report.row(
+            section, "bank hand-off on one loop path", [False, True], banked, banked == [0, 1]
+        )
+    return max(c for end, c, _ in around if end is None)
+
+
+def check_transfer(section, code, points, consts, spec, report):
+    """A burst section: the go and SYNC wait, offsets from detection, the byte loop period."""
+    waited = check_sync(section, code, points, consts, spec, report)
+    f, table, period_key, offsets = FAST[section]
+    derived = spec["derived"][table][f"f{f}"]
+    polls = {points[d] for d, _ in DETECTS}
+    loop = points["loop"]
+    into = [c for d in polls for c in ending(paths(code, d, polls | {loop}), loop)]
+    for point, value in offsets(derived).items():
+        stop = points[point]
+        inside = ending(paths(code, loop, {loop, stop}), stop)
+        report.exact(section, f"detect -> {point}", value, [i + c for i in into for c in inside])
+    period = derived[period_key]
+    out = check_loop(section, code, points, period, report)
+    burst = spec["budgets"]["burst_bytes"]
+    longest = waited + max(into) + (burst - 1) * period + out
+    limit = spec["usb"]["timing"]["control_service_max_ms"] * CLOCKS_PER_MS
+    report.row(section, "longest path", f"<= {limit}", longest, longest <= limit)
+
+
+def xb_read_offsets(derived):
+    """xb_read points and their clocks after detection."""
+    return {f"sample{k}": v for k, v in enumerate(derived["sample_clocks"])}
+
+
+def xb_write_offsets(derived):
+    """xb_write points and their clocks after detection."""
+    change = derived["change_clocks"]
+    out = {f"change{k}": change[k] for k in range(1, 5)}
+    out["release"] = change[5]
+    return out
+
+
+# section: (adapter clocks per drive cycle, derived table, loop period, offsets)
+FAST = {
+    "xb_read": (16, "xb", "send_period_clocks", xb_read_offsets),
+    "xb_write": (16, "xb", "recv_period_clocks", xb_write_offsets),
+}
+
 RULES = {
+    "xb_read": (
+        check_transfer,
+        SYNC_POINTS | {"loop", "bank", "sample0", "sample1", "sample2", "sample3"},
+    ),
+    "xb_write": (
+        check_transfer,
+        SYNC_POINTS | {"loop", "change1", "change2", "change3", "change4", "release"},
+    ),
     "sniff": (check_sniff, {"enter", "exit", "sync", "loop", "sample", "stamp", "bank"}),
     "release": (check_release, {"enter", "exit", "release", "loop", "sample"}),
     "iecwait": (check_iecwait, {"enter", "exit", "start", "loop", "sample", "stamp", "act"}),

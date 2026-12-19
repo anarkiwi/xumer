@@ -554,3 +554,38 @@ Raised while writing [drivecode](drivecode.md) from nybulah's source.
      the track is DOS behaviour, not checked in nybulah. Step 3.3's
      comparison with `read_sector` confirms it on every run.
 
+## Fast transports
+
+Raised while implementing fast_open, fast_close and XB.
+
+101. **Released-wait polls.** transports.md#go-sync-and-slices polls the
+     SYNC line every `poll_clocks`, first for released, then for asserted.
+     The firmware keeps every asserted-phase poll at exactly 6 clocks,
+     slice end included (the slice count is an 8-bit inner and an outer
+     counter, and each expiry path carries its own poll). In the released
+     phase, one poll in 256 comes 8 clocks after the one before, when the
+     inner counter wraps. Detection is the first asserted poll after a
+     released one, and the first asserted poll stays 6 clocks after the
+     released poll, so detection timing is unchanged. The checker requires
+     = 6 for the asserted phase and the hand-over, and ≤ 2 × `poll_clocks`
+     in the released phase. Should the loop tables state the released-phase
+     period separately, or require it = `poll_clocks`?
+102. **Slice end while SYNC is still asserted.** If the SYNC line never reads
+     released within a slice, the adapter releases go and leaves without
+     the grace polls: a drive that read go cannot make a detectable SYNC
+     edge while the line is held. `retracted` is set as for any slice end.
+     Should the grace polls run in this case too?
+103. **XB write staging.** transports.md#usb-readiness states write readiness
+     in terms of the OUT banks. The firmware takes the burst's bytes out of
+     the banks into a 64-byte buffer before go, and starts the burst only
+     when all of them are there, so a host's packet boundaries need not
+     match the bursts. The timed loop then reads SRAM, not the endpoint.
+104. **CLK asserted alone.** fast_open waits for CLK asserted with DATA
+     released. ATN, SRQ and RESET are not part of the condition, since open
+     and close use CLK and DATA only.
+105. **FakeAdapter model status.** host-api.md#fakeadapter gives the model
+     interface as `(in_data, status)`. A write needs a count apart from the
+     IN data, and virtual time needs a duration, so status may also be an
+     `Outcome` (code, count, detail, flags, seconds); a bare `Status` is
+     still accepted. A timed-transport capability is reported only when
+     every op it serves has a model, fast_open and fast_close included.

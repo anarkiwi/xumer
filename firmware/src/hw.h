@@ -27,8 +27,15 @@ void xu_hw_outputs(uint8_t outputs);
 /* Read one OUT packet into buf and free its bank; -1 when none is waiting. */
 int16_t xu_hw_out_packet(uint8_t buf[XU_USB_BANK_BYTES]);
 
+/* Up to max bytes of the current OUT bank into buf, freeing the bank once it
+ * is empty; -1 when no packet is waiting. */
+int16_t xu_hw_out_take(uint8_t *buf, uint8_t max);
+
 /* Whether the current IN bank can take data. */
 uint8_t xu_hw_in_free(void);
+
+/* Whether every IN bank is free. */
+uint8_t xu_hw_in_idle(void);
 
 void xu_hw_in_put(const uint8_t *buf, uint8_t len);
 
@@ -45,6 +52,12 @@ uint16_t xu_hw_release(uint8_t line);
 
 /* The sniff loop, from the IN bank position in s->bank (see timed.S). */
 void xu_hw_sniff(xu_sniff_t *s);
+
+/* One XB burst (docs/spec/transports.md#xb): go, SYNC within one slice, then
+ * the burst. Returns 1 when it ran, 0 when no SYNC came (go retracted). A
+ * read puts its bytes in the IN banks, both free, handing off each full one. */
+uint8_t xu_hw_xb_read(uint8_t n);
+uint8_t xu_hw_xb_write(const uint8_t *buf, uint8_t n);
 
 #define XU_WAIT_EDGES 6
 #define XU_WAIT_NO_ACT 0xFF
