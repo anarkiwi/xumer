@@ -210,7 +210,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             data = self.adapter.dos.read_sector(info.device, track, sector)
             name = data[name_at : name_at + 16].rstrip(b"\xa0")
             disk_id = data[id_at : id_at + 2]
-            if name != listing.header or disk_id != listing.id:
+            if name != listing.header.rstrip(b"\xa0") or disk_id != listing.id:
                 raise StepFailed(f"device {info.device}: {name!r} {disk_id!r} vs {listing}")
             values[str(info.device)] = {"sector": [track, sector], "name": name.decode("ascii")}
         return values

@@ -484,3 +484,9 @@ ambiguity and the reading implemented; the specification side decides.
     count leaves the CR, and the next status read gets `\r` alone.
     `read_memory` now reads each reply to EOI and keeps the first count
     bytes. The fake drive answers the same way.
+95. **Header padding in step 2.5.** host-api.md#directory-listing takes the
+    header name as its 16-byte field with trailing spaces removed, and keeps
+    every other byte. If a drive prints the BAM's 0xA0 padding in the header
+    line as received, the name keeps trailing 0xA0 bytes. Step 2.5 compares
+    the header sector's name and the listing's header with trailing 0xA0
+    removed from both; the parser itself follows the spec.

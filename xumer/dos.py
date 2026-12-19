@@ -33,7 +33,16 @@ DOS_TIMEOUT_S = HOST["dos_command_timeout_s"]
 ROM_PREFIX = "dos"
 STATUS = re.compile(rb"^\s*(\d+)\s*,\s*([^,]*?)\s*,\s*(\d+)\s*,\s*(\d+)")
 MODEL = re.compile(r"(15[478]1)")
-DIRECTORY_PAD = b"\xa0"
+LOAD_BYTES = 2
+LINE_LINK = 2
+LINE_TEXT = 4
+HEADER_LINE = 30
+ENTRY_LINE = 32
+NAME_FIELD = 16
+ENTRY_TAIL = 1 + NAME_FIELD + 6
+QUOTE = b'"'
+SPLAT = b"*"
+LOCK = b"<"
 IO_RULES = {
     "1541": lambda a: (a < 0x8000) & ((a & 0x1800) != 0),
     "1571": lambda a: (a >= 0x0800) & (a < 0x8000),
@@ -109,6 +118,7 @@ class DirEntry:
     type: str
     closed: bool
     locked: bool
+    field: bytes = b""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -130,45 +140,52 @@ class D64Result:
     error_sectors: list
 
 
-def basic_lines(program):
-    """(line number, text) of a BASIC program after its load address."""
-    out, pos = [], 2
-    while pos + 4 <= len(program):
-        link, number = struct.unpack_from("<HH", program, pos)
-        if link == 0:
-            break
-        end = program.find(b"\x00", pos + 4)
-        end = len(program) if end < 0 else end
-        out.append((number, program[pos + 4 : end]))
-        pos = end + 1
-    return out
+def _line_number(program, pos):
+    return struct.unpack_from("<H", program, pos + LINE_LINK)[0]
+
+
+def _entry(program, pos):
+    """The DirEntry of the 32-byte line at pos, or None when it is not an entry."""
+    text = program[pos + LINE_TEXT : pos + ENTRY_LINE]
+    lead = len(text) - len(text.lstrip(b" "))
+    if lead >= len(text) or text[lead : lead + 1] != QUOTE:
+        return None
+    if len(text) < ENTRY_LINE - LINE_TEXT or lead + ENTRY_TAIL > len(text):
+        raise DriveError(-1, f"directory entry at {pos} is cut short")
+    field = text[lead + 1 : lead + 1 + NAME_FIELD]
+    after = lead + 1 + NAME_FIELD
+    quote = field.find(QUOTE)
+    return DirEntry(
+        _line_number(program, pos),
+        field if quote < 0 else field[:quote],
+        text[after + 2 : after + 5].decode("ascii", "replace"),
+        text[after + 1 : after + 2] != SPLAT,
+        text[after + 5 : after + 6] == LOCK,
+        field,
+    )
 
 
 def parse_directory(program):
-    """A Directory from the `$` program."""
-    lines = basic_lines(bytes(program))
-    if not lines:
-        raise DriveError(-1, "empty directory listing")
-    header_text = lines[0][1]
-    quoted = re.search(rb'"([^"]*)"\s*(\S*)', header_text)
-    header = quoted.group(1).rstrip(DIRECTORY_PAD + b" ") if quoted else b""
-    disk_id = quoted.group(2)[:2] if quoted else b""
-    entries, free = [], 0
-    for number, text in lines[1:]:
-        match = re.search(rb'"([^"]*)"\s*(\*?)(\w+)(<?)', text)
-        if match is None:
-            free = number
-            continue
-        entries.append(
-            DirEntry(
-                number,
-                match.group(1),
-                match.group(3).decode("ascii", "replace"),
-                not match.group(2),
-                bool(match.group(4)),
-            )
-        )
-    return Directory(header, disk_id, entries, free)
+    """A Directory from the `$` program, by its fixed layout (host-api.md#directory-listing)."""
+    program = bytes(program)
+    pos = LOAD_BYTES
+    if (
+        len(program) < pos + HEADER_LINE
+        or program[pos + LINE_TEXT + 1 : pos + LINE_TEXT + 2] != QUOTE
+    ):
+        raise DriveError(-1, "no directory header line")
+    text = program[pos + LINE_TEXT : pos + HEADER_LINE]
+    header = text[2 : 2 + NAME_FIELD].rstrip(b" ")
+    disk_id = text[3 + NAME_FIELD + 1 : 3 + NAME_FIELD + 3]
+    pos += HEADER_LINE
+    entries = []
+    while pos + LINE_TEXT <= len(program):
+        entry = _entry(program, pos)
+        if entry is None:
+            return Directory(header, disk_id, entries, _line_number(program, pos))
+        entries.append(entry)
+        pos += ENTRY_LINE
+    raise DriveError(-1, "directory listing has no closing line")
 
 
 def io_refused(model, addr, length):
