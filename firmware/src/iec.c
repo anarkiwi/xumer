@@ -494,6 +494,11 @@ static uint8_t send_step(xu_engine_t *e, uint32_t now, uint8_t kind) {
     if (s->framed) {
       delay_to(e, s->t_frame + US(XU_IEC_BETWEEN_BYTES_US));
     }
+    settle(e, DATA);
+    if (!(xu_hw_lines() & DATA)) {
+      done(e, now, XU_STATUS_NO_DEVICE);
+      return STEP_FAILED;
+    }
     out(e, atn);
     s->holdoff = 1;
   }

@@ -6,8 +6,13 @@ import subprocess
 
 import pytest
 
-from tools import buildinfo, cyclecheck, gen_spec, portcheck
+from tools import buildinfo, cyclecheck, gen_spec, portcheck, sessiondump
+from tests.helpers import drive_board
 from xumer import spec
+from xumer.adapter import Adapter
+from xumer.errors import DeviceNotPresent
+from xumer.fake import FakeBackend
+from xumer.session import RecordingBackend
 
 
 @pytest.fixture(name="tree")
@@ -239,3 +244,26 @@ def test_cyclecheck_iecwait_catches_changes():
     assert failing(check_iecwait(xc_iecwait_act_clocks=16)) == {"sample -> act write"}
     assert failing(check_iecwait(xc_iecwait_stamp_offset=9)) == {"sample -> timestamp read"}
     assert "limit under half a wrap" in failing(check_iecwait(xc_iecwait_limit_max=0x9000))
+
+
+def test_sessiondump_decodes_commands_statuses_and_traces(clock, tmp_path, capsys):
+    path = tmp_path / "s.session.jsonl"
+    recording = RecordingBackend(FakeBackend(clock, [drive_board(clock)]), path, clock.monotonic)
+    with Adapter.open(backend=recording, clock=clock) as adapter:
+        with adapter.traced():
+            adapter.iec.talk(8, 15)
+            adapter.iec.read()
+            adapter.iec.untalk()
+        adapter.iec.listen(8, 15)
+        adapter.iec.write(b"I")
+        adapter.iec.unlisten()
+        with pytest.raises(DeviceNotPresent):
+            adapter.iec.talk(12, 15)
+    recording.recorder.close()
+    assert sessiondump.main([str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "> iec_talk flags=0x80 tag=1 params=080f" in out
+    assert "DATA out 0x48 ATN" in out and "DATA in  0x0d EOI" in out
+    assert "END 0" in out and " us  bus " in out
+    assert "> data 49" in out
+    assert "< iec_talk no_device" in out
