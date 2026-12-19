@@ -33,7 +33,7 @@ FROM scratch AS firmware-out
 COPY --from=firmware /out/minimal.hex /out/minimal.elf /out/full.hex /out/full.elf \
     /out/cyclecheck.txt /
 
-FROM python:3.13-slim AS deps
+FROM python:3.15-slim AS deps
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 RUN apt-get update \
