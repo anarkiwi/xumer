@@ -241,11 +241,20 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
     def directory_and_file(self):
         """2.4: the directory parses; the first PRG that reads nonempty reads the same twice.
 
-        Listed block counts are recorded, not compared: a listing can show any count.
+        Listed block counts are recorded, not compared. A disk listing no PRG
+        passes on its directory, with the file read recorded as not run.
         """
         values = {}
         for dev in self.devices():
             listing = self.adapter.dos.directory(dev)
+            if not any(entry.type == "PRG" for entry in listing.entries):
+                values[str(dev)] = {
+                    "header": listing.header.hex(),
+                    "id": listing.id.hex(),
+                    "entries": len(listing.entries),
+                    "file": "not run: no PRG entry listed",
+                }
+                continue
             entry, first, tried = self._first_readable(dev, listing.entries)
             if entry is None:
                 raise StepFailed(f"device {dev}: no PRG entry reads: {json.dumps(tried)[:400]}")

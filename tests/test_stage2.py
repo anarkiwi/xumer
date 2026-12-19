@@ -416,3 +416,23 @@ def test_stage2_recovery_releases_its_own_outputs_first(clock, board, full_hex, 
     assert not stage.run()
     assert lines[-1]["step"] == "recovery after 2.2 drives"
     assert lines[-1]["result"] == "error" and lines[-1]["values"]["error"] == "gone"
+
+
+def test_stage2_passes_blank_disks(clock, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board = drive_board(clock)
+    board.iec.edges = [(1.5, Lines(0))]
+    for dev, drive in board.iec.devices.items():
+        board.iec.devices[dev] = FakeDrive(
+            drive.model.name, disk=synthetic_disk(drive.model.name, files=())
+        )
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert stage.run(), lines[-1]
+    steps = {line["step"]: line for line in lines}
+    listed = steps["2.4 directory and file"]["values"]
+    assert {dev: v["file"] for dev, v in listed.items()} == dict.fromkeys(
+        ("8", "9", "10"), "not run: no PRG entry listed"
+    )
+    assert steps["2.5 sector"]["result"] == "pass"
+    assert steps["2.12 read_d64"]["values"]["bytes"] == 683 * 256
+    assert steps["2.12 read_d64"]["values"]["clean_sectors"] == 683
