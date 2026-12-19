@@ -1,4 +1,4 @@
-"""`xumer verify --stage 0`: the DFU round trip checklist (docs/spec/verification.md)."""
+"""`xumer verify --stage N`: the hardware checklists (docs/spec/verification.md)."""
 
 import dataclasses
 import datetime
@@ -9,15 +9,34 @@ import pathlib
 import subprocess
 
 from xumer import hexfile
-from xumer.adapter import Adapter, is_bootloader
-from xumer.constants import DFU_PID, DFU_VID, MINIMAL_CAPS, ImageKind, Op, Status
+from xumer.adapter import Adapter, is_app, is_bootloader, unpowered
+from xumer.constants import (
+    ALL_LINES,
+    MINIMAL_CAPS,
+    PID,
+    TIMING,
+    UNPOWERED,
+    VID,
+    ImageKind,
+    Lines,
+    Op,
+    Status,
+    line_names,
+)
 from xumer.flash import APP_WAIT_S, DFU_WAIT_S, POLL_S, Flasher, is_upstream
-from xumer.errors import XumerError
+from xumer.errors import XumerError, XumerTimeout
+from xumer.selftest import UNPOWERED_REASON, Selftest
 
 ROUND_TRIP_LIMIT_S = 10.0
-GUARD_WINDOW_S = (20.0, 25.0)
-GUARD_WAIT_S = 35.0
+GUARD_HOLD_S = (TIMING["enumeration_guard_ms"] + TIMING["enumeration_guard_slack_ms"]) / 1000
+CONTROL_HOLD_S = TIMING["enumeration_guard_control_ms"] / 1000
 EXTERNAL_TIMEOUT_S = 30.0
+WAIT_TIMEOUT_S = 0.05
+LONG_WAIT_S = 60.0
+ABORT_LIMIT_S = TIMING["control_service_max_ms"] / 1000
+SNIFF_IDLE_S = 10.0
+WDRF = 0x08
+REBOOTS = 2
 
 
 def sha256_file(path):
@@ -49,30 +68,18 @@ class StepFailed(XumerError):
 
 
 class Sysfs:
-    """The sysfs controls that step 0.6 uses."""
+    """The sysfs controls that step 0.6 uses: a hub port's disable switch."""
 
     def __init__(self, root=pathlib.Path("/sys")):
         self.root = pathlib.Path(root)
 
-    def _default(self, bus):
-        return self.root / "bus" / "usb" / "devices" / f"usb{bus}" / "authorized_default"
-
-    def usable(self, bus, euid):
-        """Whether new devices on bus can be left unauthorized."""
-        path = self._default(bus)
-        return euid == 0 and path.exists() and os.access(path, os.W_OK)
-
-    def authorized_default(self, bus):
-        """Current value."""
-        return self._default(bus).read_text(encoding="ascii").strip()
-
-    def set_authorized_default(self, bus, value):
-        """Set the value for new devices on bus."""
-        self._default(bus).write_text(f"{value}\n", encoding="ascii")
+    def devices(self):
+        """The sysfs directory of USB devices."""
+        return self.root / "bus" / "usb" / "devices"
 
     def find(self, vid, pid, bus):
         """The sysfs directory of a device on bus, or None."""
-        for path in sorted((self.root / "bus" / "usb" / "devices").glob("*")):
+        for path in sorted(self.devices().glob("*")):
             try:
                 found = (
                     int((path / "idVendor").read_text(encoding="ascii"), 16),
@@ -85,32 +92,37 @@ class Sysfs:
                 return path
         return None
 
-    def authorize(self, path):
-        """Authorize one device."""
-        (pathlib.Path(path) / "authorized").write_text("1\n", encoding="ascii")
+    def port_control(self, device):
+        """The disable file of the hub port a device (sysfs name <hub>.<port>) is on."""
+        name = pathlib.Path(device).name
+        hub, dot, port = name.rpartition(".")
+        if not dot:
+            bus, _, port = name.partition("-")
+            return self.devices() / f"{bus}-0:1.0" / f"usb{bus}-port{port}" / "disable"
+        return self.devices() / f"{hub}:1.0" / f"{hub}-port{port}" / "disable"
+
+    @staticmethod
+    def usable(control, euid):
+        """Whether this process may disable the port."""
+        control = pathlib.Path(control)
+        return euid == 0 and control.exists() and os.access(control, os.W_OK)
+
+    @staticmethod
+    def set_disabled(control, disabled):
+        """Disable (True) or enable the port."""
+        pathlib.Path(control).write_text("1\n" if disabled else "0\n", encoding="ascii")
 
 
-class Stage0:
-    """Runs stage 0 and writes its record."""
+class Stage:
+    """A checklist stage: its steps, its record and the shared device steps."""
 
-    def __init__(
-        self,
-        config,
-        backend,
-        clock,
-        *,
-        run=None,
-        sysfs=None,
-        euid=None,
-        report=None,
-        progress=True,
-    ):
+    number = None
+    kind = None
+
+    def __init__(self, config, backend, clock, *, report=None, progress=True):
         self.config = config
         self.backend = backend
         self.clock = clock
-        self.run_command = run
-        self.sysfs = sysfs or Sysfs()
-        self.euid = os.geteuid() if euid is None else euid
         self.report = report
         self.progress = progress
         self.target = hexfile.load(config.hex).identity()
@@ -135,6 +147,100 @@ class Stage0:
         if self.report is not None:
             self.report(line)
         return line
+
+    def check_identity(self, identity):
+        """Raise unless the running image is the stage's hex."""
+        problems = []
+        if identity.build_id != self.target.build_id:
+            problems.append(f"build id {identity.build_id}, hex {self.target.build_id}")
+        if identity.image_kind != self.kind:
+            problems.append(f"image kind {identity.image_kind_name}")
+        caps = self.expected_caps()
+        if identity.caps != caps:
+            problems.append(f"caps 0x{int(identity.caps):x}, expected 0x{int(caps):x}")
+        if problems:
+            raise StepFailed("; ".join(problems))
+
+    def expected_caps(self):
+        """The capability bits the running image must show: those of the hex."""
+        return self.target.caps
+
+    def round_trip(self):
+        """--enter-only then --start-only, each within 10 s, same build."""
+        flasher = self.flasher()
+        start = self.clock.monotonic()
+        flasher.enter()
+        enter_s = self.clock.monotonic() - start
+        start = self.clock.monotonic()
+        identity = flasher.start_app()
+        start_s = self.clock.monotonic() - start
+        self.check_identity(identity)
+        if max(enter_s, start_s) > ROUND_TRIP_LIMIT_S:
+            raise StepFailed(f"enter {enter_s:.1f} s, start {start_s:.1f} s: over 10 s")
+        return {"enter_s": round(enter_s, 3), "start_s": round(start_s, 3)}
+
+    def steps(self):
+        """(name, function) in checklist order."""
+        raise NotImplementedError
+
+    def run(self):
+        """Run every step until one fails; True when all passed or were skipped."""
+        for name, func in self.steps():
+            try:
+                values = func()
+            except XumerError as err:
+                self.record(name, "fail", {"error": str(err), "type": type(err).__name__})
+                return False
+            if isinstance(values, Skipped):
+                self.record(name, "skipped", {"reason": values.reason})
+            else:
+                self.record(name, "pass", values)
+        return True
+
+    def write(self, stamp):
+        """Write the JSON lines record; returns its path."""
+        self.config.artifacts.mkdir(parents=True, exist_ok=True)
+        name = f"stage{self.number}-{self.target.build_id[:12]}-{stamp}.jsonl"
+        path = self.config.artifacts / name
+        with open(path, "w", encoding="utf-8") as handle:
+            for line in self.lines:
+                handle.write(json.dumps(line, sort_keys=True) + "\n")
+        return path
+
+
+@dataclasses.dataclass(frozen=True)
+class Skipped:
+    """A step that did not run, and why."""
+
+    reason: str
+
+
+class Stage0(Stage):
+    """Runs stage 0 and writes its record."""
+
+    number = 0
+    kind = ImageKind.minimal
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        config,
+        backend,
+        clock,
+        *,
+        run=None,
+        sysfs=None,
+        euid=None,
+        report=None,
+        progress=True,
+    ):
+        super().__init__(config, backend, clock, report=report, progress=progress)
+        self.run_command = run
+        self.sysfs = sysfs or Sysfs()
+        self.euid = os.geteuid() if euid is None else euid
+
+    def expected_caps(self):
+        """The minimal image shows dfu_entry only."""
+        return MINIMAL_CAPS
 
     def external(self, argv):
         """Run an external command; StepFailed unless it exits 0."""
@@ -190,18 +296,6 @@ class Stage0:
         values["bootloader_s"] = round(self.clock.monotonic() - start, 3)
         return values
 
-    def check_identity(self, identity):
-        """Raise unless the running image is the stage's minimal hex."""
-        problems = []
-        if identity.build_id != self.target.build_id:
-            problems.append(f"build id {identity.build_id}, hex {self.target.build_id}")
-        if identity.image_kind != ImageKind.minimal:
-            problems.append(f"image kind {identity.image_kind_name}")
-        if identity.caps != MINIMAL_CAPS:
-            problems.append(f"caps 0x{int(identity.caps):x}")
-        if problems:
-            raise StepFailed("; ".join(problems))
-
     def check_minimal(self):
         """The minimal image answers a bulk command with not_supported."""
         with Adapter.open(self.config.serial, backend=self.backend) as adapter:
@@ -221,55 +315,61 @@ class Stage0:
             "echo": self.check_minimal(),
         }
 
-    def round_trip(self):
-        """0.4: --enter-only then --start-only, each within 10 s, same build."""
-        flasher = self.flasher()
-        start = self.clock.monotonic()
-        flasher.enter()
-        enter_s = self.clock.monotonic() - start
-        start = self.clock.monotonic()
-        identity = flasher.start_app()
-        start_s = self.clock.monotonic() - start
-        self.check_identity(identity)
-        if max(enter_s, start_s) > ROUND_TRIP_LIMIT_S:
-            raise StepFailed(f"enter {enter_s:.1f} s, start {start_s:.1f} s: over 10 s")
-        return {"enter_s": round(enter_s, 3), "start_s": round(start_s, 3)}
-
     def restore_rehearsal(self):
         """0.5: to v14 with dfu-programmer, check it, then back through 0.2 and 0.3."""
         return {"v14": self.enter_from_v14(), "minimal": self.flash_minimal()}
 
-    def _bus(self):
-        for info in self.backend.devices():
-            if (info.vid, info.pid) != (DFU_VID, DFU_PID) and not is_upstream(info):
-                return info.bus
-        raise StepFailed("adapter not found")
+    def _port(self):
+        app = [info for info in self.backend.devices() if is_app(info)]
+        if len(app) != 1:
+            raise StepFailed(f"{len(app)} xumer applications present; attach exactly one")
+        device = self.sysfs.find(VID, PID, app[0].bus)
+        if device is None:
+            raise StepFailed("the adapter is not in sysfs")
+        return self.sysfs.port_control(device)
+
+    def hold(self, control, seconds):
+        """Reboot, hold the port disabled for seconds, enable it; (what came, seconds to it)."""
+        with Adapter.open(self.config.serial, backend=self.backend) as adapter:
+            adapter.reboot()
+        self.sysfs.set_disabled(control, True)
+        try:
+            self.clock.sleep(seconds)
+        finally:
+            self.sysfs.set_disabled(control, False)
+        start = self.clock.monotonic()
+        while self.clock.monotonic() - start <= DFU_WAIT_S:
+            devices = self.backend.devices()
+            if any(is_app(info) for info in devices):
+                return "application", round(self.clock.monotonic() - start, 3)
+            if any(is_bootloader(info) for info in devices):
+                return "bootloader", round(self.clock.monotonic() - start, 3)
+            self.clock.sleep(POLL_S)
+        raise StepFailed(f"no device within {DFU_WAIT_S:g} s of enabling the port")
 
     def guarded_boot(self):
-        """0.6: with new devices unauthorized, the guard reaches the bootloader in 20-25 s."""
-        bus = self._bus()
-        if not self.sysfs.usable(bus, self.euid):
-            return None
-        old = self.sysfs.authorized_default(bus)
-        self.sysfs.set_authorized_default(bus, 0)
+        """0.6: a held-off application reaches the bootloader; a short hold does not."""
+        control = self._port() if self.euid == 0 else None
+        if control is None or not self.sysfs.usable(control, self.euid):
+            return Skipped("needs root and the hub port's disable control")
         try:
-            with Adapter.open(self.config.serial, backend=self.backend) as adapter:
-                adapter.reboot()
-            start = self.clock.monotonic()
-            while (path := self.sysfs.find(DFU_VID, DFU_PID, bus)) is None:
-                if self.clock.monotonic() - start > GUARD_WAIT_S:
-                    raise StepFailed(f"no bootloader within {GUARD_WAIT_S:g} s")
-                self.clock.sleep(POLL_S)
-            elapsed = self.clock.monotonic() - start
-            self.sysfs.authorize(path)
+            came, after = self.hold(control, GUARD_HOLD_S)
+            if came != "bootloader":
+                raise StepFailed(f"guard hold of {GUARD_HOLD_S:g} s: the {came} came back")
+            self.check_identity(self.flasher().start_app())
+            control_came, control_after = self.hold(control, CONTROL_HOLD_S)
+            if control_came != "application":
+                raise StepFailed(f"control hold of {CONTROL_HOLD_S:g} s: the bootloader came")
+            self.check_identity(self.flasher().identify_app())
         finally:
-            self.sysfs.set_authorized_default(bus, old)
-        identity = self.flasher().start_app()
-        self.check_identity(identity)
-        low, high = GUARD_WINDOW_S
-        if not low <= elapsed <= high:
-            raise StepFailed(f"bootloader after {elapsed:.1f} s, outside {low:g}-{high:g} s")
-        return {"bootloader_s": round(elapsed, 3)}
+            self.sysfs.set_disabled(control, False)
+        return {
+            "port": str(control),
+            "guard_hold_s": GUARD_HOLD_S,
+            "bootloader_after_s": after,
+            "control_hold_s": CONTROL_HOLD_S,
+            "application_after_s": control_after,
+        }
 
     def steps(self):
         """(name, function) in checklist order."""
@@ -287,25 +387,219 @@ class Stage0:
         ]
         return out
 
-    def run(self):
-        """Run every step until one fails; True when all passed or were skipped."""
-        for name, func in self.steps():
-            try:
-                values = func()
-            except XumerError as err:
-                self.record(name, "fail", {"error": str(err), "type": type(err).__name__})
-                return False
-            if values is None:
-                self.record(name, "skipped", {"reason": "needs root and authorized_default"})
-            else:
-                self.record(name, "pass", values)
-        return True
 
-    def write(self, stamp):
-        """Write the JSON lines record; returns its path."""
-        self.config.artifacts.mkdir(parents=True, exist_ok=True)
-        path = self.config.artifacts / f"stage0-{self.target.build_id[:12]}-{stamp}.jsonl"
-        with open(path, "w", encoding="utf-8") as handle:
-            for line in self.lines:
-                handle.write(json.dumps(line, sort_keys=True) + "\n")
-        return path
+@dataclasses.dataclass
+class Stage1Config:
+    """What stage 1 needs on the hardware host."""
+
+    hex: pathlib.Path
+    artifacts: pathlib.Path = pathlib.Path("artifacts")
+    serial: str | None = None
+    round_trips: int = 3
+    no_reset: bool = False
+    sniff_s: float = SNIFF_IDLE_S
+
+
+def passed_stage0(artifacts, build_id):
+    """Path of a stage 0 record for build_id in which every step passed, or None."""
+    for path in sorted(pathlib.Path(artifacts).glob(f"stage0-{build_id[:12]}-*.jsonl")):
+        lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        steps = {line["step"]: line["result"] for line in lines if line["build_id"] == build_id}
+        if steps and all(result == "pass" for result in steps.values()):
+            if steps.get("0.6 guarded boot") == "pass":
+                return path
+    return None
+
+
+class Stage1(Stage):
+    """Stage 1: the full image's identify, outputs, selftest, lines, sniff and abort."""
+
+    number = 1
+    kind = ImageKind.full
+
+    def __init__(self, config, backend, clock, *, report=None, progress=True):
+        super().__init__(config, backend, clock, report=report, progress=progress)
+        self.selftest = None
+
+    def open(self):
+        """The adapter, opened for raw line access."""
+        return Adapter.open(self.config.serial, backend=self.backend, raw=True, clock=self.clock)
+
+    def prerequisite(self):
+        """A passing stage 0 record for the same build id."""
+        path = passed_stage0(self.config.artifacts, self.target.build_id)
+        if path is None:
+            raise StepFailed(
+                f"no passing stage 0 record for build {self.target.build_id} in "
+                f"{self.config.artifacts}: run --stage 0 with this commit's minimal image"
+            )
+        return {"stage0": str(path)}
+
+    def flash_full(self):
+        """1.1: flash the full hex; identify shows image kind full and the build's caps."""
+        flasher = self.flasher()
+        identity = flasher.flash(self.config.hex)
+        self.check_identity(identity)
+        return {
+            "steps": [dataclasses.asdict(step) for step in flasher.steps],
+            "identity": identity.as_dict(),
+        }
+
+    def _wait_app(self):
+        flasher = self.flasher()
+        flasher.wait_for(lambda info: is_app(info) or is_bootloader(info), APP_WAIT_S, "adapter")
+        if any(is_bootloader(info) for info in self.backend.devices()):
+            raise StepFailed("the bootloader came back instead of the application")
+        flasher.wait_for(
+            flasher.is_xumer_app, APP_WAIT_S, "xumer application"
+        )  # pylint: disable=protected-access
+        return flasher.identify_app()
+
+    def outputs_released(self):
+        """1.1a: the outputs byte of lines reads 0 at each point of the checklist."""
+        seen = {}
+
+        def check(adapter, point):
+            outputs = adapter.line_state().outputs
+            seen[point] = int(outputs)
+            if outputs:
+                raise StepFailed(f"outputs 0x{int(outputs):02x} {point}: no drive may be connected")
+
+        with self.open() as adapter:
+            check(adapter, "after start")
+            adapter.reboot()
+        self._wait_app()
+        with self.open() as adapter:
+            check(adapter, "after reboot")
+            bus = adapter.lines()
+            try:
+                adapter.wait_lines(ALL_LINES, ALL_LINES & ~bus, timeout=WAIT_TIMEOUT_S)
+            except XumerTimeout:
+                pass
+            check(adapter, "after a lines_wait timeout")
+            adapter.send(
+                Op.lines_wait,
+                params=bytes([int(ALL_LINES), int(ALL_LINES & ~bus)]),
+                timeout=LONG_WAIT_S,
+            )
+            self.clock.sleep(WAIT_TIMEOUT_S)
+            if not adapter.abort().was_running:
+                raise StepFailed("abort found no lines_wait running")
+            check(adapter, "after an abort of a lines_wait")
+            adapter.set_lines(assert_=ALL_LINES)
+            _, status = adapter.command(Op.lines_set, params=bytes([int(ALL_LINES)]))
+            if status.code != Status.bad_request:
+                raise StepFailed(f"a short lines_set answered {status.name}, not bad_request")
+            check(adapter, "after bad_request")
+            adapter.set_lines(assert_=ALL_LINES)
+            adapter.abort()
+            check(adapter, "after lines_set of every line and abort")
+        return seen
+
+    def run_selftest(self):
+        """1.3: xumer selftest passes; without a powered drive only what needs no pull-ups."""
+        with self.open() as adapter:
+            self.selftest = Selftest(
+                adapter, self.clock, no_reset=self.config.no_reset, progress=self.progress
+            )
+            ok = self.selftest.run()
+        values = {
+            check.name: {"result": check.result, **check.values} for check in self.selftest.checks
+        }
+        if not ok:
+            raise StepFailed(f"selftest failed: {json.dumps(values, default=str)[:400]}")
+        return values
+
+    def powered(self):
+        """Whether the selftest saw a powered bus."""
+        return bool(self.selftest is not None and self.selftest.powered)
+
+    def read_lines(self):
+        """1.4: with every output released, read the five lines."""
+        with self.open() as adapter:
+            adapter.abort()
+            state = adapter.line_state()
+        values = {line.name: bool(state.bus & line) for line in Lines}
+        values["outputs"] = int(state.outputs)
+        if state.outputs:
+            raise StepFailed(f"outputs 0x{int(state.outputs):02x} after abort")
+        if self.powered():
+            if state.bus:
+                raise StepFailed(f"powered bus with {line_names(state.bus)} asserted")
+        elif not unpowered(state.bus):
+            raise StepFailed(f"unpowered bus but {line_names(UNPOWERED & ~state.bus)} released")
+        return values
+
+    def loopback(self):
+        """1.5: selftest's loopback and release times (powered drive)."""
+        if not self.powered():
+            return Skipped(UNPOWERED_REASON)
+        check = next(c for c in self.selftest.checks if c.name == "loopback")
+        if check.result != "pass":
+            raise StepFailed(f"loopback {check.result}: {check.values}")
+        return check.values
+
+    def sniff_idle(self):
+        """1.6: a 10 s sniff: TIME continuous, END duration, no EDGE unless a drive boots."""
+        with self.open() as adapter:
+            trace = adapter.sniff(self.config.sniff_s)
+        values = trace.summary()
+        if not trace.continuous() or trace.end_name != "duration":
+            raise StepFailed(f"sniff: {values}")
+        if values["edges"] != 1 and not self.powered():
+            raise StepFailed(f"{values['edges'] - 1} edges after the first on an unpowered bus")
+        return values
+
+    def abort_wait(self):
+        """1.7: abort of a long lines_wait within 25 ms, state 1; then echo works."""
+        with self.open() as adapter:
+            bus = adapter.lines()
+            value = ALL_LINES & ~bus
+            adapter.send(
+                Op.lines_wait, params=bytes([int(ALL_LINES), int(value)]), timeout=LONG_WAIT_S
+            )
+            self.clock.sleep(WAIT_TIMEOUT_S)
+            start = self.clock.monotonic()
+            result = adapter.abort()
+            elapsed = self.clock.monotonic() - start
+            if not result.was_running or result.op != Op.lines_wait:
+                raise StepFailed(f"abort reply {result}")
+            if elapsed > ABORT_LIMIT_S:
+                raise StepFailed(f"abort took {elapsed * 1000:.1f} ms")
+            data = b"xumer stage 1"
+            if adapter.echo(data) != data:
+                raise StepFailed("echo after abort differs")
+        return {"abort_ms": round(elapsed * 1000, 3), "waited_for": line_names(value)}
+
+    def reboots(self):
+        """1.8: two reboots without a bulk command: same build, WDRF, no boot-loop count."""
+        causes = []
+        for _ in range(REBOOTS):
+            with Adapter.open(self.config.serial, backend=self.backend) as adapter:
+                adapter.reboot()
+            identity = self._wait_app()
+            self.check_identity(identity)
+            if not identity.reset_cause & WDRF:
+                raise StepFailed(f"reset cause 0x{identity.reset_cause:02x} without WDRF")
+            causes.append(f"0x{identity.reset_cause:02x}")
+        return {"reset_causes": causes}
+
+    def steps(self):
+        """(name, function) in checklist order."""
+        out = [
+            ("1.0 stage 0 record", self.prerequisite),
+            ("1.1 flash full image", self.flash_full),
+            ("1.1a outputs released, no drive", self.outputs_released),
+        ]
+        out += [
+            (f"1.2 round trip {n}", self.round_trip) for n in range(1, self.config.round_trips + 1)
+        ]
+        out += [
+            ("1.3 selftest", self.run_selftest),
+            ("1.4 lines", self.read_lines),
+            ("1.5 loopback", self.loopback),
+            ("1.6 sniff idle", self.sniff_idle),
+            ("1.7 abort", self.abort_wait),
+            ("1.8 reboot and boot-loop", self.reboots),
+        ]
+        return out

@@ -34,11 +34,24 @@ VENDOR_OUT = 0x40
 CONTROL_TIMEOUT_S = HOST["control_timeout_s"]
 COMMAND_TIMEOUT_S = HOST["command_timeout_s"]
 PROGRESS_INTERVAL_S = HOST["progress_interval_s"]
-TIMEOUT_MAX_MS = 3_600_000
+TIMEOUT_MIN_MS = USB["timeout_min_ms"]
+TIMEOUT_MAX_MS = USB["timeout_max_ms"]
+BANK_BYTES = USB["bank_bytes"]
+CLOCK_HZ = SPEC["board"]["cpu_hz"]
+TRACE = SPEC["trace"]
+IEC = SPEC["iec"]
+BUDGETS = SPEC["budgets"]
+RISE_CLOCKS = BUDGETS["rise_clocks"]
 
 
 Status = enum.IntEnum("Status", SPEC["status"])
 Op = enum.IntEnum("Op", SPEC["ops"])
+StatusFlag = enum.IntFlag(
+    "StatusFlag", {name: 1 << bit for name, bit in SPEC["status_flags"].items()}
+)
+Lines = enum.IntFlag("Lines", {name.upper(): 1 << bit for name, bit in SPEC["lines"].items()})
+ALL_LINES = Lines((1 << len(SPEC["lines"])) - 1)
+UNPOWERED = Lines.ATN | Lines.CLK | Lines.DATA
 ImageKind = enum.IntEnum("ImageKind", SPEC["image_kind"])
 Caps = enum.IntFlag(
     "Caps", {name: 1 << bit for name, bit in SPEC["caps"].items() if isinstance(bit, int)}
@@ -47,3 +60,9 @@ MINIMAL_CAPS = Caps(0)
 for _name in SPEC["caps"]["minimal_image"]:
     MINIMAL_CAPS |= Caps[_name]
 del _name
+
+
+def line_names(lines):
+    """Names of the lines set, joined by |, or "none"."""
+    names = [line.name for line in Lines if line & Lines(int(lines))]
+    return "|".join(names) if names else "none"

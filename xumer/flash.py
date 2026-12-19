@@ -193,7 +193,7 @@ class Flasher:
             dfu.start_application()
         finally:
             handle.close()
-        self.wait_for(self._is_xumer_app, APP_WAIT_S, "xumer application (1209:0001)")
+        self.wait_for(self.is_xumer_app, APP_WAIT_S, "xumer application (1209:0001)")
         identity = self.identify_app()
         self.step(
             "start",
@@ -203,7 +203,8 @@ class Flasher:
         )
         return identity
 
-    def _is_xumer_app(self, info):
+    def is_xumer_app(self, info):
+        """Whether info is an xumer application with the right product string and serial."""
         if not is_app(info):
             return False
         found = candidates(_Only(self.backend, info), self.serial)

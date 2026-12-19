@@ -1,8 +1,8 @@
-"""Write the firmware build header: firmware version, build id and dirty flag.
+"""Write the firmware build header: build id and dirty flag.
 
 The build id is the git commit the image is built from. Without --commit it
 is read from git; a tree with uncommitted changes, or no commit at all, sets
-the dirty flag.
+the dirty flag. The firmware version comes from spec/xumer.toml.
 """
 
 import argparse
@@ -12,7 +12,6 @@ import subprocess
 import sys
 
 BUILD_ID_BYTES = 20
-VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
@@ -36,16 +35,10 @@ def from_git(root):
     return commit, status is None or status != ""
 
 
-def header(version, commit, dirty):
+def header(commit, dirty):
     """The header text."""
-    match = VERSION.fullmatch(version)
-    if not match:
-        raise ValueError(f"firmware version must be MAJOR.MINOR.PATCH: {version!r}")
     if not COMMIT.fullmatch(commit):
         raise ValueError(f"commit must be 40 lower-case hex digits: {commit!r}")
-    major, minor, patch = (int(part) for part in match.groups())
-    if max(major, minor) > 99 or patch > 0xFFFF:
-        raise ValueError(f"firmware version out of range: {version}")
     build_id = ", ".join(f"0x{byte:02x}" for byte in bytes.fromhex(commit))
     return "\n".join(
         [
@@ -53,9 +46,6 @@ def header(version, commit, dirty):
             "// clang-format off",
             "#ifndef XUMER_BUILDINFO_H",
             "#define XUMER_BUILDINFO_H",
-            f"#define XU_FW_MAJOR {major}",
-            f"#define XU_FW_MINOR {minor}",
-            f"#define XU_FW_PATCH {patch}",
             f"#define XU_BUILD_ID_BYTES {build_id}",
             f"#define XU_BUILD_DIRTY {int(dirty)}",
             "#endif",
@@ -68,7 +58,6 @@ def main(argv=None):
     """Command line entry point."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=pathlib.Path, required=True)
-    parser.add_argument("--version", required=True, help="firmware MAJOR.MINOR.PATCH")
     parser.add_argument("--commit", default="", help="40-digit commit; default: from git")
     parser.add_argument("--dirty", choices=("0", "1"), help="with --commit: tree was dirty")
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path.cwd())
@@ -78,7 +67,7 @@ def main(argv=None):
     else:
         commit, dirty = from_git(args.root)
     try:
-        text = header(args.version, commit, dirty)
+        text = header(commit, dirty)
     except ValueError as err:
         print(err, file=sys.stderr)
         return 2

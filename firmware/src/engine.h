@@ -1,0 +1,82 @@
+/* The bulk command engine (docs/spec/usb.md#bulk-framing) and the ops of the
+ * image's capability bits (docs/spec/iec.md, docs/spec/trace.md). */
+#ifndef XU_ENGINE_H
+#define XU_ENGINE_H
+
+#include <stdint.h>
+
+#include "command.h"
+#include "timed.h"
+#include "xumer_spec.h"
+
+#define XU_TIMER_DIVIDER 64UL
+#define XU_TICKS_PER_S (XU_BOARD_CPU_HZ / XU_TIMER_DIVIDER)
+#define XU_US_PER_TICK (1000000UL / XU_TICKS_PER_S)
+#define XU_TICKS_PER_MS (XU_TICKS_PER_S / 1000UL)
+#define XU_CLOCKS_PER_US (XU_BOARD_CPU_HZ / 1000000UL)
+/* Timer 1 at the CPU clock wraps every 65536 clocks; the duration counts
+ * wraps: ms * 16000 / 65536 = ms * 125 / 512. */
+#define XU_SNIFF_WRAP_NUM 125UL
+#define XU_SNIFF_WRAP_DEN 512UL
+#define XU_SNIFF_BUDGET_MAX 0xFFFFFFUL
+
+typedef enum {
+  XU_ENG_IDLE,
+  XU_ENG_DISCARD,
+  XU_ENG_RUN,
+  XU_ENG_FLUSH,
+  XU_ENG_ZLP,
+  XU_ENG_STATUS,
+} xu_eng_state_t;
+
+typedef struct {
+  xu_eng_state_t state;
+  uint8_t phase;
+  xu_cmd_t cmd;
+  uint8_t code;
+  uint8_t outputs;
+  uint8_t flags;
+  uint8_t bank_fill;
+  uint32_t caps;
+  uint32_t out_left;
+  uint32_t in_sent;
+  uint32_t count;
+  uint32_t detail;
+  uint32_t start;
+  uint32_t limit;
+  uint32_t mark;
+  uint32_t aux;
+  xu_session_t session;
+  uint8_t status[XU_USB_STATUS_BYTES];
+} xu_engine_t;
+
+/* A new engine with every output released. */
+void xu_engine_init(xu_engine_t *e, uint32_t caps);
+
+/* USB reset or configuration change: forget identify, drop the command and
+ * release every output. */
+void xu_engine_session_reset(xu_engine_t *e);
+
+void xu_engine_identify(xu_engine_t *e, uint16_t w_value);
+
+/* Advance the engine at tick now. Returns 1 when a command's status block
+ * went out. */
+uint8_t xu_engine_poll(xu_engine_t *e, uint32_t now);
+
+/* Abort: release every output, fill the reply and go idle. Returns 1 when a
+ * command was running (its endpoints need a reset). */
+uint8_t xu_engine_abort(xu_engine_t *e,
+                        uint8_t reply[XU_USB_ABORT_REPLY_BYTES]);
+
+/* The lines request's reply: bus lines and adapter outputs. */
+void xu_engine_lines(const xu_engine_t *e, uint8_t reply[2]);
+
+/* Sniff wraps for a duration in ms, rounded up. */
+uint32_t xu_sniff_wraps(uint32_t ms);
+
+/* Bank position code of the sniff loop for a bank holding fill bytes, and
+ * the fill a code stands for. */
+uint8_t xu_sniff_bank_code(uint8_t fill);
+uint8_t xu_sniff_bank_fill(uint8_t code);
+
+#endif

@@ -30,7 +30,8 @@ RUN make -C firmware BUILD=/out GIT_COMMIT=${GIT_COMMIT} GIT_DIRTY=${GIT_DIRTY}
 
 # `docker build --target firmware-out --output artifacts/firmware .`
 FROM scratch AS firmware-out
-COPY --from=firmware /out/minimal.hex /out/minimal.elf /out/cyclecheck.txt /
+COPY --from=firmware /out/minimal.hex /out/minimal.elf /out/full.hex /out/full.elf \
+    /out/cyclecheck.txt /
 
 FROM python:3.13-slim AS deps
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -44,7 +45,7 @@ RUN pip install -r requirements-dev.txt
 
 FROM deps AS check
 COPY . .
-COPY --from=firmware /out/minimal.hex /out/cyclecheck.txt artifacts/firmware/
+COPY --from=firmware /out/minimal.hex /out/full.hex /out/cyclecheck.txt artifacts/firmware/
 ARG GIT_COMMIT=
 RUN python tools/speccheck.py \
     && python tools/gen_spec.py --check \
@@ -54,5 +55,7 @@ RUN python tools/speccheck.py \
     && clang-format --dry-run --Werror --style=LLVM firmware/src/*.[ch] firmware/test/*.[ch] \
     && make -C firmware test \
     && python -m xumer.hexfile artifacts/firmware/minimal.hex --kind minimal \
+        ${GIT_COMMIT:+--build-id $GIT_COMMIT} \
+    && python -m xumer.hexfile artifacts/firmware/full.hex --kind full \
         ${GIT_COMMIT:+--build-id $GIT_COMMIT} \
     && pytest

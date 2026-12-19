@@ -116,7 +116,7 @@ def test_missing_status_aborts_and_times_out(backend, board):
 
 def test_status_for_another_command(backend, board):
     with Adapter.open(backend=backend) as adapter:
-        board.present().queue.append(b"XS\x01\x05\x63\x00" + b"\0" * 10)
+        board.present().queue.append((0.0, b"XS\x01\x05\x63\x00" + b"\0" * 10))
         board.faults.add("drop_status")
         with pytest.raises(ProtocolError, match="tag"):
             adapter.command(Op.echo)
@@ -125,7 +125,7 @@ def test_status_for_another_command(backend, board):
 def test_abort_reply(backend, board):
     with Adapter.open(backend=backend) as adapter:
         assert not adapter.abort().was_running
-        board.present().queue.append(b"pending")
+        board.present().queue.append((1e9, b"pending"))
         assert adapter.abort().was_running
 
 

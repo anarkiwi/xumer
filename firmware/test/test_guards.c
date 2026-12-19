@@ -54,6 +54,9 @@ static void test_clock(void) {
   CHECK_EQ(xu_clock_advance(&c, 0x0010), 0x20);
   CHECK_EQ(xu_clock_advance(&c, 0x8010), 0x8020);
   CHECK_EQ(xu_clock_advance(&c, 0x0000), 0x10010);
+  xu_clock_jump(&c, 0x100, 0x0005);
+  CHECK_EQ(xu_clock_advance(&c, 0x0005), 0x10110);
+  CHECK_EQ(xu_clock_advance(&c, 0x0006), 0x10111);
   CHECK_EQ(xu_ms_to_ticks(20000, 15625), 312500);
   CHECK_EQ(xu_ms_to_ticks(25, 15625), 391);
   CHECK_EQ(xu_ms_to_ticks(1, 15625), 16);

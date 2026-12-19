@@ -21,6 +21,14 @@ class NotSupported(XumerError):
         self.identity = identity
 
 
+class BusBusy(XumerError):
+    """ATN or RESET was held by someone else when the op started."""
+
+    def __init__(self, message, lines=0):
+        super().__init__(message)
+        self.lines = lines
+
+
 class Disconnected(XumerError):
     """The device left the bus."""
 

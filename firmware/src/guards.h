@@ -47,6 +47,9 @@ void xu_bootloop_mark_reboot(xu_bootloop_t *state);
 void xu_clock_init(xu_clock_t *clock, uint16_t counter);
 uint32_t xu_clock_advance(xu_clock_t *clock, uint16_t counter);
 
+/* The counter was used for something else: add ticks and restart from it. */
+void xu_clock_jump(xu_clock_t *clock, uint32_t ticks, uint16_t counter);
+
 /* Ticks in ms, rounded up. */
 uint32_t xu_ms_to_ticks(uint32_t ms, uint32_t ticks_per_s);
 

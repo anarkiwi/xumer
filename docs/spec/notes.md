@@ -284,3 +284,73 @@ with the decision and where the answer now lives.
     depend on udev or hotplug?
     **Resolved: yes, a requirement**
     ([usb](usb.md#discovery-without-udev), [host-api](host-api.md#adapter)).
+
+### Raised at stage 1
+
+Raised while implementing stage 1 (the full image). Each states the
+ambiguity and the reading implemented; the specification side decides.
+
+55. **Raw lines and rejected commands.** Held lines say every command other
+    than lines_set starts by releasing raw assertions. Implemented: every
+    command except an accepted lines_set releases them on receipt, including
+    one answered with not_identified, version, bad_request or
+    not_supported. A lines_set that is rejected releases them too.
+56. **Abort while idle.** usb.md says an idle abort "changes nothing";
+    errors.md guarantee 1 and step 1.1a(f) require lines_set assertions to
+    end at abort. Implemented: abort always releases every output, also when
+    idle; the reply is still state 0, tag, op and count 0.
+57. **bad_request cases.** Beyond the header rules, implemented as
+    bad_request: plen other than the op's parameter length; out_len > 0 on
+    an op without OUT data; lines_set or lines_wait masks with bits 5-7 set;
+    a release_time line above 4; a sniff duration of 0 or above
+    `sniff_duration_max_ms`, or in_len below 12 bytes (TIME, EDGE and END).
+    in_len > 0 on an op without IN data is accepted and answered with a
+    zero-length packet before the status.
+58. **release_time.** The line parameter is a `[lines]` bit number. The
+    timeout after 4096 µs (65 536 clocks) is a code constant, not in the
+    toml. detail is polls × `poll_clocks`, so its resolution is 6 clocks; a
+    reading of 6 means released at the first poll after the release.
+    Should this bound move into the toml?
+59. **Sniff records and counts.** count is the bytes sent and detail the
+    records sent, END included. The record budget is in_len / 4, at most
+    2^24 - 1 records. Ending at the duration checks it at each overflow, so
+    the trace covers ⌈duration_ms × 125 / 512⌉ overflow periods, up to
+    4.096 ms more than asked.
+60. **Sniff overflow slot.** The overflow iteration (TIME record, watchdog,
+    duration) takes a sample slot: from the overflow check to the next
+    sample is 40 clocks (`sniff_after_event_max_clocks`), so the samples
+    either side of an overflow are 52 clocks apart. The cycle checker checks
+    12 for the idle loop, and 40 after an event and after an overflow.
+61. **Edge time base.** trace.md says an EDGE's wraps "counts the TIME
+    records before it", but a trace starts with TIME(0), so counting records
+    is one more than the overflows. The host uses the count field of the
+    latest TIME record before the EDGE.
+62. **Echo beyond the banks.** Echo moves data through two 32-byte banks
+    each way, so an echo longer than the banks needs the host to read IN
+    while it writes OUT. The host sends OUT in 64-byte pieces and reads each
+    piece back before the next.
+63. **USB reset and configuration.** A USB reset or SET_CONFIGURATION
+    releases every output and resets the session (identify needed again).
+64. **LED.** The board LED (PC2) is driven high while a command runs and
+    low otherwise; its polarity on the board is not stated.
+65. **Stage 1 prerequisite.** The stage needs a stage 0 record with the same
+    build id. The minimal and full images built from one commit share it,
+    so stage 0 is run with the minimal image of the same commit. The tool
+    takes a record in which every step passed, 0.6 included.
+66. **`xumer lines --watch`.** lines_wait waits for one pattern, and a
+    change of any line is not one pattern. The tool waits for each line's
+    other level in turn with 20 ms slices, and prints the lines on each
+    change.
+67. **Step 1.1a points.** (c) waits for every line at the level opposite to
+    a lines read, with a 50 ms timeout. (e) asserts every line with
+    lines_set, then sends a lines_set with plen 1, so the outputs byte shows
+    whether bad_request released them. (f) asserts every line, then aborts.
+68. **Step 1.7 timing.** The 25 ms is measured over the whole abort
+    sequence: the abort request and the CLEAR_FEATURE on both bulk
+    endpoints.
+69. **close.** `Adapter.close` sends abort when the adapter sent any bulk
+    command during the session, so a lines_set assertion does not outlive
+    the session.
+70. **Selftest clock check.** The host times the arrival of each IN read
+    that ends with a TIME record and fits device time against host time;
+    the error is the fitted rate less 1, in ppm.

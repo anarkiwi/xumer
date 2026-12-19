@@ -4,12 +4,22 @@
 
 #include "xumer_spec.h"
 
-#ifndef XU_IMAGE_MINIMAL
-#error only the minimal image exists at this stage: build with XU_IMAGE_MINIMAL
-#endif
+#define XU_CAP(name) (1ULL << XU_CAPS_##name)
 
+#define XU_CAPS_FULL_IMAGE_MASK                                                \
+  (XU_CAP(DFU_ENTRY) | XU_CAP(ECHO) | XU_CAP(BUS_RESET) | XU_CAP(RAW) |        \
+   XU_CAP(TRACE_SNIFF) | XU_CAP(RELEASE_TIME))
+
+#if defined(XU_IMAGE_MINIMAL)
 #define XU_IMAGE_KIND XU_IMAGE_KIND_MINIMAL
 #define XU_IMAGE_CAPS XU_CAPS_MINIMAL_IMAGE_MASK
 #define XU_IMAGE_HAS_LINES 0
+#elif defined(XU_IMAGE_FULL)
+#define XU_IMAGE_KIND XU_IMAGE_KIND_FULL
+#define XU_IMAGE_CAPS XU_CAPS_FULL_IMAGE_MASK
+#define XU_IMAGE_HAS_LINES 1
+#else
+#error build with XU_IMAGE_MINIMAL or XU_IMAGE_FULL
+#endif
 
 #endif

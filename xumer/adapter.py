@@ -1,5 +1,6 @@
 """Discovery, identification and the management requests of an adapter."""
 
+import dataclasses
 import itertools
 import struct
 import time
@@ -8,6 +9,8 @@ import warnings
 from xumer.backend import LibusbBackend
 from xumer.constants import (
     ABORT_REPLY_BYTES,
+    BANK_BYTES,
+    CLOCK_HZ,
     COMMAND_MAGIC,
     COMMAND_TIMEOUT_S,
     CONTROL_TIMEOUT_S,
@@ -23,12 +26,21 @@ from xumer.constants import (
     REQUESTS,
     STATUS_BYTES,
     TIMEOUT_MAX_MS,
+    TIMEOUT_MIN_MS,
+    TRACE,
+    UNPOWERED,
     VENDOR_IN,
     VENDOR_OUT,
     VID,
+    Caps,
+    Lines,
+    Op,
+    Status,
+    line_names,
 )
 from xumer.errors import (
     AdapterNotFound,
+    BusBusy,
     InBootloader,
     NotSupported,
     ProtocolError,
@@ -38,8 +50,47 @@ from xumer.errors import (
 from xumer.identity import parse_abort, parse_identify, parse_status
 from xumer.session import RecordingBackend, ReplayBackend
 from xumer.spec import SPEC_DIGEST
+from xumer import trace as tracing
 
 COMMAND = struct.Struct("<HBBHBBIII")
+LINES_REPLY_BYTES = 2
+ECHO_CHUNK = 2 * BANK_BYTES
+SNIFF_READ = 2 * BANK_BYTES
+SNIFF_MARGIN_S = 1.0
+RESET_MARGIN_S = 1.0
+U16_MAX = 0xFFFF
+CLOCKS_PER_US = CLOCK_HZ / 1_000_000
+UNPOWERED_TEXT = "bus unpowered: no pull-ups"
+
+
+@dataclasses.dataclass(frozen=True)
+class LineState:
+    """The lines request: bus lines and the adapter's own outputs."""
+
+    bus: Lines
+    outputs: Lines
+
+
+@dataclasses.dataclass(frozen=True)
+class ResetResult:
+    """bus_reset: settle time (None without a settle wait) and the lines at the end."""
+
+    settle_s: float | None
+    lines: Lines
+
+
+@dataclasses.dataclass(frozen=True)
+class Pending:
+    """A command sent whose status has not been read."""
+
+    op: int
+    tag: int
+    deadline: float
+
+
+def unpowered(lines):
+    """Whether lines show the no-pull-ups pattern: ATN, CLK and DATA asserted."""
+    return Lines(lines) & UNPOWERED == UNPOWERED
 
 
 class SystemClock:
@@ -131,26 +182,42 @@ def make_backend(backend=None, record=None, replay=None):
 class Adapter:
     """An open xumer adapter."""
 
-    def __init__(self, handle, identity, *, on_close=None, timeout=CONTROL_TIMEOUT_S):
+    def __init__(  # pylint: disable=too-many-arguments
+        self, handle, identity, *, on_close=None, timeout=CONTROL_TIMEOUT_S, raw=False, clock=None
+    ):
         self.handle = handle
         self.identity = identity
         self.caps = identity.caps
         self.timeout = timeout
+        self.raw = raw
+        self.clock = clock or SystemClock()
         self._on_close = on_close
         self._tags = itertools.count(1)
         self._open = True
+        self._used = False
 
     @classmethod
-    def open(
-        cls, serial=None, *, backend=None, record=None, replay=None, timeout=CONTROL_TIMEOUT_S
+    def open(  # pylint: disable=too-many-arguments
+        cls,
+        serial=None,
+        *,
+        raw=False,
+        backend=None,
+        record=None,
+        replay=None,
+        timeout=CONTROL_TIMEOUT_S,
+        clock=None,
     ):
         """Find, claim and identify one adapter (docs/spec/usb.md#identifying-the-device)."""
         backend, close = make_backend(backend, record, replay)
         try:
-            return cls._open_on(backend, serial, timeout, close)
+            adapter = cls._open_on(backend, serial, timeout, close)
         except BaseException:
             close()
             raise
+        adapter.raw = raw
+        adapter.clock = clock or adapter.clock
+        return adapter
 
     @classmethod
     def _open_on(cls, backend, serial, timeout, close):
@@ -171,7 +238,7 @@ class Adapter:
         except BaseException:
             handle.close()
             raise
-        if identity.protocol[0] != PROTOCOL[0]:
+        if identity.protocol != PROTOCOL:
             handle.close()
             raise NotSupported(
                 f"device protocol {identity.protocol[0]}.{identity.protocol[1]}, "
@@ -194,10 +261,15 @@ class Adapter:
         self.close()
 
     def close(self):
-        """Release the interface and close the device."""
+        """Abort what may still run (releasing every line), release the interface, close."""
         if not self._open:
             return
         self._open = False
+        try:
+            if self._used:
+                self.abort()
+        except XumerError:
+            pass
         try:
             self.handle.release(0)
         except XumerError:
@@ -234,30 +306,174 @@ class Adapter:
         """Enter the DFU bootloader."""
         self._management_out("enter_dfu", "dfu_magic")
 
-    def command(self, op, *, flags=0, params=b"", out=b"", in_len=0, timeout=None):
-        """Run one bulk command; returns (IN data, status block)."""
+    def send(self, op, *, flags=0, params=b"", out_len=0, in_len=0, timeout=None):
+        """Send a command header; the caller moves the data and reads the status."""
         if len(params) > PARAMS_MAX:
             raise ValueError(f"at most {PARAMS_MAX} parameter bytes")
         timeout = COMMAND_TIMEOUT_S if timeout is None else timeout
-        timeout_ms = min(TIMEOUT_MAX_MS, max(1, int(round(timeout * 1000))))
+        timeout_ms = min(TIMEOUT_MAX_MS, max(TIMEOUT_MIN_MS, int(round(timeout * 1000))))
         tag = next(self._tags) & 0xFFFF
         header = COMMAND.pack(
-            COMMAND_MAGIC, op, flags, tag, len(params), 0, len(out), in_len, timeout_ms
+            COMMAND_MAGIC, op, flags, tag, len(params), 0, out_len, in_len, timeout_ms
         )
-        deadline = timeout + self.timeout
+        self._used = True
+        self.handle.bulk_out(EP_OUT, header + bytes(params), self.timeout)
+        return Pending(op, tag, timeout + self.timeout)
+
+    def receive_status(self, pending):
+        """Read and check the status block of a sent command."""
+        status = parse_status(self.handle.bulk_in(EP_IN, STATUS_BYTES, pending.deadline))
+        if status.tag != pending.tag or status.op != pending.op:
+            raise ProtocolError(
+                f"status for op 0x{status.op:02x} tag {status.tag}, "
+                f"sent 0x{pending.op:02x} tag {pending.tag}"
+            )
+        return status
+
+    def _timed_out(self, pending, data, err):
+        self.abort()
+        raise XumerTimeout(f"op 0x{pending.op:02x}: no status in time", partial=data) from err
+
+    def command(self, op, *, flags=0, params=b"", out=b"", in_len=0, timeout=None):
+        """Run one bulk command; returns (IN data, status block)."""
+        pending = self.send(
+            op, flags=flags, params=params, out_len=len(out), in_len=in_len, timeout=timeout
+        )
         data = b""
         try:
-            self.handle.bulk_out(EP_OUT, header + bytes(params), self.timeout)
             if out:
-                self.handle.bulk_out(EP_OUT, bytes(out), deadline)
+                self.handle.bulk_out(EP_OUT, bytes(out), pending.deadline)
             if in_len:
-                data = self.handle.bulk_in(EP_IN, in_len, deadline)
-            status = parse_status(self.handle.bulk_in(EP_IN, STATUS_BYTES, deadline))
+                data = self.handle.bulk_in(EP_IN, in_len, pending.deadline)
+            status = self.receive_status(pending)
         except XumerTimeout as err:
-            self.abort()
-            raise XumerTimeout(f"op 0x{op:02x}: no status in time", partial=data) from err
-        if status.tag != tag or status.op != op:
-            raise ProtocolError(
-                f"status for op 0x{status.op:02x} tag {status.tag}, sent 0x{op:02x} tag {tag}"
-            )
+            self._timed_out(pending, data, err)
         return data, status
+
+    def need(self, cap, raw=False):
+        """NotSupported unless the image has cap (and, for raw ops, the adapter was opened raw)."""
+        if not self.caps & cap:
+            raise NotSupported(f"the image lacks {cap.name}", identity=self.identity)
+        if raw and not self.raw:
+            raise NotSupported("raw line access needs Adapter.open(raw=True)")
+
+    def checked(self, status, data=b""):
+        """Raise the error a status code stands for; return the status when ok."""
+        if status.code == Status.ok:
+            return status
+        what = f"op 0x{status.op:02x}: {status.name}"
+        if status.code == Status.timeout:
+            raise XumerTimeout(what, partial=data)
+        if status.code == Status.bus_busy:
+            lines = status.lines
+            text = UNPOWERED_TEXT if unpowered(lines) else f"lines {line_names(lines)}"
+            raise BusBusy(f"{what}: {text}", lines=status.lines)
+        if status.code in (Status.not_supported, Status.version):
+            raise NotSupported(what, identity=self.identity)
+        raise ProtocolError(what)
+
+    def run(self, op, **kwargs):
+        """command() whose status must be ok; returns (IN data, status)."""
+        data, status = self.command(op, **kwargs)
+        return data, self.checked(status, data)
+
+    def echo(self, data, *, timeout=None):
+        """Send data and read it back, OUT and IN in lockstep so any size fits the banks."""
+        self.need(Caps.echo)
+        data = bytes(data)
+        pending = self.send(Op.echo, out_len=len(data), in_len=len(data), timeout=timeout)
+        got = bytearray()
+        try:
+            for start in range(0, len(data), ECHO_CHUNK):
+                chunk = data[start : start + ECHO_CHUNK]
+                self.handle.bulk_out(EP_OUT, chunk, pending.deadline)
+                got += self.handle.bulk_in(EP_IN, len(chunk), pending.deadline)
+            status = self.receive_status(pending)
+        except XumerTimeout as err:
+            self._timed_out(pending, bytes(got), err)
+        self.checked(status, bytes(got))
+        return bytes(got)
+
+    def line_state(self):
+        """The lines request: bus lines and adapter outputs."""
+        self.need(Caps.raw, raw=True)
+        raw = self.handle.control_in(
+            VENDOR_IN, REQUESTS["lines"], 0, 0, LINES_REPLY_BYTES, self.timeout
+        )
+        if len(raw) != LINES_REPLY_BYTES:
+            raise ProtocolError(f"lines reply of {len(raw)} bytes")
+        return LineState(Lines(raw[0]), Lines(raw[1]))
+
+    def lines(self):
+        """The bus lines now (1 = asserted)."""
+        return self.line_state().bus
+
+    def set_lines(self, assert_=Lines(0), release=Lines(0), *, timeout=None):
+        """lines_set: assert and release outputs; they stay until changed; returns outputs."""
+        self.need(Caps.raw, raw=True)
+        if Lines(assert_) & Lines(release):
+            raise ValueError("a line cannot be both asserted and released")
+        params = bytes([int(assert_) | int(release), int(assert_)])
+        _, status = self.run(Op.lines_set, params=params, timeout=timeout)
+        return Lines(status.detail)
+
+    def wait_lines(self, mask, value, *, timeout):
+        """lines_wait until (bus & mask) == value; returns the lines; XumerTimeout if not."""
+        self.need(Caps.raw, raw=True)
+        _, status = self.run(Op.lines_wait, params=bytes([int(mask), int(value)]), timeout=timeout)
+        return Lines(status.lines)
+
+    def release_time(self, line, *, hold_us=100, timeout=None):
+        """Assert one line for hold_us, release it; µs until it reads released."""
+        self.need(Caps.release_time, raw=True)
+        line = Lines(line)
+        if line.bit_count() != 1:
+            raise ValueError("release_time takes exactly one line")
+        if not 0 <= hold_us <= U16_MAX:
+            raise ValueError(f"hold_us 0..{U16_MAX}")
+        params = struct.pack("<BH", int(line).bit_length() - 1, hold_us)
+        _, status = self.run(Op.release_time, params=params, timeout=timeout)
+        return status.detail / CLOCKS_PER_US
+
+    def reset_bus(self, *, hold_ms=100, settle=30.0, timeout=None):
+        """bus_reset: RESET for hold_ms, then (settle not None) wait for CLK and DATA."""
+        self.need(Caps.bus_reset)
+        settle_ms = 0 if settle is None else int(round(settle * 1000))
+        if not 0 < hold_ms <= U16_MAX or not 0 <= settle_ms <= U16_MAX:
+            raise ValueError(f"hold_ms and settle_ms 0..{U16_MAX}")
+        if timeout is None:
+            timeout = hold_ms / 1000 + settle_ms / 1000 + RESET_MARGIN_S
+        params = struct.pack("<HH", hold_ms, settle_ms)
+        _, status = self.run(Op.bus_reset, params=params, timeout=timeout)
+        return ResetResult(None if settle is None else status.detail / 1000, Lines(status.lines))
+
+    def sniff(self, duration, *, max_bytes=1 << 22, progress=None):
+        """Record the bus for duration seconds, asserting nothing (docs/spec/trace.md#sniff)."""
+        self.need(Caps.trace_sniff)
+        ms = int(round(duration * 1000))
+        if not 1 <= ms <= TRACE["sniff_duration_max_ms"]:
+            raise ValueError(f"sniff duration 1..{TRACE['sniff_duration_max_ms']} ms")
+        in_len = max_bytes - max_bytes % TRACE["record_bytes"]
+        pending = self.send(
+            Op.sniff,
+            params=struct.pack("<I", ms),
+            in_len=in_len,
+            timeout=duration + SNIFF_MARGIN_S,
+        )
+        chunks, arrivals, total = [], [], 0
+        try:
+            while total < in_len:
+                want = min(SNIFF_READ, in_len - total)
+                data = self.handle.bulk_in(EP_IN, want, pending.deadline)
+                total += len(data)
+                chunks.append(data)
+                arrivals.append((self.clock.monotonic(), total // TRACE["record_bytes"]))
+                if progress is not None:
+                    progress.update(len(data))
+                if len(data) < want:
+                    break
+            status = self.receive_status(pending)
+        except XumerTimeout as err:
+            self._timed_out(pending, b"".join(chunks), err)
+        data = b"".join(chunks)
+        return tracing.parse(data, arrivals, self.checked(status, data))

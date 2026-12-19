@@ -142,3 +142,7 @@ its source is not needed.
 | 2026-12-18 | Alpine package index (`apk search`) for `gcc-avr`, `avr-libc`, `binutils-avr` | Alpine 3.23-3.25, edge | toolchain choice and pins |
 | 2026-12-18 | PyPI version lists and `pysayme --help` | current | dependency pins |
 | 2026-12-18 | GitHub tag list of abcminiuser/lufa | current | LUFA release pin |
+| 2026-12-19 | `docs/cleanroom.md`, `docs/spec/*.md`, `spec/xumer.toml` | xumer main b14cd5e | the specification: stage 1 scope |
+| 2026-12-19 | ATmega8U2/16U2/32U2 datasheet (doc 7799), as above | 7799D-AVR-11/10 | 16-bit Timer/Counter1 (TCNT1 access order, TOV1 timing, prescaler), USB device endpoint registers (UEINTX, UEDATX, RWAL, FIFOCON, TXINI), I/O ports (SBI and CBI), instruction set summary (clock counts) |
+| 2026-12-19 | LUFA source: `Drivers/USB/Core/AVR8/Endpoint_AVR8.h`, `EndpointStream_AVR8.c` | LUFA-210130, commit fa2cc3e (MIT) | endpoint selection, bank hand-off and reset from the hardware layer |
+| 2026-12-19 | avr-libc `<avr/io.h>` (`_SFR_IO_ADDR`, `_SFR_MEM_ADDR`), GNU as and ld manuals (sections, `--section-start`, `-Tdata`) | avr-libc 2.3.1, binutils 2.45.1 | the timed sections and the sniff line table's placement |

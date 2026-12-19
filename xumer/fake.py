@@ -1,7 +1,10 @@
-"""A fake USB layer: a simulated ZoomFloppy with xumer's minimal image, the DFU
-bootloader and the upstream firmware, on a virtual clock, with fault injection.
+"""A fake USB layer: a simulated ZoomFloppy with xumer's minimal or full image,
+the DFU bootloader and the upstream firmware, on a virtual clock, with a
+simulated IEC bus and fault injection.
 """
 
+import dataclasses
+import math
 import struct
 
 import numpy as np
@@ -9,23 +12,34 @@ import numpy as np
 from xumer import hexfile
 from xumer.backend import Backend, DeviceInfo, Handle
 from xumer.constants import (
+    ALL_LINES,
     APP_MAX_BYTES,
+    BANK_BYTES,
+    CLOCK_HZ,
     COMMAND_MAGIC,
     DFU_PID,
     DFU_VID,
     EP_IN,
     EP_OUT,
     IDENTIFY_BYTES,
+    PARAMS_MAX,
     PID,
     PRODUCT,
     REQUESTS,
     STATUS_MAGIC,
+    TIMEOUT_MAX_MS,
+    TIMEOUT_MIN_MS,
     TIMING,
+    TRACE,
+    UNPOWERED,
     UPSTREAM_PID,
     UPSTREAM_VID,
     VENDOR_IN,
     VENDOR_OUT,
     VID,
+    Caps,
+    Lines,
+    Op,
     Status,
 )
 from xumer.dfu import COMMAND_FRAME, SUFFIX_BYTES, DfuState, DfuStatus, Request
@@ -36,6 +50,18 @@ PORF = 0x01
 COMMAND = struct.Struct("<HBBHBBIII")
 STATUS = struct.Struct("<HBBHBBII")
 ENUMERATION_GUARD_S = TIMING["enumeration_guard_ms"] / 1000
+WRAP_S = 65536 / CLOCK_HZ
+RELEASE_TIMEOUT_CLOCKS = 65536
+RECORD_BYTES = TRACE["record_bytes"]
+# op: (plen, takes OUT, gives IN, capability)
+OPS = {
+    Op.echo: (0, True, True, Caps.echo),
+    Op.bus_reset: (4, False, False, Caps.bus_reset),
+    Op.lines_set: (2, False, False, Caps.raw),
+    Op.lines_wait: (2, False, False, Caps.raw),
+    Op.release_time: (3, False, False, Caps.release_time),
+    Op.sniff: (4, False, True, Caps.trace_sniff),
+}
 
 
 class FakeClock:
@@ -53,8 +79,76 @@ class FakeClock:
         self.now += max(seconds, 0.0)
 
 
-class FakeApp:
-    """xumer's minimal image as the host sees it."""
+@dataclasses.dataclass
+class FakeIec:
+    """The IEC bus as the adapter's inputs see it.
+
+    Unpowered (no drive), the lines in unpowered_lines read asserted whatever
+    the adapter does. held lines are asserted by other devices.
+    """
+
+    powered: bool = False
+    held: Lines = Lines(0)
+    unpowered_lines: Lines = UNPOWERED
+    boot_s: float = 1.2
+    release_clocks: int = 6
+    drives: bool = False
+    crosstalk: Lines = Lines(0)
+    edges: list = dataclasses.field(default_factory=list)
+
+    def read(self, outputs):
+        """Bus lines for the adapter outputs given.
+
+        Drives answer ATN with DATA; crosstalk lines follow any asserted output.
+        """
+        lines = Lines(outputs) | self.held
+        if not self.powered:
+            lines |= self.unpowered_lines
+        elif self.drives and outputs & Lines.ATN:
+            lines |= Lines.DATA
+        if outputs:
+            lines |= self.crosstalk
+        return lines
+
+
+@dataclasses.dataclass
+class Running:
+    """The command the fake app is executing."""
+
+    op: int
+    tag: int
+    code: int
+    in_len: int
+    out_left: int
+    timeout_s: float
+    sent: int = 0
+
+
+def sniff_records(ms, budget, lines, edges):
+    """(device seconds, record) of a sniff of ms with the given EDGE events."""
+    wraps = math.ceil(ms * CLOCK_HZ / 1000 / 65536)
+    time_kind = TRACE["kind_time"] << 30
+    out = [(0.0, time_kind), (0.0, int(lines) << 16)]
+    events = [(t, l) for t, l in edges if t < wraps * WRAP_S]
+    for count in range(1, wraps):
+        for t, line_set in [e for e in events if (count - 1) * WRAP_S <= e[0] < count * WRAP_S]:
+            tick = int(round(t * CLOCK_HZ)) & 0xFFFF
+            out.append((t, tick | int(line_set) << 16))
+        out.append((count * WRAP_S, time_kind | count))
+    end = TRACE["end_duration"]
+    if len(out) >= budget:
+        out, end = out[: budget - 1], TRACE["end_done"]
+    out.append((out[-1][0] if end != TRACE["end_duration"] else wraps * WRAP_S, end_record(end)))
+    return out
+
+
+def end_record(code):
+    """An END record."""
+    return TRACE["kind_end"] << 30 | code
+
+
+class FakeApp:  # pylint: disable=too-many-instance-attributes
+    """xumer's minimal or full image as the host sees it, per its identify block."""
 
     def __init__(self, board, identify, reset_cause):
         self.board = board
@@ -64,9 +158,30 @@ class FakeApp:
         block = bytearray(identify)
         block[59] = reset_cause
         self.identify_block = bytes(block)
+        self.caps = Caps(int.from_bytes(block[8:16], "little"))
         self.identified = False
         self.version_ok = False
         self.queue = []
+        self.outputs = Lines(0)
+        self.running = None
+        self.waiting = None
+        self.last = (0, 0, 0)
+
+    @property
+    def clock(self):
+        """The board's clock."""
+        return self.board.clock
+
+    def lines(self):
+        """Bus lines now; an image without raw reads none."""
+        if not self.caps & Caps.raw:
+            return Lines(0)
+        return self.board.iec.read(self.outputs)
+
+    def release(self):
+        """Release every adapter output."""
+        if "keep_outputs" not in self.board.faults:
+            self.outputs = Lines(0)
 
     def control_in(self, request_type, request, value, length):
         """Vendor IN requests."""
@@ -75,16 +190,32 @@ class FakeApp:
             if "identify_stall" in faults:
                 raise Stalled("identify stalled")
             self.identified = True
-            self.version_ok = value >> 8 == self.identify_block[4]
+            self.version_ok = (value >> 8, value & 0xFF) == tuple(self.identify_block[4:6])
             block = self.identify_block
             if "bad_magic" in faults:
                 block = b"NOPE" + block[4:]
             return block
         if request_type == VENDOR_IN and request == REQUESTS["abort"] and length == 8:
-            running = bool(self.queue)
-            self.queue.clear()
-            return struct.pack("<HBBI", 0, 0, int(running), 0)
+            return self.abort()
+        if (
+            request_type == VENDOR_IN
+            and request == REQUESTS["lines"]
+            and value == 0
+            and length == 2
+            and self.caps & Caps.raw
+        ):
+            return bytes([int(self.lines()), int(self.outputs)])
         raise Stalled(f"request 0x{request:02x} stalled")
+
+    def abort(self):
+        """The abort request: end what runs, empty the IN queue, release outputs."""
+        now = self.clock.now
+        running = self.running is not None or any(due > now for due, _ in self.queue)
+        tag, op, count = self.last if running else (0, 0, 0)
+        self.queue.clear()
+        self.running = None
+        self.release()
+        return struct.pack("<HBBI", tag, op, int(running), count)
 
     def control_out(self, request_type, request, value, data):
         """Vendor OUT requests and CLEAR_FEATURE."""
@@ -94,42 +225,203 @@ class FakeApp:
             raise Stalled("stalled")
         if request == REQUESTS["enter_dfu"] and value == REQUESTS["dfu_magic"]:
             if "no_enter" not in self.board.faults:
+                self.release()
                 self.board.switch("bootloader", self.board.dfu_delay)
             return 0
         if request == REQUESTS["reboot"] and value == REQUESTS["reboot_magic"]:
+            self.release()
             self.board.switch("app", self.board.reboot_delay, reset_cause=WDRF)
             return 0
         raise Stalled("stalled")
 
     def bulk_out(self, endpoint, data):
-        """A command header (OUT data is discarded as the firmware does)."""
+        """A command header, or OUT data of the running command."""
         if endpoint != EP_OUT:
             raise Stalled("no such endpoint")
-        if len(data) < COMMAND.size:
-            return len(data)
-        magic, op, _, tag, _, _, _, in_len, _ = COMMAND.unpack_from(data)
-        if magic != COMMAND_MAGIC:
-            code = Status.bad_request
-        elif not self.identified:
-            code = Status.not_identified
-        elif not self.version_ok:
-            code = Status.version
-        else:
-            code = Status.not_supported
-        if "drop_status" in self.board.faults:
-            return len(data)
-        if in_len:
-            self.queue.append(b"")
-        self.queue.append(STATUS.pack(STATUS_MAGIC, op, code, tag, 0, 0, 0, 0))
+        if self.running is not None and self.running.out_left:
+            self._out_data(data)
+        elif len(data) >= COMMAND.size:
+            self._command(data)
         return len(data)
 
-    def bulk_in(self, endpoint, length):
-        """The next queued IN packet."""
+    def _push(self, packet, due=None):
+        self.queue.append((self.clock.now if due is None else due, bytes(packet)))
+
+    def _status(self, code, *, count=0, detail=0, flags=0, due=None):
+        run = self.running
+        self.running = None
+        if "drop_status" in self.board.faults:
+            return
+        if run.in_len and run.sent == 0:
+            self._push(b"", due)
+        lines = int(self.lines())
+        self._push(
+            STATUS.pack(STATUS_MAGIC, run.op, code, run.tag, flags, lines, count, detail), due
+        )
+
+    def _out_data(self, data):
+        run = self.running
+        take = data[: run.out_left]
+        run.out_left -= len(take)
+        if run.code == Status.ok and run.op == Op.echo:
+            room = max(0, run.in_len - run.sent)
+            echoed = take[:room]
+            for start in range(0, len(echoed), BANK_BYTES):
+                self._push(echoed[start : start + BANK_BYTES])
+            run.sent += len(echoed)
+            self.last = (run.tag, run.op, run.sent)
+        if run.out_left == 0:
+            if run.code == Status.ok and run.sent % BANK_BYTES == 0 and run.sent < run.in_len:
+                if run.sent:
+                    self._push(b"")
+            self._status(run.code, count=run.sent if run.code == Status.ok else 0)
+
+    def verdict(self, header):
+        """Status code for a command header, in the spec's precedence."""
+        magic, op, flags, _, plen, _, out_len, in_len, timeout_ms = COMMAND.unpack_from(header)
+        params = header[COMMAND.size : COMMAND.size + plen]
+        if not self.identified:
+            return Status.not_identified
+        if not self.version_ok:
+            return Status.version
+        entry = OPS.get(op)
+        if (
+            magic != COMMAND_MAGIC
+            or plen > PARAMS_MAX
+            or len(params) != plen
+            or op not in Op.__members__.values()
+            or not TIMEOUT_MIN_MS <= timeout_ms <= TIMEOUT_MAX_MS
+        ):
+            return Status.bad_request
+        if entry is not None and (
+            plen != entry[0] or (out_len and not entry[1]) or not params_ok(op, params, in_len)
+        ):
+            return Status.bad_request
+        if entry is None or not self.caps & entry[3] or flags:
+            return Status.not_supported
+        return Status.ok
+
+    def _command(self, header):
+        _, op, _, tag, plen, _, out_len, in_len, timeout_ms = COMMAND.unpack_from(header)
+        params = header[COMMAND.size : COMMAND.size + plen]
+        code = self.verdict(header)
+        if code != Status.ok or op != Op.lines_set:
+            self.release()
+        self.running = Running(op, tag, code, in_len, out_len, timeout_ms / 1000)
+        self.last = (tag, op, 0)
+        if out_len:
+            return
+        if code != Status.ok:
+            self._status(code)
+            return
+        getattr(self, f"_op_{Op(op).name}")(params)
+
+    def _op_lines_set(self, params):
+        mask, value = params
+        self.outputs = Lines((int(self.outputs) & ~mask | value & mask) & int(ALL_LINES))
+        self._status(Status.ok, detail=int(self.outputs))
+
+    def _op_lines_wait(self, params):
+        mask, value = params
+        if int(self.lines()) & mask == value:
+            self._status(Status.ok)
+            return
+        self.waiting = self.running
+        self.queue.append((self.clock.now + self.running.timeout_s, None))
+
+    def _op_release_time(self, params):
+        line, hold_us = struct.unpack("<BH", params)
+        bit = Lines(1 << line)
+        iec = self.board.iec
+        due = self.clock.now + hold_us / 1e6
+        if hold_us / 1e6 > self.running.timeout_s:
+            self._status(Status.timeout, due=self.clock.now + self.running.timeout_s)
+            return
+        if iec.powered and not iec.held & bit:
+            self._status(Status.ok, detail=iec.release_clocks, due=due)
+        else:
+            self._status(Status.timeout, detail=RELEASE_TIMEOUT_CLOCKS, due=due)
+
+    def _op_bus_reset(self, params):
+        hold_ms, settle_ms = struct.unpack("<HH", params)
+        iec = self.board.iec
+        if self.lines() & Lines.RESET:
+            self._status(Status.bus_busy)
+            return
+        end = self.clock.now + hold_ms / 1000
+        boot_ms = int(round(iec.boot_s * 1000))
+        if settle_ms == 0:
+            self._status(Status.ok, due=end)
+        elif iec.powered and not iec.held & (Lines.CLK | Lines.DATA) and boot_ms <= settle_ms:
+            self._status(Status.ok, detail=boot_ms, due=end + iec.boot_s)
+        else:
+            self._status(Status.timeout, detail=settle_ms, due=end + settle_ms / 1000)
+
+    def _op_echo(self, params):
+        del params
+        self._out_data(b"")
+
+    def _op_sniff(self, params):
+        (ms,) = struct.unpack("<I", params)
+        run = self.running
+        start = self.clock.now
+        scale = 1.0 + self.board.clock_ppm * 1e-6
+        records = sniff_records(ms, run.in_len // RECORD_BYTES, self.lines(), self.board.iec.edges)
+        due = [start + t / scale for t, _ in records]
+        data = np.array([r for _, r in records], dtype="<u4").tobytes()
+        per = BANK_BYTES // RECORD_BYTES
+        for first in range(0, len(records), per):
+            last = min(first + per, len(records)) - 1
+            self._push(data[first * RECORD_BYTES : (last + 1) * RECORD_BYTES], due[last])
+        run.sent = len(data)
+        if run.sent % BANK_BYTES == 0 and run.sent < run.in_len:
+            self._push(b"", due[-1])
+        code = Status.ok if ms / 1000 <= run.timeout_s else Status.timeout
+        self._status(code, count=len(data), detail=len(records), due=due[-1])
+
+    def bulk_in(self, endpoint, length, timeout):
+        """Queued IN packets up to length; a short packet ends the transfer."""
         if endpoint != EP_IN:
             raise Stalled("no such endpoint")
-        if not self.queue:
-            raise XumerTimeout("no IN data")
-        return self.queue.pop(0)[:length]
+        out = bytearray()
+        while len(out) < length:
+            if not self.queue:
+                if out:
+                    break
+                self.clock.sleep(timeout)
+                raise XumerTimeout("no IN data")
+            due, packet = self.queue[0]
+            if due > self.clock.now:
+                if due - self.clock.now > timeout:
+                    self.clock.sleep(timeout)
+                    raise XumerTimeout("no IN data in time")
+                self.clock.sleep(due - self.clock.now)
+            if packet is None:
+                self.queue.pop(0)
+                self._wait_ended()
+                continue
+            self.queue.pop(0)
+            out += packet
+            if len(packet) < BANK_BYTES:
+                break
+        return bytes(out[:length])
+
+    def _wait_ended(self):
+        self.running, self.waiting = self.waiting, None
+        self.release()
+        self._status(Status.timeout, detail=int(self.running.timeout_s * 1e6))
+
+
+def params_ok(op, params, in_len):
+    """The per-op parameter checks of the firmware."""
+    if op in (Op.lines_set, Op.lines_wait):
+        return params[0] <= int(ALL_LINES) and params[1] <= int(ALL_LINES)
+    if op == Op.release_time:
+        return params[0] < len(Lines)
+    if op == Op.sniff:
+        (ms,) = struct.unpack("<I", params)
+        return 1 <= ms <= TRACE["sniff_duration_max_ms"] and in_len >= 3 * RECORD_BYTES
+    return True
 
 
 class FakeBootloader:
@@ -229,8 +521,9 @@ class FakeBootloader:
         """The bootloader has no bulk endpoints."""
         raise Stalled(f"no endpoint 0x{endpoint:02x} ({len(data)} bytes)")
 
-    def bulk_in(self, endpoint, length):
+    def bulk_in(self, endpoint, length, timeout):
         """The bootloader has no bulk endpoints."""
+        del timeout
         raise Stalled(f"no endpoint 0x{endpoint:02x} ({length} bytes)")
 
 
@@ -249,7 +542,7 @@ class FakeUpstream(FakeBootloader):
         raise Stalled("stalled")
 
 
-class FakeBoard:
+class FakeBoard:  # pylint: disable=too-many-instance-attributes
     """One adapter: its flash, and which program is on the bus."""
 
     def __init__(self, clock, *, mode="app", image=None, serial="0123456789ABCDEF0123", bus=1):
@@ -265,15 +558,18 @@ class FakeBoard:
         self.dfu_delay = 1.0
         self.start_delay = 1.0
         self.reboot_delay = 1.0
-        self.authorized = True
-        self.waiting = None
+        self.iec = FakeIec()
+        self.clock_ppm = 0.0
+        self.port_enabled = True
+        self.seen = []
         self.device = None
         self._pending = None
+        self._guard = None
         self._become(mode, PORF)
 
-    def _become(self, mode, reset_cause):
+    def _become(self, mode, reset_cause, at=None):
         self.address += 1
-        self.waiting = None
+        self._guard = None
         if mode == "app":
             try:
                 identify = hexfile.find_identity(self.flash).raw
@@ -282,15 +578,11 @@ class FakeBoard:
             if identify is None or "app_hangs" in self.faults:
                 self.device = None
                 return
-            if not self.authorized:
-                self.device = None
-                self.waiting = mode
-                self._pending = (self.clock.now + ENUMERATION_GUARD_S, "bootloader", 0)
-                return
             self.device = FakeApp(self, identify[:IDENTIFY_BYTES], reset_cause)
+            if not self.port_enabled:
+                self._guard = (self.clock.now if at is None else at) + ENUMERATION_GUARD_S
         elif mode == "bootloader":
-            self.device = FakeBootloader(self) if self.authorized else None
-            self.waiting = None if self.authorized else mode
+            self.device = FakeBootloader(self)
         elif mode == "upstream":
             self.device = FakeUpstream(self)
         else:
@@ -299,23 +591,41 @@ class FakeBoard:
     def switch(self, mode, delay, reset_cause=0):
         """Leave the bus now and come back as mode after delay seconds."""
         self.device = None
+        self._guard = None
         self._pending = (self.clock.now + delay, mode, reset_cause)
 
-    def authorize(self):
-        """Let the device that came up unauthorized be used."""
-        waiting = self.waiting
-        self.authorized = True
-        if waiting is not None:
-            self._pending = None
-            self._become(waiting, 0)
+    def set_port(self, enabled):
+        """Enable or disable the hub port; a disabled port hides the device from the host."""
+        self.present()
+        self.port_enabled = enabled
+        self.present()
+
+    def _next_event(self):
+        events = [] if self._pending is None else [(self._pending[0], "pending")]
+        if self._guard is not None:
+            events.append((self._guard, "guard"))
+        return min(events) if events else None
 
     def present(self):
-        """The device on the bus now, after any due transition."""
-        if self._pending is not None and self.clock.now >= self._pending[0]:
-            _, mode, cause = self._pending
-            self._pending = None
-            self._become(mode, cause)
-            self.present()
+        """The device on the bus now, after any due transition.
+
+        An application that no host has configured within the enumeration guard
+        enters the bootloader. A host configures it as soon as the port lets it.
+        """
+        while (event := self._next_event()) is not None and event[0] <= self.clock.now:
+            when, kind = event
+            if kind == "guard":
+                self._pending = None
+                self._become("bootloader", 0, when)
+            else:
+                _, mode, cause = self._pending
+                self._pending = None
+                self._become(mode, cause, when)
+        if not self.port_enabled:
+            return None
+        self._guard = None
+        if self.device is not None and (not self.seen or self.seen[-1] != self.device.pid):
+            self.seen.append(self.device.pid)
         return self.device
 
     def info(self):
@@ -365,8 +675,7 @@ class FakeHandle(Handle):
         return self._live().control_out(request_type, request, value, bytes(data))
 
     def bulk_in(self, endpoint, length, timeout):
-        del timeout
-        return bytes(self._live().bulk_in(endpoint, length))
+        return bytes(self._live().bulk_in(endpoint, length, timeout))
 
     def bulk_out(self, endpoint, data, timeout):
         del timeout

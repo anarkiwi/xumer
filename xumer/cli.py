@@ -8,20 +8,26 @@ import pathlib
 import shlex
 import sys
 
+import tqdm
+
 from xumer import __version__, udev
 from xumer.adapter import Adapter, SystemClock, is_bootloader, make_backend
-from xumer.constants import CONTROL_TIMEOUT_S
+from xumer.constants import ALL_LINES, CONTROL_TIMEOUT_S, IEC, Lines, line_names
 from xumer.errors import (
     AccessDenied,
     AdapterNotFound,
     InBootloader,
     XumerError,
+    XumerTimeout,
 )
 from xumer.flash import Flasher
 from xumer.identity import caps_names
-from xumer.verify import Stage0, Stage0Config
+from xumer.selftest import Selftest
+from xumer.verify import Stage0, Stage0Config, Stage1, Stage1Config
 
 OK, FAILED, USAGE = 0, 1, 2
+WATCH_SLICE_S = 0.02
+LINE_NAMES = [line.name for line in Lines]
 ENVIRONMENT_ERRORS = (AdapterNotFound, AccessDenied, InBootloader)
 
 
@@ -70,17 +76,40 @@ def parser():
     mode.add_argument("--start-only", action="store_true", help="start the application only")
     flash.add_argument("--dry-run", action="store_true", help="check the hex and identify only")
     flash.add_argument("--no-progress", action="store_true")
-    reset = sub.add_parser("reset", parents=[common], help="adapter reset")
-    reset.add_argument("--adapter", action="store_true", required=True, help="abort, no USB reset")
-    reset.add_argument("--reboot", action="store_true", help="watchdog reboot")
+    reset = sub.add_parser("reset", parents=[common], help="bus reset, or adapter reset")
+    reset.add_argument("--adapter", action="store_true", help="abort: adapter reset, no USB reset")
+    reset.add_argument("--reboot", action="store_true", help="with --adapter: watchdog reboot")
+    reset.add_argument("--hold-ms", type=int, default=IEC["reset_hold_ms"])
+    reset.add_argument("--settle", type=float, default=float(IEC["reset_settle_default_s"]))
+    reset.add_argument("--no-settle", action="store_true", help="do not wait for the drives")
+    selftest = sub.add_parser("selftest", parents=[common], help="adapter self-test, no drive")
+    selftest.add_argument("--no-reset", action="store_true", help="do not loop back RESET")
+    selftest.add_argument("--require-powered", action="store_true")
+    selftest.add_argument("--no-progress", action="store_true")
+    lines = sub.add_parser("lines", parents=[common], help="read, watch or set the lines")
+    lines.add_argument("--watch", action="store_true", help="print each change")
+    lines.add_argument("--for", dest="watch_s", type=float, help="with --watch: stop after S")
+    lines.add_argument("--set", choices=LINE_NAMES, action="append", default=[])
+    lines.add_argument("--release", choices=LINE_NAMES, action="append", default=[])
+    for name, helptext in (("trace", "trace the bus"), ("sniff", "sniff the bus for S seconds")):
+        trace = sub.add_parser(name, parents=[common], help=helptext)
+        if name == "trace":
+            trace.add_argument("--sniff", type=float, required=True, metavar="S")
+        else:
+            trace.add_argument("sniff", type=float, metavar="S")
+        trace.add_argument("--out", type=pathlib.Path, help="write records and events (.npz)")
+        trace.add_argument("--no-progress", action="store_true")
     verify = sub.add_parser("verify", parents=[common], help="run a hardware checklist stage")
-    verify.add_argument("--stage", type=int, required=True, choices=[0])
-    verify.add_argument("--hex", type=pathlib.Path, required=True, help="the minimal image")
-    verify.add_argument("--v14-hex", type=pathlib.Path, required=True)
+    verify.add_argument("--stage", type=int, required=True, choices=[0, 1])
+    verify.add_argument(
+        "--hex", type=pathlib.Path, required=True, help="stage 0: the minimal image; 1: full"
+    )
+    verify.add_argument("--v14-hex", type=pathlib.Path)
     verify.add_argument("--v14-tool", type=pathlib.Path, action="append", default=[])
-    verify.add_argument("--v14-enter", required=True, help="command that enters DFU from v14")
-    verify.add_argument("--v14-check", required=True, help="command that exits 0 when v14 is seen")
+    verify.add_argument("--v14-enter", help="command that enters DFU from v14")
+    verify.add_argument("--v14-check", help="command that exits 0 when v14 is seen")
     verify.add_argument("--dfu-programmer", default="dfu-programmer")
+    verify.add_argument("--no-reset", action="store_true", help="stage 1: no RESET loopback")
     verify.add_argument("--artifacts", type=pathlib.Path, default=pathlib.Path("artifacts"))
     verify.add_argument("--no-progress", action="store_true")
     rules = sub.add_parser("udev", parents=[common], help="print or install the udev rule")
@@ -135,9 +164,17 @@ def cmd_flash(args, backend, out, clock):
     return OK
 
 
-def cmd_reset(args, backend, out, _clock):
-    """xumer reset --adapter [--reboot]."""
-    with Adapter.open(args.serial, backend=backend, timeout=args.timeout) as adapter:
+def cmd_reset(args, backend, out, clock):
+    """xumer reset [--adapter [--reboot]]."""
+    if args.reboot and not args.adapter:
+        raise ValueError("--reboot needs --adapter")
+    with Adapter.open(args.serial, backend=backend, timeout=args.timeout, clock=clock) as adapter:
+        if not args.adapter:
+            settle = None if args.no_settle else args.settle
+            result = adapter.reset_bus(hold_ms=args.hold_ms, settle=settle)
+            values = {"settle_s": result.settle_s, "lines": line_names(result.lines)}
+            out.emit(values, f"bus reset: settle {result.settle_s} s, lines {values['lines']}")
+            return OK
         if args.reboot:
             adapter.reboot()
             out.emit({"reboot": True}, "rebooting")
@@ -149,25 +186,126 @@ def cmd_reset(args, backend, out, _clock):
     return OK
 
 
-def cmd_verify(args, backend, out, clock):
-    """xumer verify --stage 0."""
-    config = Stage0Config(
-        hex=args.hex,
-        v14_hex=args.v14_hex,
-        v14_tools=args.v14_tool,
-        v14_enter=shlex.split(args.v14_enter),
-        v14_check=shlex.split(args.v14_check),
-        dfu_programmer=args.dfu_programmer,
-        artifacts=args.artifacts,
-        serial=args.serial,
+def cmd_selftest(args, backend, out, clock):
+    """xumer selftest."""
+
+    def report(check):
+        out.emit(dataclasses.asdict(check), f"{check.name}: {check.result} {check.values}")
+
+    with Adapter.open(
+        args.serial, backend=backend, timeout=args.timeout, raw=True, clock=clock
+    ) as adapter:
+        test = Selftest(
+            adapter,
+            clock,
+            no_reset=args.no_reset,
+            require_powered=args.require_powered,
+            progress=not args.no_progress,
+            report=report,
+        )
+        return OK if test.run() else FAILED
+
+
+def _lines_text(state):
+    return (
+        " ".join(f"{line.name}={'asserted' if state.bus & line else 'released'}" for line in Lines)
+        + f" outputs={int(state.outputs):#04x}"
     )
+
+
+def _lines_obj(state):
+    return {
+        "lines": {line.name: bool(state.bus & line) for line in Lines},
+        "outputs": int(state.outputs),
+    }
+
+
+def cmd_lines(args, backend, out, clock):
+    """xumer lines [--watch] [--set LINE] [--release LINE]."""
+    with Adapter.open(
+        args.serial, backend=backend, timeout=args.timeout, raw=True, clock=clock
+    ) as adapter:
+        if args.set or args.release:
+            asserted = Lines(sum(Lines[name] for name in args.set))
+            released = Lines(sum(Lines[name] for name in args.release))
+            adapter.set_lines(assert_=asserted, release=released)
+        state = adapter.line_state()
+        out.emit(_lines_obj(state), _lines_text(state))
+        if args.watch:
+            watch(adapter, state.bus, out, clock, args.watch_s)
+    return OK
+
+
+def watch(adapter, bus, out, clock, seconds):
+    """Print each change of the lines: lines_wait for each line's other level in turn."""
+    start = clock.monotonic()
+    try:
+        while seconds is None or clock.monotonic() - start < seconds:
+            for line in Lines:
+                try:
+                    now = adapter.wait_lines(line, ~bus & line, timeout=WATCH_SLICE_S)
+                except XumerTimeout:
+                    continue
+                bus = now & ALL_LINES
+                stamp = round(clock.monotonic() - start, 3)
+                state = adapter.line_state()
+                out.emit(
+                    {"time_s": stamp, **_lines_obj(state)}, f"{stamp:9.3f} {_lines_text(state)}"
+                )
+    except KeyboardInterrupt:
+        pass
+
+
+def cmd_trace(args, backend, out, clock):
+    """xumer trace --sniff S / xumer sniff S."""
+    with Adapter.open(args.serial, backend=backend, timeout=args.timeout, clock=clock) as adapter:
+        with tqdm.tqdm(
+            unit="B", unit_scale=True, desc="sniff", file=sys.stderr, disable=args.no_progress
+        ) as meter:
+            trace = adapter.sniff(args.sniff, progress=meter)
+    summary = trace.summary()
+    if args.out is not None:
+        trace.save(args.out)
+        summary["out"] = str(args.out)
+    out.emit(summary, " ".join(f"{key}={value}" for key, value in summary.items()))
+    return OK if trace.end_name == "duration" else FAILED
+
+
+def cmd_verify(args, backend, out, clock):
+    """xumer verify --stage N."""
 
     def report(line):
         out.emit(line, f"{line['step']}: {line['result']} {json.dumps(line['values'])}")
 
-    stage = Stage0(
-        config, backend, clock, report=report, progress=not getattr(args, "no_progress", False)
-    )
+    progress = not args.no_progress
+    if args.stage == 0:
+        missing = [
+            flag
+            for flag, value in (
+                ("--v14-hex", args.v14_hex),
+                ("--v14-enter", args.v14_enter),
+                ("--v14-check", args.v14_check),
+            )
+            if value is None
+        ]
+        if missing:
+            raise ValueError(f"stage 0 needs {', '.join(missing)}")
+        config = Stage0Config(
+            hex=args.hex,
+            v14_hex=args.v14_hex,
+            v14_tools=args.v14_tool,
+            v14_enter=shlex.split(args.v14_enter),
+            v14_check=shlex.split(args.v14_check),
+            dfu_programmer=args.dfu_programmer,
+            artifacts=args.artifacts,
+            serial=args.serial,
+        )
+        stage = Stage0(config, backend, clock, report=report, progress=progress)
+    else:
+        config = Stage1Config(
+            hex=args.hex, artifacts=args.artifacts, serial=args.serial, no_reset=args.no_reset
+        )
+        stage = Stage1(config, backend, clock, report=report, progress=progress)
     passed = stage.run()
     path = stage.write(datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ"))
     out.emit({"record": str(path), "passed": passed}, f"record: {path}")
@@ -189,6 +327,10 @@ COMMANDS = {
     "caps": cmd_identify,
     "flash": cmd_flash,
     "reset": cmd_reset,
+    "selftest": cmd_selftest,
+    "lines": cmd_lines,
+    "trace": cmd_trace,
+    "sniff": cmd_trace,
     "verify": cmd_verify,
     "udev": cmd_udev,
 }
@@ -199,7 +341,7 @@ def default_record(args):
     if args.record is None and args.command == "verify":
         args.artifacts.mkdir(parents=True, exist_ok=True)
         stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
-        return args.artifacts / f"stage0-{stamp}.session.jsonl"
+        return args.artifacts / f"stage{args.stage}-{stamp}.session.jsonl"
     return args.record
 
 
@@ -221,6 +363,9 @@ def main(argv=None, *, backend=None, clock=None, stdout=None):
     except (XumerError, OSError) as err:
         out.emit({"error": str(err), "type": type(err).__name__}, f"xumer: {err}")
         return FAILED
+    except ValueError as err:
+        out.emit({"error": str(err), "type": "usage"}, f"xumer: {err}")
+        return USAGE
 
 
 def main_exit():
