@@ -10,8 +10,9 @@ import hashlib
 import re
 
 import numpy as np
+from vagrant_moses.roms import Rom
 
-from xumer.dos import Rom, sectors_per_track
+from xumer.dos import sectors_per_track
 
 PAD = 0xA0
 PRG = 0x82
@@ -119,11 +120,11 @@ def synthetic_rom(model, seed=0):
 
 
 def rom_entries(seed=0):
-    """A [drive_roms]-like mapping for the synthetic ROMs of every model."""
+    """A DRIVE_ROMS-like mapping for the synthetic ROMs of every model."""
     out = {}
     for model, spec in MODELS.items():
         digest = hashlib.sha256(synthetic_rom(model, seed).tobytes()).hexdigest()
-        out[f"dos{model}"] = Rom(spec.rom_size, MEMORY - spec.rom_size, digest, model)
+        out[f"dos{model}"] = Rom(f"fake{model}.bin", MEMORY - spec.rom_size, spec.rom_size, digest)
     return out
 
 
@@ -319,7 +320,7 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
             addr = cmd[3] | cmd[4] << 8
             count = cmd[5] if len(cmd) > 5 else 1
             self.reads += 1
-            self.reply = self.memory[addr : addr + count].tobytes()
+            self.reply = self.memory[addr : addr + count].tobytes() + b"\r"
             return
         if cmd.startswith(b"M-W") and len(cmd) >= 6:
             addr, count = cmd[3] | cmd[4] << 8, cmd[5]
@@ -359,8 +360,9 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         """Up to limit bytes from a channel as talker; (bytes, eoi), or None with nothing to say."""
         if sa == 15:
             if self.reply is not None:
-                data, self.reply = self.reply, None
-                return data[:limit], len(data) <= limit
+                data, rest = self.reply[:limit], self.reply[limit:]
+                self.reply = rest or None
+                return data, not rest
             if self.channels.get(15) is None:
                 self.channels[15] = {"data": self.status_text(), "pos": 0, "name": bytearray()}
             answer = self._channel_bytes(self.channels[15], limit)

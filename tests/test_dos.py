@@ -54,9 +54,9 @@ def test_unknown_rom_falls_back_to_the_status_text(clock, board):
         assert plain[0].sha256 is None and plain[0].model == "1571"
 
 
-def test_spec_drive_roms_end_at_the_top_of_memory():
+def test_vagrant_moses_drive_roms_end_at_the_top_of_memory():
     roms = doslib.drive_roms()
-    assert {name: rom.model for name, rom in roms.items()} == {
+    assert {name: doslib.rom_model(name) for name in roms} == {
         "dos1541": "1541",
         "dos1571": "1571",
         "dos1581": "1581",
@@ -65,13 +65,12 @@ def test_spec_drive_roms_end_at_the_top_of_memory():
         assert rom.base + rom.size == doslib.MEMORY_END and len(bytes.fromhex(rom.sha256)) == 32
 
 
-def test_model_comes_from_the_matched_rom_entry(clock, board):
-    entry = rom_entries()["dos1541"]
-    roms = {"custom": entry._replace(model="1541-II")}
+def test_model_comes_from_the_matched_rom_name(clock, board):
+    roms = {"dos1570": rom_entries()["dos1541"]}
     with opened(clock, board, roms) as adapter:
         found = adapter.dos.drives([10, 8])
-        assert [(i.rom, i.model) for i in found] == [("custom", "1541-II"), (None, "1571")]
-        assert adapter.dos.models == {10: "1541-II", 8: "1571"}
+        assert [(i.rom, i.model) for i in found] == [("dos1570", "1570"), (None, "1571")]
+        assert adapter.dos.models == {10: "1570", 8: "1571"}
 
 
 def test_status_parse():
@@ -243,3 +242,16 @@ def test_synthetic_disk_layout():
     assert first[:2] == bytes([0, 256 - 1])
     image = np.frombuffer(disk.image(), np.uint8)
     assert image.size == disk.model.total() * 256
+
+
+def test_memory_read_drains_the_trailing_return(clock, board):
+    with opened(clock, board) as adapter:
+        dos = adapter.dos
+        dos._send(8, b"M-R\xff\xbf\x01", 1.0)  # pylint: disable=protected-access
+        adapter.iec.talk(8, 15)
+        assert adapter.iec.read(1) == (bytes(board.iec.devices[8].memory[0xBFFF:0xC000]), False)
+        adapter.iec.untalk()
+        with pytest.raises(DriveError, match="unreadable status"):
+            dos.status(8)
+        assert dos.read_memory(8, 0xBF00, 300) == bytes(board.iec.devices[8].memory[0xBF00:0xC02C])
+        assert dos.status(8).code == 73
