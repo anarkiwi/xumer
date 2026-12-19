@@ -66,6 +66,12 @@ uint8_t xu_hw_xb_write(const uint8_t *buf, uint8_t n);
 uint8_t xu_hw_srq_read(uint8_t n, uint8_t clk2);
 uint8_t xu_hw_srq_write(const uint8_t *buf, uint8_t n, uint8_t clk2);
 
+/* The capture stream loop (docs/spec/transports.md#srq-capture-stream) from
+ * both IN banks free: returns its [stream.end] code with its state in s, or
+ * XU_FAST_MISS when no SYNC came (go retracted). */
+struct xu_stream;
+uint8_t xu_hw_srq_stream(struct xu_stream *s);
+
 #define XU_WAIT_EDGES 6
 #define XU_WAIT_NO_ACT 0xFF
 #define XU_WAIT_LIMIT_MAX XU_IECWAIT_LIMIT_MAX

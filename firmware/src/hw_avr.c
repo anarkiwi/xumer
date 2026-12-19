@@ -393,6 +393,22 @@ uint8_t xu_hw_srq_read(uint8_t n, uint8_t clk2) {
 #endif
 }
 
+uint8_t xu_hw_srq_stream(struct xu_stream *s) {
+#if XU_IMAGE_HAS_LINES
+  wdt_reset();
+  xu_hw_now();
+  Endpoint_SelectEndpoint(XU_USB_EP_IN);
+  uint8_t end = xu_srq_stream_loop(s);
+  Endpoint_SelectEndpoint(ENDPOINT_CONTROLEP);
+  outputs_now = 0;
+  wdt_reset();
+  return end;
+#else
+  (void)s;
+  return XU_FAST_MISS;
+#endif
+}
+
 uint8_t xu_hw_srq_write(const uint8_t *buf, uint8_t n, uint8_t clk2) {
 #if XU_IMAGE_HAS_LINES
   wdt_reset();

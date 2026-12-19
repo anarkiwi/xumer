@@ -545,6 +545,48 @@ def check_srq_write(section, code, points, consts, spec, report):
     )
 
 
+def detection_to(code, points, into, point, stops=()):
+    """Clocks from each byte's detection to point, on every path."""
+    loop = points["loop"]
+    inside = ending(paths(code, loop, {loop, points[point], *stops}), points[point])
+    return [i + c for i in into for c in inside]
+
+
+def check_stream(section, code, points, consts, spec, report):
+    """The capture stream: samples, framing check and next-fall polls from each detection."""
+    check_sync(section, code, points, consts, spec, report)
+    derived, budgets = spec["derived"]["srq"]["f8"], spec["budgets"]
+    loop, fall = points["loop"], points["fall"]
+    into = from_any(code, {points[d] for d, _ in DETECTS} | {fall}, set(points.values()), loop)
+    for j, value in enumerate(derived["sample_clocks"]):
+        report.exact(
+            section,
+            f"detection -> sample{j}",
+            value,
+            detection_to(code, points, into, f"sample{j}"),
+        )
+    frame = detection_to(code, points, into, "frame")
+    report.exact(
+        section, "detection -> framing check", derived["stream_frame_check_clocks"][0], frame
+    )
+    first = detection_to(code, points, into, "fall")
+    report.exact(
+        section, "detection -> first fall poll", derived["stream_first_fall_poll_max_clocks"], first
+    )
+    to_fall = paths(code, loop, {loop, fall})
+    kinds = sorted(
+        {(points["bank"] in t, points["unit"] in t) for end, _, t in to_fall if end == fall}
+    )
+    want = [(False, False), (False, True), (True, False)]
+    report.row(section, "plain, bank and unit paths to the fall poll", want, kinds, kinds == want)
+    period = [c for end, c, _ in paths(code, fall, {fall, loop}) if end == fall]
+    report.exact(section, "fall poll period", budgets["stream_fall_poll_clocks"], period)
+    loaded = loads_before(code, fall, "r24")[-1] | loads_before(code, fall, "r25")[-1] << 8
+    gap = budgets["stream_gap_us"] * CLOCKS_PER_MS // 1000
+    spent = loaded * budgets["stream_fall_poll_clocks"]
+    report.row(section, "fall polls x period", f"{gap} to +1 %", spent, gap <= spent <= gap * 1.01)
+
+
 # section: (adapter clocks per drive cycle, derived table, loop period, offsets)
 FAST = {
     "xb_read": (16, "xb", "send_period_clocks", xb_read_offsets),
@@ -553,6 +595,7 @@ FAST = {
     "srq_read_f8": (8,),
     "srq_write_f16": (16,),
     "srq_write_f8": (8,),
+    "srq_stream": (8,),
 }
 SRQ_READ_POINTS = SYNC_POINTS | {"loop", "bank", "next", "fall", *(f"sample{j}" for j in range(8))}
 SRQ_WRITE_POINTS = SYNC_POINTS | {"loop", "release", "assert", "end"}
@@ -566,6 +609,10 @@ RULES = {
     "srq_read_f8": (check_srq_read, SRQ_READ_POINTS),
     "srq_write_f16": (check_srq_write, SRQ_WRITE_POINTS),
     "srq_write_f8": (check_srq_write, SRQ_WRITE_POINTS),
+    "srq_stream": (
+        check_stream,
+        SYNC_POINTS | {"loop", "frame", "bank", "unit", "fall", *(f"sample{j}" for j in range(8))},
+    ),
     "xb_write": (
         check_transfer,
         SYNC_POINTS | {"loop", "change1", "change2", "change3", "change4", "release"},

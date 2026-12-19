@@ -4,6 +4,7 @@
 
 #include "bus.h"
 #include "engine.h"
+#include "fast.h"
 
 #define STEP_CLOCKS XU_CLOCKS_PER_US
 #define ATN XU_LINE(ATN)
@@ -509,4 +510,68 @@ void xu_hw_sniff(xu_sniff_t *s) {
   }
   put24(s->budget, budget);
   put24(s->duration, duration);
+}
+
+static uint8_t drive_end(uint8_t byte, uint8_t meta) {
+  return meta && (byte == XU_DRIVE_STREAM_DRIVE_END_0 ||
+                  byte == XU_DRIVE_STREAM_DRIVE_END_1 ||
+                  byte == XU_DRIVE_STREAM_DRIVE_END_2);
+}
+
+/* One stream byte into the units as the stream loop puts it, or its end. */
+static uint8_t stream_byte(xu_stream_t *s, uint64_t *bitmap, uint32_t *units,
+                           unsigned i) {
+  uint8_t byte = fake.drive.tx[i], meta = fake.drive.meta[i];
+  s->last = meta;
+  *bitmap = (*bitmap >> 1) | ((uint64_t)meta << (XU_STREAM_PAYLOAD_BYTES - 1));
+  xu_put32(s->meta, xu_get32(s->meta) + meta);
+  if (fake.drive.framing_at == i + 1) {
+    return XU_STREAM_END_FRAMING;
+  }
+  if (!*units) {
+    return XU_STREAM_END_TRUNCATED;
+  }
+  if (!xu_hw_in_free()) {
+    return XU_STREAM_END_OVERRUN;
+  }
+  xu_hw_in_put(&byte, 1);
+  if (++s->pos == XU_USB_BANK_BYTES) {
+    xu_hw_in_commit();
+  }
+  if (s->pos == XU_STREAM_PAYLOAD_BYTES) {
+    uint8_t trailer[XU_STREAM_BITMAP_BYTES + 2];
+    for (unsigned k = 0; k < XU_STREAM_BITMAP_BYTES; k++) {
+      trailer[k] = (uint8_t)(*bitmap >> (8 * k));
+    }
+    trailer[XU_STREAM_BITMAP_BYTES] = s->seq++;
+    trailer[XU_STREAM_BITMAP_BYTES + 1] = XU_STREAM_PAYLOAD_BYTES;
+    xu_hw_in_put(trailer, sizeof(trailer));
+    xu_hw_in_commit();
+    s->pos = 0;
+    --*units;
+  }
+  return drive_end(byte, meta) ? XU_STREAM_END_DONE : XU_FAST_MISS;
+}
+
+uint8_t xu_hw_srq_stream(struct xu_stream *s) {
+  if (!drive_sync()) {
+    return XU_FAST_MISS;
+  }
+  uint32_t units = get24(s->units);
+  uint64_t bitmap = 0;
+  uint8_t end = XU_STREAM_END_TIMEOUT;
+  memset(s->bitmap, 0, sizeof(s->bitmap));
+  memset(s->meta, 0, sizeof(s->meta));
+  s->seq = s->pos = s->last = 0;
+  for (unsigned i = 0; i < fake.drive.stream_n && end == XU_STREAM_END_TIMEOUT;
+       i++) {
+    uint8_t got = stream_byte(s, &bitmap, &units, i);
+    end = got == XU_FAST_MISS ? end : got;
+  }
+  for (unsigned k = 0; k < XU_STREAM_BITMAP_BYTES; k++) {
+    s->bitmap[k] = (uint8_t)(bitmap >> (8 * k));
+  }
+  put24(s->units, units);
+  drive_count(0);
+  return end;
 }
