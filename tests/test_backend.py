@@ -88,7 +88,7 @@ def test_transfers():
     handle.close()
     assert ("controlRead", (0xC0, 0xA0, 1, 0, 64, 500)) in calls
     assert ("controlWrite", (0x40, 0xAF, 0x4446, 0, b"", 1)) in calls
-    assert ("controlWrite", (0x02, 0x01, 0, 0x83, b"", 500)) in calls
+    assert ("clearHalt", (0x83,)) in calls
     assert ("bulkWrite", (0x04, b"abc", 1000)) in calls
     assert context.closed == 2
     backend.close()

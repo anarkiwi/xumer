@@ -10,7 +10,7 @@ import struct
 import numpy as np
 
 from xumer import hexfile
-from xumer.backend import Backend, DeviceInfo, Handle
+from xumer.backend import CLEAR_HALT, Backend, DeviceInfo, Handle
 from xumer.constants import (
     ALL_LINES,
     APP_MAX_BYTES,
@@ -166,6 +166,8 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         self.running = None
         self.waiting = None
         self.last = (0, 0, 0)
+        self.toggles = {EP_IN: 0, EP_OUT: 0}
+        self.host_toggles = {EP_IN: 0, EP_OUT: 0}
 
     @property
     def clock(self):
@@ -217,10 +219,15 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         self.release()
         return struct.pack("<HBBI", tag, op, int(running), count)
 
+    def clear_feature(self, endpoint):
+        """CLEAR_FEATURE(ENDPOINT_HALT): the device resets its data toggle."""
+        if endpoint not in self.toggles:
+            raise Stalled("no such endpoint")
+        self.toggles[endpoint] = 0
+        return 0
+
     def control_out(self, request_type, request, value, data):
-        """Vendor OUT requests and CLEAR_FEATURE."""
-        if request_type == 0x02 and request == 0x01:
-            return 0
+        """Vendor OUT requests."""
         if request_type != VENDOR_OUT or data:
             raise Stalled("stalled")
         if request == REQUESTS["enter_dfu"] and value == REQUESTS["dfu_magic"]:
@@ -238,11 +245,31 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         """A command header, or OUT data of the running command."""
         if endpoint != EP_OUT:
             raise Stalled("no such endpoint")
+        data = b"".join(
+            data[start : start + BANK_BYTES]
+            for start in range(0, len(data), BANK_BYTES)
+            if self._transfer_packet(EP_OUT)
+        )
         if self.running is not None and self.running.out_left:
             self._out_data(data)
         elif len(data) >= COMMAND.size:
             self._command(data)
         return len(data)
+
+    def _transfer_packet(self, endpoint):
+        """One packet's DATA0/DATA1 handshake; whether the receiver keeps it."""
+        kept = self.toggles[endpoint] == self.host_toggles[endpoint]
+        if endpoint == EP_IN or kept:
+            self.toggles[endpoint] ^= 1
+        if endpoint == EP_OUT or kept:
+            self.host_toggles[endpoint] ^= 1
+        return kept
+
+    def clear_halt(self, endpoint):
+        """The host stack's clear-halt: CLEAR_FEATURE and its own toggle reset."""
+        self.clear_feature(endpoint)
+        self.host_toggles[endpoint] = 0
+        return 0
 
     def _push(self, packet, due=None):
         self.queue.append((self.clock.now if due is None else due, bytes(packet)))
@@ -401,6 +428,8 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
                 self._wait_ended()
                 continue
             self.queue.pop(0)
+            if not self._transfer_packet(EP_IN):
+                continue
             out += packet
             if len(packet) < BANK_BYTES:
                 break
@@ -438,6 +467,13 @@ class FakeBootloader:
         self.upload = None
         self.start = False
         self.busy = 1 if "busy_once" in board.faults else 0
+
+    @staticmethod
+    def clear_feature(endpoint):
+        """The bootloader has no bulk endpoints."""
+        raise Stalled(f"no endpoint 0x{endpoint:02x}")
+
+    clear_halt = clear_feature
 
     def _fail(self, status):
         self.status = status
@@ -671,8 +707,11 @@ class FakeHandle(Handle):
         return bytes(self._live().control_in(request_type, request, value, length))
 
     def control_out(self, request_type, request, value, index, data, timeout):
-        del index, timeout
-        return self._live().control_out(request_type, request, value, bytes(data))
+        del timeout
+        device = self._live()
+        if (request_type, request, value) == CLEAR_HALT:
+            return device.clear_feature(index)
+        return device.control_out(request_type, request, value, bytes(data))
 
     def bulk_in(self, endpoint, length, timeout):
         return bytes(self._live().bulk_in(endpoint, length, timeout))
@@ -680,6 +719,10 @@ class FakeHandle(Handle):
     def bulk_out(self, endpoint, data, timeout):
         del timeout
         return self._live().bulk_out(endpoint, bytes(data))
+
+    def clear_halt(self, endpoint, timeout):
+        del timeout
+        return self._live().clear_halt(endpoint)
 
     def close(self):
         self.closed = True

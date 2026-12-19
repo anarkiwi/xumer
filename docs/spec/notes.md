@@ -354,3 +354,10 @@ ambiguity and the reading implemented; the specification side decides.
 70. **Selftest clock check.** The host times the arrival of each IN read
     that ends with a TIME record and fits device time against host time;
     the error is the fitted rate less 1, in ppm.
+71. **CLEAR_FEATURE after abort.** [usb.md#abort](usb.md#abort) says the
+    CLEAR_FEATURE resets the data toggles on both sides. The host's side is
+    the host controller's state, which a control transfer with the
+    CLEAR_FEATURE fields does not touch: only the host stack's clear-halt
+    call (libusb_clear_halt) sends the request and resets it. The host
+    uses that call. A raw transfer leaves the IN toggle wrong after an odd
+    number of IN packets, and the next status is lost.

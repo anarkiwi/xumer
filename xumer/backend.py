@@ -15,6 +15,7 @@ from xumer.errors import (
 CLEAR_FEATURE = 0x01
 ENDPOINT_HALT = 0
 RECIPIENT_ENDPOINT = 0x02
+CLEAR_HALT = (RECIPIENT_ENDPOINT, CLEAR_FEATURE, ENDPOINT_HALT)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -73,9 +74,13 @@ class Handle(abc.ABC):
     def close(self):
         """Close the handle."""
 
+    @abc.abstractmethod
     def clear_halt(self, endpoint, timeout):
-        """CLEAR_FEATURE(ENDPOINT_HALT) on an endpoint."""
-        self.control_out(RECIPIENT_ENDPOINT, CLEAR_FEATURE, ENDPOINT_HALT, endpoint, b"", timeout)
+        """CLEAR_FEATURE(ENDPOINT_HALT) through the host stack, which resets its own toggle.
+
+        A raw control transfer with the same fields resets only the device's
+        toggle, so the next packet with the old host toggle is lost.
+        """
 
 
 class Backend(abc.ABC):
@@ -154,6 +159,11 @@ class LibusbHandle(Handle):
 
     def bulk_out(self, endpoint, data, timeout):
         return self._call(self._handle.bulkWrite, endpoint, bytes(data), _ms(timeout))
+
+    def clear_halt(self, endpoint, timeout):
+        del timeout
+        self._call(self._handle.clearHalt, endpoint)
+        return 0
 
     def close(self):
         try:
