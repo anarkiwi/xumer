@@ -8,9 +8,10 @@ class XumerError(Exception):
 class XumerTimeout(XumerError, TimeoutError):
     """A transfer or command did not complete in time."""
 
-    def __init__(self, message="timeout", partial=b""):
+    def __init__(self, message="timeout", partial=b"", lines=None):
         super().__init__(message)
         self.partial = partial
+        self.lines = lines
 
 
 class NotSupported(XumerError):

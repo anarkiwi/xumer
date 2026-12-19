@@ -466,7 +466,10 @@ class Adapter:  # pylint: disable=too-many-public-methods
             return status
         what = f"op 0x{status.op:02x}: {status.name}"
         if status.code == Status.timeout:
-            raise XumerTimeout(what, partial=data)
+            if status.op == Op.bus_reset:
+                held = Lines(status.lines) & (Lines.CLK | Lines.DATA)
+                what = f"{what}: {line_names(held)} held"
+            raise XumerTimeout(what, partial=data, lines=Lines(status.lines))
         if status.code == Status.bus_busy:
             lines = status.lines
             text = UNPOWERED_TEXT if unpowered(lines) else f"lines {line_names(lines)}"

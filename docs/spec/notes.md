@@ -646,3 +646,41 @@ Raised while implementing fast_open, fast_close and XB.
 115. **Monitor transfer timeout.** Each monitor transfer has a command
      timeout of 2 s. That is above the drive's 1 s command window, so the
      drive's watchdog ends a stalled command first.
+116. **What "1 edge" in the 2.1 sniff means.** trace.md starts every trace
+     with an EDGE that holds the lines at the start. So `edges: 1` with
+     `first_lines: CLK|DATA` (stage 2 record 20261219T225359Z) means CLK
+     and DATA stayed held for the whole 10 s sniff: no drive released. It
+     is not a single wired-OR release. A single release shows as 2 edges.
+     Step 2.1 now passes when the first EDGE holds CLK or DATA and the last
+     holds neither, so that run still fails, now naming the held lines.
+     Device 10 was found hung after the runs, which agrees.
+117. **Reset timeout.** The host's USB timeout for `bus_reset` is hold +
+     settle + 1 s (`RESET_MARGIN_S`), so with the 30 s settle the firmware
+     reports first. "op 0x02: timeout" is the firmware's settle expiry; the
+     host's own timeout reads "no status in time". The status block's byte 7
+     already carries the lines at completion. The host now raises
+     `XumerTimeout` with `.lines` and names the CLK and DATA lines still
+     held ("op 0x02: timeout: DATA held"). No firmware change.
+118. **Memory-read on a 1541, and what 2.2 sends.** The assumption: stock
+     1541 DOS 2.6 and the JiffyDOS drives honour the M-R count byte up to
+     255 and answer as note 94 saw on the 1571 (the bytes, then CR with
+     EOI). A drive that ignores the count and answers fewer bytes only
+     slows `read_memory`, which advances by what it got. The host reads
+     each reply to EOI, at most count + 256 bytes, then sends UNTALK.
+     Two changes make 2.2 more conservative:
+     - `drives()` takes as ROM candidates only the model the 73 text names
+       (or the model found before). A 1541 with an unmatched ROM is now
+       read from 0xC000 only. Before, the 32 KiB candidates also read
+       0x8000-0xBFFF of the 1541, an area outside its ROM's documented
+       range.
+     - After any failed transfer on a talk or listen, the host sends UNTALK
+       or UNLISTEN (best effort), so no drive is left talking or listening.
+     Which command left device 10 hung is not known. The next hardware run
+     records the held lines at 2.1 and 2.3.
+119. **JiffyDOS detection.** A JiffyDOS drive switches protocol when the
+     host delays inside an ATN byte, before the last bit. The firmware
+     sends each bit with fixed delays and services USB by polling, so no
+     such gap is expected. The question for the spec: should timing.md
+     bound the longest gap between bits of an ATN byte, so a JiffyDOS
+     drive never takes the adapter for a JiffyDOS host?
+

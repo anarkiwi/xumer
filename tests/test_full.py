@@ -147,6 +147,11 @@ def test_reset_bus(clock, full):
         full.iec.powered = True
         result = adapter.reset_bus()
         assert result.settle_s == pytest.approx(1.2) and result.lines == Lines(0)
+        full.iec.held = Lines.CLK
+        start = clock.now
+        with pytest.raises(XumerTimeout, match="op 0x02: timeout: CLK held") as stuck:
+            adapter.reset_bus(settle=2.0)
+        assert stuck.value.lines == Lines.CLK and clock.now - start >= 2.1
         full.iec.held = Lines.RESET
         with pytest.raises(BusBusy, match="lines") as caught:
             adapter.reset_bus()
