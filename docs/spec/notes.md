@@ -618,3 +618,31 @@ Raised while implementing fast_open, fast_close and XB.
      0x40, 0x44 and 0x48 "done", "no_index_or_timeout" and "atn". The host
      API has no early stop (ceasing to drain IN); a client that needs one
      limits the stream's length, which ends it truncated.
+112. **Which clock program is which.** The manifest gives both 1571 clock
+     programs purpose `clock` and the same `clock` list, and no field says
+     which speed each one selects. The tool takes clock2_1571.bin for 2 MHz
+     and clock1_1571.bin for 1 MHz from the file names.
+113. **Stage 3 transfer and stream choices.** verification.md does not say
+     these, so the tool makes these choices:
+     - Blocks go to 0xC000, as W then R. The first R block is confirmed
+       against a memory-read of the same range after the session.
+     - "Every length 1-4096 once" runs each length once at an offset of
+       7 × length mod 64 from 0xC000: R for odd lengths (compared with
+       that block) and W for even ones.
+     - Rates are bytes over the whole R or W command times, against
+       0.8 × the drive-bound rate at the monitor's clock.
+     - The 1571 stream reads track 18, side 0. DOS places the head there
+       with read_sector(18, 0), and the stream must decode every sector of
+       the track, each equal to read_sector.
+     - The prep always waits 0.5 s for the motor.
+     - The 1581 list reads 10 IDs, with tmo = 20.
+     - Step 3.5 stops draining for 0.1 s after the first 4096-byte
+       transfer of a five-revolution 1571 stream (or a 1581 ID stream).
+       With no second adapter, its ATN hold is recorded as not observed.
+114. **"Not run".** A step with no drive code model behind it on FakeAdapter
+     is recorded as `not run` (MonitorHub answers `not_supported` for a
+     drive it does not model). Firmware never answers `not_supported` to
+     an advertised transport, so on hardware the result does not occur.
+115. **Monitor transfer timeout.** Each monitor transfer has a command
+     timeout of 2 s. That is above the drive's 1 s command window, so the
+     drive's watchdog ends a stalled command first.

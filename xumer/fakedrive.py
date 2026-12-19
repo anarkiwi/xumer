@@ -263,6 +263,8 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         self.write_protected = write_protected
         self.channels = {}
         self.executed = []
+        self.on_execute = None
+        self.track = self.model.header[0]
         self.commands = []
         self.reads = 0
         self.status = (73, self.model.power_on, 0, 0)
@@ -364,6 +366,8 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         if cmd.startswith(b"M-E") and len(cmd) >= 5:
             self.executed.append(cmd[3] | cmd[4] << 8)
             self.set_status(0)
+            if self.on_execute is not None:
+                self.on_execute(self, self.executed[-1])
             return
         match = BLOCK_READ.match(cmd)
         if match:
@@ -382,6 +386,7 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
 
     def _block_read(self, sa, _drive, track, sector):
         data = self.disk.sector(track, sector)
+        self.track = track
         if data is None:
             self.set_status(66, track, sector)
             return
