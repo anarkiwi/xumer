@@ -115,7 +115,8 @@ Run on the user's adapter with xumer main 839a6fe.
 | 0.5 restore rehearsal | passed | v14 restored with dfu-programmer and seen by its own tool, then back to minimal |
 | 0.6 guarded boot | passed | run as root in a privileged container with the port-disable method: port held 25 s gave 03eb:2ff0; held 10 s (control) gave 1209:0001 |
 
-The guard requirement is met by 0.6; 0.6b was not needed.
+The guard requirement is met by 0.6; 0.6b was not needed. Rerun with
+`xumer verify --stage 0` for build a86c787 (main e0a3d4e): 0.1-0.6 passed.
 
 ### Stage 1: identify, selftest, lines (full image)
 
@@ -137,6 +138,30 @@ which does not fail the stage; stage 2 runs them unconditionally.
 | 1.6 sniff idle | 10 s sniff: TIME records continuous, no EDGE unless a drive boots, END duration |
 | 1.7 abort | abort during a lines_wait with a long timeout, waiting for a value the bus does not show at the start (from a lines read), returns state 1 within 25 ms; the next echo succeeds |
 | 1.8 reboot and boot-loop | reboot re-enumerates with the same build id; the boot-loop counter is not advanced |
+
+### Stage 1 results
+
+Run with `xumer verify --stage 1`, build a86c787 (main e0a3d4e), no drive
+connected.
+
+| Step | Result | Observed |
+|---|---|---|
+| 1.0 stage 0 record | passed | same build id |
+| 1.1 flash full image | passed | 9152 bytes; caps dfu_entry, echo, bus_reset, raw, trace_sniff, release_time |
+| 1.1a outputs released | passed | outputs byte 0 at all six points |
+| 1.2 DFU round trip × 3 | passed | |
+| 1.3 selftest | passed | echo at 385 sizes; bus unpowered: stuck lines and loopback skipped |
+| 1.4 lines | passed | all five lines read asserted (no pull-ups), outputs 0 |
+| 1.5 loopback | skipped | bus unpowered: no pull-ups |
+| 1.6 sniff idle | passed | 10 s, TIME records continuous, END duration |
+| 1.7 abort | passed | |
+| 1.8 reboot and boot-loop | passed | WDRF in both reset causes |
+
+Found on hardware and fixed before this run: dfu-programmer `start` and
+the v14 bootloader entry exit 1 when they work
+([hardware](hardware.md#restore-to-the-previous-firmware)); a raw
+CLEAR_FEATURE does not reset the host's data toggle (notes item 71); fwupd
+briefly claims a new DFU interface ([usb](usb.md#claiming-after-enumeration)).
 
 ### Stage 2: IEC with drives
 
