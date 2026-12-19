@@ -146,3 +146,9 @@ If xumer does not enumerate at all, the guarded boot brings up 03eb:2ff0
 within `enumeration_guard_ms` (20 s) after power-up, and the last three
 commands apply. dfu-programmer is deliberately independent of xumer's own
 DFU code, so a fault in xumer cannot block a restore.
+
+dfu-programmer 0.6.1's `start` exits 1, with no message, even when the
+application starts: the device leaves the bus before the request
+completes. Its exit status is therefore not a result. `start` passes when
+the expected application enumerates within `app_wait_ms`; `erase` and
+`flash` keep their exit status as their result.
