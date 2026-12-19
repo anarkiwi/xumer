@@ -296,3 +296,17 @@ def test_stage2_fails_when_clean_sectors_differ(clock, board, full_hex, tmp_path
     assert not stage.run()
     assert lines[-1]["step"] == "2.12 read_d64"
     assert "error-free sectors differ: [[1, 1]]" in lines[-1]["values"]["error"]
+
+
+def test_stage2_header_padded_with_spaces(clock, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board = odd_board(clock)
+    disk = board.iec.devices[8].disk
+    disk.name = b"\x14\x14XUMER"
+    header = bytearray(disk.sector(18, 0))
+    header[0x90:0xA0] = disk.name.ljust(16, b" ")
+    disk.sectors[(18, 0)] = bytes(header)
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path, drives=[8])
+    assert stage.run(), lines[-1]
+    found = next(line for line in lines if line["step"] == "2.5 sector")["values"]["8"]
+    assert found["name"] == found["listing_name"] == disk.name.hex()
