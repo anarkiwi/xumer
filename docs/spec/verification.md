@@ -173,7 +173,7 @@ when the bus reads unpowered.
 | Step | Pass when |
 |---|---|
 | 2.1 bus reset | `xumer reset` settles within 30 s; a sniff started just after a no-settle reset shows each drive's boot releases |
-| 2.2 drives | `drives()` finds every drive; each ROM SHA-256 matches a `DRIVE_ROMS` entry |
+| 2.2 drives | `drives()` finds every drive and gives each a model, from a `[drive_roms]` match or else its 73 text. A ROM with no match is recorded with its SHA-256 (not a failure); no model at all is |
 | 2.3 status | after reset, each status is the drive's 73 power-up message |
 | 2.4 directory and file | directory parses; `read_file` of the first PRG returns blocks × 254 ± 254 bytes; a second read is identical |
 | 2.5 sector | `read_sector(18, 0)` matches the directory's header name and id |

@@ -76,8 +76,10 @@ client recovers its drive (re-upload, or bus_reset).
 ## Guarantees
 
 1. After any status, abort reply, timeout or watchdog reset, every adapter
-   output is released, except lines_set assertions. Those end at abort,
-   reboot, enter_dfu or a watchdog reset.
+   output is released, except lines_set assertions and the IEC role after
+   a successful iec op ([iec](iec.md#held-lines-between-commands)). Those
+   end at the next command that does not continue them, abort, reboot,
+   enter_dfu or a watchdog reset; an error status releases the IEC role.
 2. The next command after any error works without a USB reset, provided
    the host completed the abort sequence when it used abort.
 3. The adapter never retries a bus transaction or a transfer by itself. A
