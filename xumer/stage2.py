@@ -29,6 +29,7 @@ POWER_ON = 73
 RTS = b"\x60"
 HEADER_SECTORS = {"1581": ((40, 0), 0x04, 0x16)}
 HEADER_DEFAULT = ((18, 0), 0x90, 0xA2)
+HEADER_PAD = b"\xa0 "
 IO_PROBE = {"1541": 0x1800, "1571": 0x1800, "1581": 0x4000, None: 0x1800}
 REFUSED_COMMANDS = (
     b"N0:XUMER,X1",
@@ -240,9 +241,9 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
                 data = self.adapter.dos.read_sector(info.device, track, sector)
             except DriveError as err:
                 raise StepFailed(f"device {info.device}: {track}/{sector}: {err}") from err
-            name = data[name_at : name_at + 16].rstrip(b"\xa0")
+            name = data[name_at : name_at + 16].rstrip(HEADER_PAD)
             disk_id = data[id_at : id_at + 2]
-            header = listing.header.rstrip(b"\xa0")
+            header = listing.header.rstrip(HEADER_PAD)
             values[str(info.device)] = {
                 "sector": [track, sector],
                 "name": name.hex(),
