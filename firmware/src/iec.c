@@ -238,8 +238,8 @@ void xu_line_start(xu_engine_t *e) {
   if (xu_iec_op(op)) {
     keep = xu_role_lines(e->role);
   } else {
+    keep = op == XU_OPS_LINES_SET && e->role == XU_ROLE_NONE ? e->outputs : 0;
     e->role = XU_ROLE_NONE;
-    keep = op == XU_OPS_LINES_SET ? e->outputs : 0;
   }
   uint8_t dropped = (uint8_t)(e->outputs & ~keep);
   xu_engine_outputs(e, keep);

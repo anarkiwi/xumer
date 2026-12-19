@@ -4,7 +4,7 @@ import pytest
 
 from tests.helpers import drive_board, full_board
 from xumer.adapter import Adapter
-from xumer.constants import Caps, Op
+from xumer.constants import Caps, Lines, Op
 from xumer.errors import (
     BusBusy,
     DeviceNotPresent,
@@ -179,3 +179,22 @@ def test_fake_checks_iec_parameters(clock):
         assert status.name == "not_supported"
         _, status = adapter.command(Op.iec_unlisten, flags=0x80, in_len=8)
         assert status.name == "bad_request"
+
+
+def test_held_role_ends_at_the_next_non_iec_command(clock):
+    board = drive_board(clock)
+    with Adapter.open(backend=FakeBackend(clock, [board]), clock=clock, raw=True) as adapter:
+        adapter.set_lines(assert_=Lines.ATN)
+        adapter.iec.listen(8, 15)
+        assert adapter.line_state().outputs == Lines.CLK
+        adapter.echo(b"x")
+        assert adapter.line_state().outputs == Lines(0)
+        adapter.iec.talk(8, 15)
+        assert adapter.line_state().outputs == Lines.DATA
+        assert adapter.set_lines(assert_=Lines.CLK) == Lines.CLK
+        adapter.set_lines(release=Lines.CLK)
+        adapter.iec.listen(8, 15)
+        board.iec.devices.clear()
+        with pytest.raises(DeviceNotPresent):
+            adapter.iec.listen(9, 15)
+        assert adapter.line_state().outputs == Lines(0)

@@ -8,11 +8,10 @@ memory commands at the transaction level (docs/spec/notes.md).
 import dataclasses
 import hashlib
 import re
-import typing
 
 import numpy as np
 
-from xumer.dos import sectors_per_track
+from xumer.dos import Rom, sectors_per_track
 
 PAD = 0xA0
 PRG = 0x82
@@ -41,15 +40,6 @@ STATUS_TEXT = {
     66: "ILLEGAL TRACK OR SECTOR",
 }
 BLOCK_READ = re.compile(rb"^(?:U1|UA|B-R)[: ]*(\d+)[ ,]+(\d+)[ ,]+(\d+)[ ,]+(\d+)")
-
-
-class Rom(typing.NamedTuple):
-    """A drive ROM entry: the fields Dos uses from vagrant_moses.roms.Rom."""
-
-    filename: str
-    base: int
-    size: int
-    sha256: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -129,11 +119,11 @@ def synthetic_rom(model, seed=0):
 
 
 def rom_entries(seed=0):
-    """A DRIVE_ROMS-like mapping for the synthetic ROMs of every model."""
+    """A [drive_roms]-like mapping for the synthetic ROMs of every model."""
     out = {}
     for model, spec in MODELS.items():
         digest = hashlib.sha256(synthetic_rom(model, seed).tobytes()).hexdigest()
-        out[f"dos{model}"] = Rom(f"fake{model}.bin", MEMORY - spec.rom_size, spec.rom_size, digest)
+        out[f"dos{model}"] = Rom(spec.rom_size, MEMORY - spec.rom_size, digest, model)
     return out
 
 

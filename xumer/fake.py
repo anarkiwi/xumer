@@ -381,7 +381,9 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         params = header[COMMAND.size : COMMAND.size + plen]
         code = self.verdict(header)
         keep = code == Status.ok and op in IEC_OPS
-        if code != Status.ok or (op != Op.lines_set and not keep):
+        if keep:
+            self.outputs = Lines(role_outputs(self.role))
+        elif code != Status.ok or op != Op.lines_set or self.role is not None:
             self.release()
         self.running = Running(op, tag, code, in_len, out_len, timeout_ms / 1000, 0, flags, params)
         self.last = (tag, op, 0)

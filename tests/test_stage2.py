@@ -1,5 +1,7 @@
 """Stage 2 against fake drives: the full checklist, its refusals, and record and replay."""
 
+import dataclasses
+import hashlib
 import io
 import json
 
@@ -9,7 +11,7 @@ from tests.helpers import BUILD_A, BUILD_B, drive_board, full_data, write_hex
 from xumer import cli
 from xumer.constants import Lines
 from xumer.fake import FakeBackend
-from xumer.fakedrive import rom_entries
+from xumer.fakedrive import FakeDrive, rom_entries, synthetic_rom
 from xumer.session import RecordingBackend, ReplayBackend
 from xumer.stage2 import Stage2, Stage2Config
 from xumer.verify import passed_stage1
@@ -119,6 +121,27 @@ def test_stage2_names_missing_drives_and_wrong_build(clock, board, full_hex, tmp
     stage, lines = make(clock, FakeBackend(clock, [board]), other, tmp_path)
     assert not stage.run()
     assert "build id" in lines[-1]["values"]["error"]
+
+
+def test_stage2_records_unmatched_roms_and_fails_without_a_model(clock, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board = drive_board(clock, {8: "1541"})
+    board.iec.edges = [(0.2, Lines.CLK | Lines.DATA), (1.5, Lines(0))]
+    board.iec.devices[8] = FakeDrive("1541", seed=7)
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path, drives=[8])
+    stage.run()
+    found = next(line for line in lines if line["step"] == "2.2 drives")
+    assert found["result"] == "pass"
+    assert found["values"]["8"] == {
+        "rom": None,
+        "sha256": hashlib.sha256(synthetic_rom("1541", 7).tobytes()).hexdigest(),
+        "model": "1541",
+    }
+    drive = board.iec.devices[8]
+    drive.model = dataclasses.replace(drive.model, power_on="OTHER DOS")
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path, drives=[8])
+    assert not stage.run()
+    assert lines[-1]["step"] == "2.2 drives" and "no model [8]" in lines[-1]["values"]["error"]
 
 
 def test_stage2_skips_d64_without_a_1541_or_1571(clock, full_hex, tmp_path):

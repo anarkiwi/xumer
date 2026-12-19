@@ -5,11 +5,13 @@ import dataclasses
 import hashlib
 import re
 import struct
+import typing
 
 import numpy as np
 
 from xumer import safety
 from xumer.constants import HOST
+from xumer.spec import SPEC
 from xumer.errors import DeviceNotPresent, DriveError, NotSupported, SafetyRefused
 
 COMMAND_CHANNEL = 15
@@ -41,11 +43,22 @@ RAM_END = {"1541": 0x0800, "1571": 0x0800, "1581": 0x2000}
 WRITE_PROTECT = {"1541": (0x1C00, 4), "1571": (0x1C00, 4), "1581": (0x4001, 6)}
 
 
-def drive_roms():
-    """vagrant_moses's DRIVE_ROMS: name to Rom(filename, base, size, sha256, url)."""
-    from vagrant_moses.roms import DRIVE_ROMS  # pylint: disable=import-outside-toplevel
+class Rom(typing.NamedTuple):
+    """A known drive ROM: the top size bytes ending at 0xFFFF and the model it identifies."""
 
-    return DRIVE_ROMS
+    size: int
+    base: int
+    sha256: str
+    model: str
+
+
+def drive_roms():
+    """The [drive_roms] digests of the spec: name to Rom."""
+    return {
+        name: Rom(entry["size"], entry["base"], entry["sha256"], entry["model"])
+        for name, entry in SPEC["drive_roms"].items()
+        if isinstance(entry, dict)
+    }
 
 
 def sectors_per_track(track):
@@ -306,13 +319,14 @@ class Dos:
             raise DriveError(26, "WRITE PROTECT ON")
 
     def _identify(self, dev, progress, timeout):
+        """(matched ROM name or None, SHA-256 by candidate size)."""
         last = self.read_memory(dev, MEMORY_END - PAGE, PAGE, timeout=timeout)
         self.pages[dev] = last
         key = (dev, hashlib.sha256(last).hexdigest())
         if key in self._cache:
             return self._cache[key]
-        data, found = last, (None, None)
-        for name, rom in sorted(self._roms().items(), key=lambda item: item[1].size):
+        data, name, digests = last, None, {}
+        for candidate, rom in sorted(self._roms().items(), key=lambda item: item[1].size):
             if rom.size > len(data):
                 more = rom.size - len(data)
                 data = (
@@ -321,13 +335,23 @@ class Dos:
                     )
                     + data
                 )
-            digest = hashlib.sha256(data[-rom.size :]).hexdigest()
-            if digest == rom.sha256:
-                found = (name, digest)
+            digests[rom.size] = hashlib.sha256(data[-rom.size :]).hexdigest()
+            if digests[rom.size] == rom.sha256:
+                name = candidate
                 break
-            found = (None, digest)
-        self._cache[key] = found
-        return found
+        self._cache[key] = (name, digests)
+        return self._cache[key]
+
+    def _model(self, rom, status, digests):
+        """(model, SHA-256): the matched entry's, else the 73 text's at that model's ROM size."""
+        roms = self._roms()
+        if rom is not None:
+            return roms[rom].model, roms[rom].sha256
+        match = MODEL.search(status.text)
+        model = match.group(1) if match else None
+        sizes = [entry.size for entry in roms.values() if entry.model == model]
+        size = sizes[0] if sizes and sizes[0] in digests else max(digests, default=None)
+        return model, digests.get(size)
 
     def drives(self, devices=range(8, 31), *, hash_rom=True, progress=None, timeout=None):
         """Present devices, each with its status, ROM name, SHA-256 and model."""
@@ -337,12 +361,8 @@ class Dos:
                 status = self.status(dev, timeout=timeout)
             except DeviceNotPresent:
                 continue
-            rom, digest = self._identify(dev, progress, timeout) if hash_rom else (None, None)
-            if rom is not None:
-                model = rom.removeprefix("dos")
-            else:
-                match = MODEL.search(status.text)
-                model = match.group(1) if match else None
+            rom, digests = self._identify(dev, progress, timeout) if hash_rom else (None, {})
+            model, digest = self._model(rom, status, digests)
             if model is not None:
                 self.models[dev] = model
             found.append(DriveInfo(dev, status, rom, digest, model))

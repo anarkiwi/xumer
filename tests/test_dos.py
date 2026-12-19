@@ -47,9 +47,31 @@ def test_unknown_rom_falls_back_to_the_status_text(clock, board):
     with opened(clock, board, other) as adapter:
         found = adapter.dos.drives([10, 9])
         assert [(i.rom, i.model) for i in found] == [(None, "1541"), (None, "1581")]
-        assert found[0].sha256 is not None
+        assert found[0].sha256 == hashlib.sha256(synthetic_rom("1541").tobytes()).hexdigest()
+        top = board.iec.devices[9].memory[-16384:].tobytes()
+        assert found[1].sha256 == hashlib.sha256(top).hexdigest()
         plain = adapter.dos.drives([8], hash_rom=False)
         assert plain[0].sha256 is None and plain[0].model == "1571"
+
+
+def test_spec_drive_roms_end_at_the_top_of_memory():
+    roms = doslib.drive_roms()
+    assert {name: rom.model for name, rom in roms.items()} == {
+        "dos1541": "1541",
+        "dos1571": "1571",
+        "dos1581": "1581",
+    }
+    for rom in roms.values():
+        assert rom.base + rom.size == doslib.MEMORY_END and len(bytes.fromhex(rom.sha256)) == 32
+
+
+def test_model_comes_from_the_matched_rom_entry(clock, board):
+    entry = rom_entries()["dos1541"]
+    roms = {"custom": entry._replace(model="1541-II")}
+    with opened(clock, board, roms) as adapter:
+        found = adapter.dos.drives([10, 8])
+        assert [(i.rom, i.model) for i in found] == [("custom", "1541-II"), (None, "1571")]
+        assert adapter.dos.models == {10: "1541-II", 8: "1571"}
 
 
 def test_status_parse():

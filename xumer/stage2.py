@@ -150,19 +150,19 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         return {"settle_s": result.settle_s, "sniff": summary}
 
     def find_drives(self):
-        """2.2: drives() finds every drive; each ROM matches DRIVE_ROMS."""
+        """2.2: drives() finds every drive and gives each a model; unmatched ROMs are recorded."""
         devices = self.config.drives or list(DRIVE_RANGE)
         meter, update = self._meter("drive ROMs")
         with meter:
             self.found = self.adapter.dos.drives(devices, progress=update)
         missing = sorted(set(self.config.drives or []) - set(self.devices()))
-        unknown = [info.device for info in self.found if info.rom is None]
+        unknown = [info.device for info in self.found if info.model is None]
         values = {
             str(info.device): {"rom": info.rom, "sha256": info.sha256, "model": info.model}
             for info in self.found
         }
         if not self.found or missing or unknown:
-            raise StepFailed(f"missing {missing}, unmatched ROM {unknown}: {values}")
+            raise StepFailed(f"missing {missing}, no model {unknown}: {values}")
         return values
 
     def power_on_status(self):

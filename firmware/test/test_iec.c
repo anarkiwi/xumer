@@ -344,7 +344,40 @@ static void test_line_ops(void) {
   CHECK_EQ(fake.outputs, CLK);
 }
 
+static void test_role_release(void) {
+  uint8_t clk_only[2] = {CLK, CLK};
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  iec(XU_OPS_IEC_LISTEN, DEV, 2);
+  CHECK_EQ(engine.role, XU_ROLE_TALKER);
+  CHECK_EQ(fake.outputs, CLK);
+  /* a non-IEC command releases the role */
+  command(XU_OPS_ECHO, 0, 0, 0, 0, 0, 100);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(engine.role, XU_ROLE_NONE);
+  CHECK_EQ(fake.outputs, 0);
+  iec(XU_OPS_IEC_TALK, DEV, 15);
+  CHECK_EQ(engine.role, XU_ROLE_LISTENER);
+  CHECK_EQ(fake.outputs, DATA);
+  /* lines_set does not inherit the listener's DATA outside its mask */
+  command(XU_OPS_LINES_SET, 0, clk_only, 2, 0, 0, 100);
+  CHECK(run(POLLS));
+  CHECK_EQ(engine.role, XU_ROLE_NONE);
+  CHECK_EQ(fake.outputs, CLK);
+  /* an error status from an IEC op releases the role it took */
+  fake_device(DEV, 0, 0);
+  iec(XU_OPS_IEC_LISTEN, DEV, 2);
+  CHECK_EQ(engine.role, XU_ROLE_TALKER);
+  fake.dev.no_frame_ack = 1;
+  send(XU_OPS_IEC_WRITE, 0, 0, 0, (const uint8_t *)"AB", 2);
+  CHECK_EQ(op_status(), XU_STATUS_FRAME);
+  CHECK_EQ(engine.role, XU_ROLE_NONE);
+  CHECK_EQ(fake.outputs, 0);
+}
+
 void test_iec(void) {
+  test_role_release();
   test_line_ops();
   test_listen_write();
   test_write_without_eoi();

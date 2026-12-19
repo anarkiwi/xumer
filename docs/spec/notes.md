@@ -370,6 +370,10 @@ ambiguity and the reading implemented; the specification side decides.
     (listener) asserted after a successful iec op, and only the next iec op
     continues from it. Any other command, any error, abort, reboot and a
     watchdog reset release it.
+    **Resolved: confirmed.** The IEC role is held only between iec ops;
+    lines_set starts from released outputs too
+    ([iec](iec.md#held-lines-between-commands), guarantee 1 in
+    [errors](errors.md#guarantees)).
 73. **Traced commands with OUT data.** usb.md refuses a command with both
     out_len and in_len (echo aside). A traced iec_write, iec_open or
     iec_atn needs both: the data out and the records in. The firmware
@@ -400,18 +404,31 @@ ambiguity and the reading implemented; the specification side decides.
     traces synthesized from the [iec] values and typical drive timing. The
     line-level vagrant-moses bus is left for when its drive models are
     available here.
+    **Resolved: transaction level.** Line-level drive models are
+    registered by clients from their side
+    ([host-api](host-api.md#fakeadapter)).
 80. **vagrant-moses licence.** cleanroom.md lists vagrant-moses as
     Apache-2.0. Its 0.38.1 wheel's metadata says `License-Expression:
     GPL-2.0-or-later` (it bundles libresidfp). xumer imports only
     `vagrant_moses.roms.DRIVE_ROMS`, lazily. Which licence applies to the
     dependency needs a decision.
+    **Resolved: no dependency.** The ROM digests are facts in
+    `[drive_roms]` of `spec/xumer.toml`, generated into `xumer/spec.py`
+    ([host-api](host-api.md#dos-helpers), [cleanroom](../cleanroom.md)).
 81. **1541-II.** verification.md expects a 1541-II on device 10, but
     `DRIVE_ROMS` has no 1541-II ROM (only dos1541, dos1571, dos1581). A
     1541-II whose ROM differs fails step 2.2. Its model then comes from the
     73 status text.
-82. **Model without a ROM match.** `drives()` takes the model from the ROM
-    name when the hash matches, otherwise from "1541", "1571" or "1581" in
+    **Resolved: an unmatched ROM is not a failure.** Its SHA-256 is
+    recorded and its model comes from the 73 text; only a drive with no
+    model fails 2.2 ([verification](verification.md#stage-2-iec-with-drives),
+    [host-api](host-api.md#dos-helpers)).
+82. **Model without a ROM match.** `drives()` takes the model from the
+    matched `[drive_roms]` entry, otherwise from "1541", "1571" or "1581" in
     the status text, otherwise None (the I/O rules then use the union).
+    Without a match, the recorded SHA-256 is of the top bytes at the size
+    of that model's `[drive_roms]` entry, or at the largest size read when
+    the model has none.
 83. **1581 header sector.** Step 2.5 says `read_sector(18, 0)`. On a 1581
     the header is track 40 sector 0 (name at 0x04, id at 0x16), so the
     stage reads that there.
