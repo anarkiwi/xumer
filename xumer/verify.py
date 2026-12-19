@@ -299,8 +299,15 @@ class Stage0(Stage):
         """0.2: the v14 tools put the adapter into the bootloader within 30 s."""
         values = {"to_v14": self.to_v14()}
         start = self.clock.monotonic()
-        values["enter"] = self.external(self.config.v14_enter)
-        self.flasher().wait_for(is_bootloader, DFU_WAIT_S, "bootloader (03eb:2ff0)")
+        entered = self.launch(self.config.v14_enter)
+        values["enter_exit"] = entered.returncode
+        values["enter"] = entered.stdout[-200:]
+        try:
+            self.flasher().wait_for(is_bootloader, DFU_WAIT_S, "bootloader (03eb:2ff0)")
+        except XumerTimeout as err:
+            raise StepFailed(
+                f"{' '.join(self.config.v14_enter)} (exit {entered.returncode}): {err}"
+            ) from err
         values["bootloader_s"] = round(self.clock.monotonic() - start, 3)
         return values
 

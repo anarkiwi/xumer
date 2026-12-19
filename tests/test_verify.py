@@ -27,6 +27,8 @@ class Bench:
         self.fail = set()
         self.start_exit = 0
         self.start_mode = "upstream"
+        self.enter_exit = 0
+        self.enter_mode = "bootloader"
 
     def run(self, argv, **kwargs):
         assert kwargs["timeout"] > 0
@@ -39,7 +41,9 @@ class Bench:
         if name in self.fail:
             code = 1
         elif name == "v14-enter":
-            board.switch("bootloader", 2.0)
+            code = self.enter_exit
+            if self.enter_mode is not None:
+                board.switch(self.enter_mode, 2.0)
         elif name == "v14-check":
             code = 0 if board.present() is not None and board.present().pid == 0x0504 else 1
         elif name == "erase":
@@ -160,7 +164,7 @@ def test_from_minimal_restores_v14_first(bench, board, hex_b, tmp_path):
     "setup,step,message",
     [
         (lambda b: b.tool.unlink(), "0.1 inventory", "missing"),
-        (lambda b: b.fail.add("v14-enter"), "0.2 enter DFU from v14", "exited 1"),
+        (lambda b: b.fail.add("v14-enter"), "0.2 enter DFU from v14", "(exit 1): no bootloader"),
         (lambda b: b.board.faults.add("corrupt_write"), "0.3 flash minimal", "differs"),
         (lambda b: b.board.faults.add("no_enter"), "0.4 round trip 1", "bootloader"),
         (lambda b: b.fail.add("v14-check"), "0.5 restore rehearsal", "exited 1"),
@@ -285,18 +289,26 @@ def test_start_exit_status_is_not_the_result(bench, board, hex_b, tmp_path):
     assert to_v14["v14_enumerated_s"] == pytest.approx(1.5, abs=0.2)
 
 
-@pytest.mark.parametrize("start_exit", [0, 1])
-def test_start_fails_when_v14_never_enumerates(bench, board, hex_b, tmp_path, start_exit):
-    board.flash[:] = hexfile.load(hex_b).data
-    board.switch("app", 0)
-    bench.start_exit = start_exit
-    bench.start_mode = None
+@pytest.mark.parametrize("exit_code", [0, 1])
+@pytest.mark.parametrize(
+    "command,from_app,message",
+    [
+        ("start", True, "dfu-programmer start (exit {}): no v14 (16d0:0504) within 10 s"),
+        ("enter", False, "v14-enter (exit {}): no bootloader (03eb:2ff0) within 30 s"),
+    ],
+)
+def test_bus_leaving_command_fails_without_its_device(
+    bench, board, hex_b, tmp_path, exit_code, command, from_app, message
+):  # pylint: disable=too-many-arguments
+    if from_app:
+        board.flash[:] = hexfile.load(hex_b).data
+        board.switch("app", 0)
+    setattr(bench, f"{command}_exit", exit_code)
+    setattr(bench, f"{command}_mode", None)
     st = stage(bench, hex_b, tmp_path, round_trips=1)
     assert not st.run()
     assert st.lines[-1]["step"] == "0.2 enter DFU from v14"
-    error = st.lines[-1]["values"]["error"]
-    assert f"dfu-programmer start (exit {start_exit})" in error
-    assert "no v14 (16d0:0504) within 10 s" in error
+    assert message.format(exit_code) in st.lines[-1]["values"]["error"]
 
 
 def test_erase_and_flash_keep_their_exit_status(bench, board, hex_b, tmp_path):
@@ -308,3 +320,19 @@ def test_erase_and_flash_keep_their_exit_status(bench, board, hex_b, tmp_path):
     assert (
         "flash" in st.lines[-1]["values"]["error"] and "exited 1" in st.lines[-1]["values"]["error"]
     )
+
+
+def test_enter_exit_status_is_not_the_result(bench, hex_b, tmp_path):
+    bench.enter_exit = 1
+    st = stage(bench, hex_b, tmp_path, round_trips=1)
+    assert st.run()
+    entered = st.lines[1]["values"]
+    assert entered["enter_exit"] == 1
+    assert entered["bootloader_s"] == pytest.approx(2.0, abs=0.2)
+
+
+def test_v14_check_keeps_its_exit_status(bench, hex_b, tmp_path):
+    bench.fail.add("v14-check")
+    st = stage(bench, hex_b, tmp_path, round_trips=1)
+    assert not st.run()
+    assert "v14-check exited 1" in st.lines[-1]["values"]["error"]
