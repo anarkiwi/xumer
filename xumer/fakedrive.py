@@ -40,6 +40,7 @@ STATUS_TEXT = {
     62: "FILE NOT FOUND",
     66: "ILLEGAL TRACK OR SECTOR",
 }
+ENTRY_TEXT = 28
 BLOCK_READ = re.compile(rb"^(?:U1|UA|B-R)[: ]*(\d+)[ ,]+(\d+)[ ,]+(\d+)[ ,]+(\d+)")
 
 
@@ -128,10 +129,29 @@ def rom_entries(seed=0):
     return out
 
 
-def padded(text, length=16):
-    """PETSCII bytes padded with 0xA0."""
-    raw = text.encode("ascii")[:length]
+def raw_name(name):
+    """A file or disk name as bytes: str is ASCII, bytes are kept."""
+    return name.encode("ascii") if isinstance(name, str) else bytes(name)
+
+
+def padded(name, length=16):
+    """Name bytes padded with 0xA0, as the directory stores them."""
+    raw = raw_name(name)[:length]
     return raw + bytes([PAD] * (length - len(raw)))
+
+
+def dos_name(name):
+    """The name DOS matches on: the stored bytes before the first 0xA0."""
+    return padded(name).split(bytes([PAD]))[0]
+
+
+def listed_field(name):
+    """The 16-byte name field and closing column a listing shows for a stored name."""
+    stored = padded(name)
+    end = stored.find(bytes([PAD]))
+    if end < 0:
+        return stored, b'"'
+    return stored[:end] + b'"' + stored[end + 1 :], b" "
 
 
 @dataclasses.dataclass
@@ -209,15 +229,22 @@ def basic_line(link, number, text):
     return link.to_bytes(2, "little") + number.to_bytes(2, "little") + text + b"\x00"
 
 
+def entry_text(blocks, name, kind=b"PRG", closed=True, locked=False):
+    """The 28 text bytes of a 32-byte entry line, 0x00 included."""
+    lead = b" " * (3 if blocks < 10 else 2 if blocks < 100 else 1)
+    field, closing = listed_field(name)
+    text = lead + b'"' + field + closing + (b" " if closed else b"*") + kind
+    text += b"<" if locked else b" "
+    return text.ljust(ENTRY_TEXT - 1, b" ")
+
+
 def directory_listing(disk):
     """The `$` program: header line, one line per file, blocks free."""
-    lines = [
-        basic_line(0x0101, 0, b'\x12"' + padded(disk.name) + b'" ' + disk.disk_id.encode() + b" 2A")
-    ]
+    name = raw_name(disk.name)[:16].ljust(16, b" ")
+    lines = [basic_line(0x0101, 0, b'\x12"' + name + b'" ' + disk.disk_id.encode() + b" 2A")]
     for file_name, body in disk.files.items():
         blocks = -(-len(body) // CHAIN_DATA)
-        quoted = b'"' + file_name.encode("ascii") + b'"'
-        lines.append(basic_line(0x0101, blocks, b" " + quoted.ljust(18) + b"PRG"))
+        lines.append(basic_line(0x0101, blocks, entry_text(blocks, file_name)))
     lines.append(basic_line(0x0101, disk.blocks_free(), b"BLOCKS FREE."))
     return LOAD_ADDRESS.to_bytes(2, "little") + b"".join(lines) + b"\x00\x00"
 
@@ -304,8 +331,8 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
             self.channels[sa] = {"data": bytes(SECTOR_BYTES), "pos": 0, "name": bytearray()}
             self.set_status(0)
             return
-        base = name.split(b",")[0].lstrip(b"0:").decode("ascii", "replace")
-        body = self.disk.files.get(base)
+        base = name.split(b",")[0].removeprefix(b"0:")
+        body = next((data for key, data in self.disk.files.items() if dos_name(key) == base), None)
         if body is None:
             self.channels.pop(sa, None)
             self.set_status(62)

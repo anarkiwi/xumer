@@ -99,26 +99,81 @@ def test_directory_and_files(clock, board):
             adapter.dos.read_file(10, "NOPE")
 
 
-def test_directory_parser_flags():
-    def line(number, text):
-        return b"\x01\x01" + number.to_bytes(2, "little") + text + b"\x00"
+def listing_line(number, text):
+    return b"\x01\x01" + number.to_bytes(2, "little") + text + b"\x00"
 
-    program = (
-        b"\x01\x08"
-        + line(0, b'\x12"NAME" ID 2A')
-        + line(5, b' "OPEN"  *SEQ ')
-        + line(2, b' "LOCK"   PRG<')
-        + line(100, b"BLOCKS FREE.")
+
+def entry_line(number, lead, field, closing=b'"', splat=b" ", kind=b"PRG", lock=b" "):
+    text = b" " * lead + b'"' + field + closing + splat + kind + lock
+    return listing_line(number, text.ljust(27, b" "))
+
+
+def trick_listing():
+    """A listing with every trick host-api.md#directory-listing names."""
+    return (
+        b"\x01\x04"
+        + listing_line(0, b'\x12"TRICKS          " T1 2A')
+        + entry_line(3, 3, b'BOOT!"BY SOMEONE', closing=b" ")
+        + entry_line(0, 3, b"\x14" * 16)
+        + entry_line(0, 3, b'\x14BLOCKS FREE.\x00\x00"', closing=b" ")
+        + entry_line(12, 2, b'OPEN"           ', closing=b" ", splat=b"*", kind=b"SEQ")
+        + entry_line(1234, 1, b'LOCK""\x00         ', closing=b" ", kind=b"USR", lock=b"<")
+        + listing_line(321, b"BLOCKS FREE.             ")
         + b"\x00\x00"
     )
-    listing = doslib.parse_directory(program)
-    assert [(e.name, e.type, e.closed, e.locked) for e in listing.entries] == [
-        (b"OPEN", "SEQ", False, False),
-        (b"LOCK", "PRG", True, True),
+
+
+def test_directory_parser_uses_the_fixed_layout():
+    listing = doslib.parse_directory(trick_listing())
+    assert listing.header == b"TRICKS" and listing.id == b"T1"
+    assert [(e.blocks, e.name, e.type, e.closed, e.locked) for e in listing.entries] == [
+        (3, b"BOOT!", "PRG", True, False),
+        (0, b"\x14" * 16, "PRG", True, False),
+        (0, b"\x14BLOCKS FREE.\x00\x00", "PRG", True, False),
+        (12, b"OPEN", "SEQ", False, False),
+        (1234, b"LOCK", "USR", True, True),
     ]
-    assert listing.blocks_free == 100
-    with pytest.raises(DriveError):
-        doslib.parse_directory(b"\x01\x08\x00\x00")
+    assert listing.entries[0].field == b'BOOT!"BY SOMEONE'
+    assert listing.blocks_free == 321
+
+
+@pytest.mark.parametrize(
+    "program, message",
+    [
+        (b"\x01\x08\x00\x00", "no directory header"),
+        (trick_listing()[:34], "no closing line"),
+        (trick_listing()[:50], "cut short"),
+    ],
+)
+def test_directory_parser_rejects(program, message):
+    with pytest.raises(DriveError, match=message):
+        doslib.parse_directory(program)
+
+
+TRICK_FILES = (
+    (b"BOOT!\xa0BY SOMEONE", 700),
+    (b"\x14" * 16, 1),
+    (b"\x14BLOCKS FREE.\x00\x00", 1),
+    (b"DATA", 30000),
+)
+
+
+def test_trick_disk_lists_and_reads_the_first_prg(clock):
+    disk = synthetic_disk("1571", files=TRICK_FILES)
+    board = drive_board(clock, {8: "1571"})
+    board.iec.devices[8] = FakeDrive("1571", disk=disk)
+    with opened(clock, board) as adapter:
+        listing = adapter.dos.directory(8)
+        assert [e.name for e in listing.entries] == [
+            b"BOOT!",
+            b"\x14" * 16,
+            b"\x14BLOCKS FREE.\x00\x00",
+            b"DATA",
+        ]
+        assert [e.blocks for e in listing.entries] == [3, 1, 1, 119]
+        assert listing.entries[0].field == b'BOOT!"BY SOMEONE'
+        assert listing.blocks_free == disk.blocks_free()
+        assert adapter.dos.read_file(8, listing.entries[0].name) == disk.files[TRICK_FILES[0][0]]
 
 
 def test_read_sector_and_errors(clock, board):

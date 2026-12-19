@@ -158,4 +158,5 @@ its source is not needed.
 | 2026-12-19 | `docs/cleanroom.md`, `docs/spec/*.md`, `spec/xumer.toml` | xumer main 697cb84 | `[drive_roms]`, model identification, the held IEC role; vagrant-moses removed |
 | 2026-12-19 | xumer's own stage 2 hardware recordings (`artifacts/hw/stage2/`: the stage 2 session, its record, an active trace of a status read) | build aa8ec62 | the absent-device `frame` and the M-R trailing CR (notes 93, 94) |
 | 2026-12-19 | vagrant-moses 0.39.0 wheel from PyPI: `vagrant_moses/roms.py` (`Rom`, `DRIVE_ROMS`) | 0.39.0 | drive ROM digests for `drives()` |
+| 2026-12-19 | `docs/spec/host-api.md#directory-listing` | xumer main c2b6ea0 | the fixed-layout directory parser |
 | 2026-12-19 | Commodore DOS public facts: error channel format, power-on 73 messages, `$`, `#`, U1, M-R, M-W, M-E, D64 layout and error-info codes, 1541/1571/1581 header and directory sectors | public | the DOS helpers and the fake drive |
