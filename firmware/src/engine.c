@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include "bus.h"
+#include "fast.h"
 #include "guards.h"
 #include "hw.h"
 #include "iec.h"
@@ -204,6 +205,8 @@ static void run(xu_engine_t *e, uint32_t now) {
   default:
     if (xu_line_op(e->cmd.op)) {
       xu_line_run(e, now);
+    } else if (xu_fast_op(e->cmd.op)) {
+      xu_fast_run(e, now);
     } else {
       finish(e, XU_STATUS_NOT_SUPPORTED);
     }
@@ -229,6 +232,7 @@ static void start(xu_engine_t *e, uint32_t now) {
   e->aux = 0;
   e->flags = 0;
   e->bank_fill = 0;
+  e->staged = 0;
   e->phase = PHASE_START;
   xu_hw_led(1);
   if (e->code == XU_STATUS_OK && xu_line_op(e->cmd.op)) {

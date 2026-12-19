@@ -58,6 +58,7 @@ WRAP_S = 65536 / CLOCK_HZ
 RELEASE_TIMEOUT_CLOCKS = 65536
 RECORD_BYTES = TRACE["record_bytes"]
 TRACE_IN_MIN = 3 * RECORD_BYTES
+FLAG_CLK2 = 1 << 0
 FLAG_EOI_LAST = 1 << 1
 FLAG_TRACE = 1 << 7
 SA_NONE = 0xFF
@@ -79,9 +80,25 @@ OPS = {
     Op.iec_write: (0, True, False, Caps.iec),
     Op.iec_read: (0, False, True, Caps.iec),
     Op.iec_atn: (1, True, False, Caps.iec),
+    Op.fast_open: (0, False, False, Caps.xb | Caps.srq),
+    Op.fast_close: (0, False, False, Caps.xb | Caps.srq),
+    Op.xb_read: (0, False, True, Caps.xb),
+    Op.xb_write: (0, True, False, Caps.xb),
+    Op.srq_read: (0, False, True, Caps.srq),
+    Op.srq_write: (0, True, False, Caps.srq),
+    Op.srq_stream: (0, False, True, Caps.stream),
 }
 IEC_OPS = {op for op, entry in OPS.items() if entry[3] == Caps.iec}
-TRACEABLE = IEC_OPS | {Op.bus_reset, Op.lines_set, Op.lines_wait, Op.release_time}
+FAST_OPS = {Op.fast_open, Op.fast_close}
+TRACEABLE = IEC_OPS | FAST_OPS | {Op.bus_reset, Op.lines_set, Op.lines_wait, Op.release_time}
+# A timed-transport capability stays set only when every op it serves has a model.
+MODEL_CAPS = {
+    Caps.xb: (*FAST_OPS, Op.xb_read, Op.xb_write),
+    Caps.srq: (*FAST_OPS, Op.srq_read, Op.srq_write),
+    Caps.stream: (Op.srq_stream,),
+}
+MODEL_OPS = {op for ops in MODEL_CAPS.values() for op in ops}
+STREAM = SPEC["stream"]
 
 
 class FakeClock:
@@ -130,6 +147,20 @@ class FakeIec:
         if outputs:
             lines |= self.crosstalk
         return lines
+
+
+@dataclasses.dataclass(frozen=True)
+class Outcome:
+    """A timed-transport model's status block fields and how long the op took.
+
+    count None: the IN bytes for reads, all OUT bytes when ok for writes.
+    """
+
+    code: Status = Status.ok
+    count: int | None = None
+    detail: int = 0
+    flags: int = 0
+    seconds: float = 0.0
 
 
 @dataclasses.dataclass
@@ -181,7 +212,7 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         block = bytearray(identify)
         block[59] = reset_cause
         self.identify_block = bytes(block)
-        self.caps = Caps(int.from_bytes(block[8:16], "little"))
+        self.image_caps = Caps(int.from_bytes(block[8:16], "little"))
         self.identified = False
         self.version_ok = False
         self.queue = []
@@ -193,6 +224,15 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         self.host_toggles = {EP_IN: 0, EP_OUT: 0}
         self.role = None
         self._bus = None
+
+    @property
+    def caps(self):
+        """The image's capabilities, less the timed transports without models."""
+        caps = self.image_caps
+        for cap, ops in MODEL_CAPS.items():
+            if not all(op in self.board.models for op in ops):
+                caps &= ~cap
+        return caps
 
     @property
     def bus(self):
@@ -226,7 +266,9 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
                 raise Stalled("identify stalled")
             self.identified = True
             self.version_ok = (value >> 8, value & 0xFF) == tuple(self.identify_block[4:6])
-            block = self.identify_block
+            block = bytearray(self.identify_block)
+            block[8:16] = int(self.caps).to_bytes(8, "little")
+            block = bytes(block)
             if "bad_magic" in faults:
                 block = b"NOPE" + block[4:]
             return block
@@ -328,6 +370,8 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
             if run.out_left == 0:
                 if run.code != Status.ok:
                     self._status(run.code)
+                elif run.op in MODEL_OPS:
+                    self._model()
                 else:
                     self._iec(run.params)
             return
@@ -374,6 +418,9 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
             return Status.not_supported
         if traced and (op not in TRACEABLE or not self.caps & Caps.trace_active):
             return Status.not_supported
+        clk2 = flags & FLAG_CLK2
+        if (op == Op.srq_stream and not clk2) or (op in (Op.xb_read, Op.xb_write) and clk2):
+            return Status.not_supported
         return Status.ok
 
     def _command(self, header):
@@ -397,6 +444,9 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
             return
         if flags & FLAG_TRACE:
             self._records(Synth(int(self.outputs), 0).finish(in_len // RECORD_BYTES)[0])
+        if op in MODEL_OPS:
+            self._model()
+            return
         getattr(self, f"_op_{Op(op).name}")(params)
 
     def _records(self, records, due=None):
@@ -445,6 +495,28 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
                 self._push(b"", due)
         self.last = (run.tag, run.op, result.count)
         self._status(result.code, count=result.count, flags=flags, due=due)
+
+    def _model(self):
+        """A timed-transport op served by its registered model."""
+        run = self.running
+        model = self.board.models[Op(run.op)]
+        in_data, outcome = model(Op(run.op), run.flags, bytes(run.out), run.in_len, self.bus)
+        outcome = outcome if isinstance(outcome, Outcome) else Outcome(Status(outcome))
+        due = self.clock.now + (
+            run.timeout_s if outcome.code == Status.timeout else outcome.seconds
+        )
+        in_data = b"" if run.flags & FLAG_TRACE else bytes(in_data)[: run.in_len]
+        if in_data:
+            for start in range(0, len(in_data), BANK_BYTES):
+                self._push(in_data[start : start + BANK_BYTES], due)
+            run.sent = len(in_data)
+            if run.sent % BANK_BYTES == 0 and run.sent < run.in_len:
+                self._push(b"", due)
+        count = outcome.count
+        if count is None:
+            count = len(in_data) if OPS[run.op][2] else len(run.out) * (outcome.code == Status.ok)
+        self.last = (run.tag, run.op, count)
+        self._status(outcome.code, count=count, detail=outcome.detail, flags=outcome.flags, due=due)
 
     def _op_lines_set(self, params):
         mask, value = params
@@ -562,6 +634,8 @@ def params_ok(op, params, in_len):
         return params[0] <= DEVICE_MAX and params[1] < 0x10
     if op == Op.iec_atn:
         return params[0] <= 2
+    if op == Op.srq_stream:
+        return in_len % STREAM["in_len_multiple"] == 0 and in_len >= STREAM["in_len_min"]
     return True
 
 
@@ -703,6 +777,7 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
         if image is not None:
             self.flash[:] = image.data
         self.faults = set()
+        self.models = {}
         self.dfu_delay = 1.0
         self.start_delay = 1.0
         self.reboot_delay = 1.0

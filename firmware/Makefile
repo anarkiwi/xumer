@@ -18,7 +18,7 @@ SNIFF_TABLE := 0x800100
 DATA_START := 0x800200
 
 PORTABLE := src/bus.c src/command.c src/control.c src/descriptors.c \
-	src/engine.c src/guards.c src/iec.c src/identify.c
+	src/engine.c src/fast.c src/guards.c src/iec.c src/identify.c
 AVR_SRC := $(PORTABLE) src/hw_avr.c src/main.c src/usb_poll.c
 LUFA_SRC := $(addprefix $(LUFA_PATH)/Drivers/USB/Core/, \
 	AVR8/Device_AVR8.c AVR8/Endpoint_AVR8.c AVR8/EndpointStream_AVR8.c \
@@ -38,7 +38,7 @@ FULL_LDFLAGS := -Wl,--section-start=.sniff_table=$(SNIFF_TABLE) \
 objs = $(patsubst src/%.c,$(BUILD)/$(1)/%.o,$(AVR_SRC)) \
 	$(patsubst $(LUFA_PATH)/%.c,$(BUILD)/$(1)/lufa/%.o,$(LUFA_SRC))
 MIN_OBJ := $(call objs,minimal)
-FULL_OBJ := $(call objs,full) $(BUILD)/full/timed.o
+FULL_OBJ := $(call objs,full) $(BUILD)/full/timed.o $(BUILD)/full/fast_timed.o
 HEADERS := $(BUILD)/buildinfo.h gen/xumer_spec.h $(wildcard src/*.h)
 
 .PHONY: all clean test portcheck
@@ -65,6 +65,10 @@ $(BUILD)/full/%.o: src/%.c $(HEADERS)
 	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_FULL $(WARN) -c $< -o $@
 
 $(BUILD)/full/timed.o: src/timed.S $(HEADERS)
+	@mkdir -p $(dir $@)
+	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_FULL -c $< -o $@
+
+$(BUILD)/full/fast_timed.o: src/fast.S $(HEADERS)
 	@mkdir -p $(dir $@)
 	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_FULL -c $< -o $@
 

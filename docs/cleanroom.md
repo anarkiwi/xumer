@@ -186,3 +186,5 @@ its source is not needed.
 | 2026-12-19 | xumer's own stage 2 recordings (`artifacts/hw/stage2/`: the 2.4 rerun session, `trace-dir8-1/2/3`) | build fbdcabe | the silent talker after a directory open (notes 96) |
 | 2026-12-19 | `docs/spec/verification.md` stage 2 (branch spec-stage2-odd-disks, ac0a57f) | ac0a57f | steps 2.4, 2.5 and 2.12 on odd and protected disks |
 | 2026-12-19 | Commodore DOS public facts: error channel format, power-on 73 messages, `$`, `#`, U1, M-R, M-W, M-E, D64 layout and error-info codes, 1541/1571/1581 header and directory sectors | public | the DOS helpers and the fake drive |
+| 2026-12-19 | `docs/spec/transports.md`, `docs/spec/timing.md`, `docs/spec/host-api.md` (transports, FakeAdapter), `spec/xumer.toml` `[budgets]`, `[drive.xb]`, `[derived.xb.f16]` | xumer main a1e3177 | fast_open, fast_close and XB: timed loops, cycle checker rules, host XB class, fake model (notes 101-105) |
+| 2026-12-19 | ATmega32U2 datasheet (doc 7799): instruction set summary, USB endpoint registers (UESTA0X NBUSYBK, UEINTX, UEDATX) | public | XB timed loops and bank readiness |

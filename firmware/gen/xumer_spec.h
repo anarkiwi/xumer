@@ -235,8 +235,34 @@
 #define XU_DRIVE_SOURCE_CHARS 'd', 'r', 'i', 'v', 'e', '/', 'm', 'o', 'n', 'i', 't', 'o', 'r', '.', 's', ',', ' ', 'd', 'r', 'i', 'v', 'e', '/', 'p', 'r', 'o', 't', 'o', '_', 'x', '.', 'i', 'n', 'c', ' ', '(', 'o', 'p', 'e', 'n', ',', ' ', 'c', 'l', 'o', 's', 'e', ',', ' ', 'g', 'o', ' ', 'a', 'n', 'd', ' ', 'S', 'Y', 'N', 'C', ' ', 's', 'h', 'a', 'r', 'e', 'd', ' ', 'w', 'i', 't', 'h', ' ', 'X', 'B', ')'
 #define XU_DRIVE_XB_OWNER "nybulah"
 #define XU_DRIVE_XB_OWNER_CHARS 'n', 'y', 'b', 'u', 'l', 'a', 'h'
+#define XU_DRIVE_XB_SEND_CYCLES_0 14
+#define XU_DRIVE_XB_SEND_CYCLES_1 26
+#define XU_DRIVE_XB_SEND_CYCLES_2 50
+#define XU_DRIVE_XB_SEND_CYCLES_3 62
+#define XU_DRIVE_XB_SEND_CYCLES_4 74
 #define XU_DRIVE_XB_SEND_PERIOD_CYCLES 67
+#define XU_DRIVE_XB_RECV_CYCLES_0 6
+#define XU_DRIVE_XB_RECV_CYCLES_1 12
+#define XU_DRIVE_XB_RECV_CYCLES_2 20
+#define XU_DRIVE_XB_RECV_CYCLES_3 30
+#define XU_DRIVE_XB_RECV_CYCLES_4 38
 #define XU_DRIVE_XB_RECV_PERIOD_CYCLES 52
+#define XU_DRIVE_XB_SEND_PAIRS_0_0 1
+#define XU_DRIVE_XB_SEND_PAIRS_0_1 3
+#define XU_DRIVE_XB_SEND_PAIRS_1_0 5
+#define XU_DRIVE_XB_SEND_PAIRS_1_1 7
+#define XU_DRIVE_XB_SEND_PAIRS_2_0 0
+#define XU_DRIVE_XB_SEND_PAIRS_2_1 2
+#define XU_DRIVE_XB_SEND_PAIRS_3_0 4
+#define XU_DRIVE_XB_SEND_PAIRS_3_1 6
+#define XU_DRIVE_XB_RECV_PAIRS_0_0 5
+#define XU_DRIVE_XB_RECV_PAIRS_0_1 7
+#define XU_DRIVE_XB_RECV_PAIRS_1_0 4
+#define XU_DRIVE_XB_RECV_PAIRS_1_1 6
+#define XU_DRIVE_XB_RECV_PAIRS_2_0 1
+#define XU_DRIVE_XB_RECV_PAIRS_2_1 3
+#define XU_DRIVE_XB_RECV_PAIRS_3_0 0
+#define XU_DRIVE_XB_RECV_PAIRS_3_1 2
 #define XU_DRIVE_XB_BURST_BYTES 64
 #define XU_DRIVE_XB_SOURCE "drive/proto_xb.inc, drive/burst.inc; nybulah/simx.py XB_SEND XB_RECV XB_*_PERIOD XB_*_PAIRS XB_BURST"
 #define XU_DRIVE_XB_SOURCE_CHARS 'd', 'r', 'i', 'v', 'e', '/', 'p', 'r', 'o', 't', 'o', '_', 'x', 'b', '.', 'i', 'n', 'c', ',', ' ', 'd', 'r', 'i', 'v', 'e', '/', 'b', 'u', 'r', 's', 't', '.', 'i', 'n', 'c', ';', ' ', 'n', 'y', 'b', 'u', 'l', 'a', 'h', '/', 's', 'i', 'm', 'x', '.', 'p', 'y', ' ', 'X', 'B', '_', 'S', 'E', 'N', 'D', ' ', 'X', 'B', '_', 'R', 'E', 'C', 'V', ' ', 'X', 'B', '_', '*', '_', 'P', 'E', 'R', 'I', 'O', 'D', ' ', 'X', 'B', '_', '*', '_', 'P', 'A', 'I', 'R', 'S', ' ', 'X', 'B', '_', 'B', 'U', 'R', 'S', 'T'
@@ -250,6 +276,8 @@
 #define XU_DRIVE_SRQ_SR_PERIOD_CYCLES 40
 #define XU_DRIVE_SRQ_RECV_LOOP_CYCLES 39
 #define XU_DRIVE_SRQ_RECV_EMPTY_POLLS 255
+#define XU_DRIVE_SRQ_META_CLK_SAMPLE_WINDOW_CYCLES_0 4
+#define XU_DRIVE_SRQ_META_CLK_SAMPLE_WINDOW_CYCLES_1 14
 #define XU_DRIVE_SRQ_SOURCE "drive/proto_srq.inc, drive/stream.s, drive/mfmstream.s; nybulah/simsrq.py SRQ_U SRQ_LAST SRQ_GMIN SRQ_GMAX CIA_FLAG_MAX SRQ_SEND SRQ_RLOOP"
 #define XU_DRIVE_SRQ_SOURCE_CHARS 'd', 'r', 'i', 'v', 'e', '/', 'p', 'r', 'o', 't', 'o', '_', 's', 'r', 'q', '.', 'i', 'n', 'c', ',', ' ', 'd', 'r', 'i', 'v', 'e', '/', 's', 't', 'r', 'e', 'a', 'm', '.', 's', ',', ' ', 'd', 'r', 'i', 'v', 'e', '/', 'm', 'f', 'm', 's', 't', 'r', 'e', 'a', 'm', '.', 's', ';', ' ', 'n', 'y', 'b', 'u', 'l', 'a', 'h', '/', 's', 'i', 'm', 's', 'r', 'q', '.', 'p', 'y', ' ', 'S', 'R', 'Q', '_', 'U', ' ', 'S', 'R', 'Q', '_', 'L', 'A', 'S', 'T', ' ', 'S', 'R', 'Q', '_', 'G', 'M', 'I', 'N', ' ', 'S', 'R', 'Q', '_', 'G', 'M', 'A', 'X', ' ', 'C', 'I', 'A', '_', 'F', 'L', 'A', 'G', '_', 'M', 'A', 'X', ' ', 'S', 'R', 'Q', '_', 'S', 'E', 'N', 'D', ' ', 'S', 'R', 'Q', '_', 'R', 'L', 'O', 'O', 'P'
 #define XU_DRIVE_STREAM_OWNER "nybulah"
@@ -257,6 +285,9 @@
 #define XU_DRIVE_STREAM_KEEPALIVE_BOUND_US 20000
 #define XU_DRIVE_STREAM_META_START 4
 #define XU_DRIVE_STREAM_META_INDEX_1571 8
+#define XU_DRIVE_STREAM_DRIVE_END_0 64
+#define XU_DRIVE_STREAM_DRIVE_END_1 68
+#define XU_DRIVE_STREAM_DRIVE_END_2 72
 #define XU_DRIVE_STREAM_ATN_CHECK_BOUND "256 bytes at the slowest zone-0 cell and 285 rpm"
 #define XU_DRIVE_STREAM_ATN_CHECK_BOUND_CHARS '2', '5', '6', ' ', 'b', 'y', 't', 'e', 's', ' ', 'a', 't', ' ', 't', 'h', 'e', ' ', 's', 'l', 'o', 'w', 'e', 's', 't', ' ', 'z', 'o', 'n', 'e', '-', '0', ' ', 'c', 'e', 'l', 'l', ' ', 'a', 'n', 'd', ' ', '2', '8', '5', ' ', 'r', 'p', 'm'
 #define XU_DRIVE_STREAM_SOURCE "drive/stream.s M_START M_INDEX M_END END_NOINDEX END_ATN; drive/mfmstream.s ADAPTER_GAP_US M_END END_TIMEOUT END_ATN; nybulah/simsrq.py STREAM_*"
@@ -295,8 +326,26 @@
 #define XU_TRACE_SNIFF_DURATION_MAX_MS 600000
 #define XU_HOST_DEFAULTS_STREAM_INFLIGHT 8
 #define XU_HOST_DEFAULTS_STREAM_TRANSFER_BYTES 4096
+#define XU_DERIVED_XB_F16_SAMPLE_CLOCKS_0 325
+#define XU_DERIVED_XB_F16_SAMPLE_CLOCKS_1 613
+#define XU_DERIVED_XB_F16_SAMPLE_CLOCKS_2 901
+#define XU_DERIVED_XB_F16_SAMPLE_CLOCKS_3 1093
+#define XU_DERIVED_XB_F16_CHANGE_CLOCKS_0 2
+#define XU_DERIVED_XB_F16_CHANGE_CLOCKS_1 244
+#define XU_DERIVED_XB_F16_CHANGE_CLOCKS_2 388
+#define XU_DERIVED_XB_F16_CHANGE_CLOCKS_3 532
+#define XU_DERIVED_XB_F16_CHANGE_CLOCKS_4 804
+#define XU_DERIVED_XB_F16_CHANGE_CLOCKS_5 672
 #define XU_DERIVED_XB_F16_SEND_PERIOD_CLOCKS 1072
 #define XU_DERIVED_XB_F16_RECV_PERIOD_CLOCKS 832
+#define XU_DERIVED_SRQ_F16_SAMPLE_CLOCKS_0 37
+#define XU_DERIVED_SRQ_F16_SAMPLE_CLOCKS_1 101
+#define XU_DERIVED_SRQ_F16_SAMPLE_CLOCKS_2 165
+#define XU_DERIVED_SRQ_F16_SAMPLE_CLOCKS_3 229
+#define XU_DERIVED_SRQ_F16_SAMPLE_CLOCKS_4 293
+#define XU_DERIVED_SRQ_F16_SAMPLE_CLOCKS_5 357
+#define XU_DERIVED_SRQ_F16_SAMPLE_CLOCKS_6 421
+#define XU_DERIVED_SRQ_F16_SAMPLE_CLOCKS_7 485
 #define XU_DERIVED_SRQ_F16_NEXT_START_CLOCKS 541
 #define XU_DERIVED_SRQ_F16_NEXT_POLLS 137
 #define XU_DERIVED_SRQ_F16_SIGMA_CLOCKS 5
@@ -304,6 +353,14 @@
 #define XU_DERIVED_SRQ_F16_LOW_CLOCKS 33
 #define XU_DERIVED_SRQ_F16_BYTE_PERIOD_CLOCKS 664
 #define XU_DERIVED_SRQ_F16_FIRST_CLOCKS 2
+#define XU_DERIVED_SRQ_F8_SAMPLE_CLOCKS_0 21
+#define XU_DERIVED_SRQ_F8_SAMPLE_CLOCKS_1 53
+#define XU_DERIVED_SRQ_F8_SAMPLE_CLOCKS_2 85
+#define XU_DERIVED_SRQ_F8_SAMPLE_CLOCKS_3 117
+#define XU_DERIVED_SRQ_F8_SAMPLE_CLOCKS_4 149
+#define XU_DERIVED_SRQ_F8_SAMPLE_CLOCKS_5 181
+#define XU_DERIVED_SRQ_F8_SAMPLE_CLOCKS_6 213
+#define XU_DERIVED_SRQ_F8_SAMPLE_CLOCKS_7 245
 #define XU_DERIVED_SRQ_F8_NEXT_START_CLOCKS 273
 #define XU_DERIVED_SRQ_F8_NEXT_POLLS 69
 #define XU_DERIVED_SRQ_F8_SIGMA_CLOCKS 5
@@ -311,6 +368,8 @@
 #define XU_DERIVED_SRQ_F8_LOW_CLOCKS 21
 #define XU_DERIVED_SRQ_F8_BYTE_PERIOD_CLOCKS 400
 #define XU_DERIVED_SRQ_F8_FIRST_CLOCKS 2
+#define XU_DERIVED_SRQ_F8_STREAM_FRAME_CHECK_CLOCKS_0 256
+#define XU_DERIVED_SRQ_F8_STREAM_FRAME_CHECK_CLOCKS_1 306
 #define XU_DERIVED_SRQ_F8_STREAM_FIRST_FALL_POLL_MAX_CLOCKS 306
 #define XU_PINS_CLK_OUT_PORT 'D'
 #define XU_PINS_CLK_OUT_BIT 0

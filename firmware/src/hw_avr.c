@@ -9,6 +9,7 @@
 
 #include "bus.h"
 #include "engine.h"
+#include "fast.h"
 #include "guards.h"
 #include "hw.h"
 #include "hw_avr.h"
@@ -217,6 +218,30 @@ int16_t xu_hw_out_packet(uint8_t buf[XU_USB_BANK_BYTES]) {
   return n;
 }
 
+int16_t xu_hw_out_take(uint8_t *buf, uint8_t max) {
+  int16_t n = -1;
+  Endpoint_SelectEndpoint(XU_USB_EP_OUT);
+  if (Endpoint_IsOUTReceived()) {
+    uint16_t count = Endpoint_BytesInEndpoint();
+    n = (int16_t)(count > max ? max : count);
+    for (int16_t i = 0; i < n; i++) {
+      buf[i] = Endpoint_Read_8();
+    }
+    if (count == (uint16_t)n) {
+      Endpoint_ClearOUT();
+    }
+  }
+  Endpoint_SelectEndpoint(ENDPOINT_CONTROLEP);
+  return n;
+}
+
+uint8_t xu_hw_in_idle(void) {
+  Endpoint_SelectEndpoint(XU_USB_EP_IN);
+  uint8_t idle = (UESTA0X & ((1 << NBUSYBK1) | (1 << NBUSYBK0))) == 0;
+  Endpoint_SelectEndpoint(ENDPOINT_CONTROLEP);
+  return idle;
+}
+
 uint8_t xu_hw_in_free(void) {
   Endpoint_SelectEndpoint(XU_USB_EP_IN);
   uint8_t free = Endpoint_IsReadWriteAllowed();
@@ -315,5 +340,38 @@ void xu_hw_sniff(xu_sniff_t *s) {
   wdt_reset();
 #else
   s->end = XU_TRACE_END_DONE;
+#endif
+}
+
+/* A timed burst with the IN endpoint selected and the watchdog just reset;
+ * timer 1 keeps the coarse clock through it. */
+uint8_t xu_hw_xb_read(uint8_t n) {
+#if XU_IMAGE_HAS_LINES
+  wdt_reset();
+  xu_hw_now();
+  Endpoint_SelectEndpoint(XU_USB_EP_IN);
+  uint8_t ran = xu_xb_read_loop(n);
+  Endpoint_SelectEndpoint(ENDPOINT_CONTROLEP);
+  outputs_now = 0;
+  wdt_reset();
+  return ran;
+#else
+  (void)n;
+  return 0;
+#endif
+}
+
+uint8_t xu_hw_xb_write(const uint8_t *buf, uint8_t n) {
+#if XU_IMAGE_HAS_LINES
+  wdt_reset();
+  xu_hw_now();
+  uint8_t ran = xu_xb_write_loop(buf, n);
+  outputs_now = 0;
+  wdt_reset();
+  return ran;
+#else
+  (void)buf;
+  (void)n;
+  return 0;
 #endif
 }

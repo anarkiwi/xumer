@@ -40,7 +40,10 @@ def c_string(text):
 
 
 def c_macros(table, prefix=()):
-    """(name, value) for every integer and string scalar of a nested table."""
+    """(name, value) for every integer and string scalar of a nested table.
+
+    Lists of integers, flat or nested, give one macro per element, by index.
+    """
     out = []
     for key, value in table.items():
         path = prefix + (key,)
@@ -53,6 +56,8 @@ def c_macros(table, prefix=()):
         elif isinstance(value, str):
             out.append((c_name(path), c_string(value)))
             out.append((c_name(path) + "_CHARS", ", ".join(f"'{ch}'" for ch in value)))
+        elif isinstance(value, list) and all(isinstance(v, (int, list)) for v in value):
+            out += c_macros({str(i): item for i, item in enumerate(value)}, path)
     return out
 
 

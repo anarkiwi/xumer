@@ -346,13 +346,13 @@ static void test_sniff_codes(void) {
 }
 
 static void test_unsupported(void) {
-  uint8_t p[2] = {CLK, CLK};
+  uint8_t p[32] = {CLK, CLK};
   setup((uint32_t)XU_CAPS_MINIMAL_IMAGE_MASK);
   command(XU_OPS_LINES_SET, 0, p, 2, 0, 0, 100);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_NOT_SUPPORTED);
   CHECK_EQ(fake.outputs, 0);
-  setup(FULL);
+  setup(FULL & ~(uint32_t)XU_CAP(XB));
   command(XU_OPS_ECHO, 0x80, p, 0, 0, 0, 100);
   CHECK(run(10));
   CHECK_EQ(status()[3], XU_STATUS_NOT_SUPPORTED);

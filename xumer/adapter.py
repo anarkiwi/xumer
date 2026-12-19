@@ -372,6 +372,41 @@ class Adapter:  # pylint: disable=too-many-public-methods
             )
         return status
 
+    def receive_in(self, pending, in_len, *, chunk, progress=None):
+        """IN data up to in_len, chunk bytes per read, then the status.
+
+        Returns (data, status, arrivals), arrivals holding (time, bytes so far)
+        per read. A timeout aborts and raises XumerTimeout with the data so far.
+        """
+        chunks, arrivals, total = [], [], 0
+        try:
+            while total < in_len:
+                want = min(chunk, in_len - total)
+                data = self.handle.bulk_in(EP_IN, want, pending.deadline)
+                total += len(data)
+                chunks.append(data)
+                arrivals.append((self.clock.monotonic(), total))
+                if progress is not None:
+                    progress.update(len(data))
+                if len(data) < want:
+                    break
+            status = self.receive_status(pending)
+        except XumerTimeout as err:
+            self._timed_out(pending, b"".join(chunks), err)
+        return b"".join(chunks), status, arrivals
+
+    def send_out(self, pending, data, *, chunk, progress=None):
+        """OUT data, chunk bytes per write, then the status; a timeout aborts and raises."""
+        try:
+            for start in range(0, len(data), chunk):
+                part = data[start : start + chunk]
+                self.handle.bulk_out(EP_OUT, part, pending.deadline)
+                if progress is not None:
+                    progress.update(len(part))
+            return self.receive_status(pending)
+        except XumerTimeout as err:
+            return self._timed_out(pending, b"", err)
+
     def _timed_out(self, pending, data, err):
         self.abort()
         raise XumerTimeout(f"op 0x{pending.op:02x}: no status in time", partial=data) from err
@@ -556,20 +591,14 @@ class Adapter:  # pylint: disable=too-many-public-methods
             in_len=in_len,
             timeout=duration + SNIFF_MARGIN_S,
         )
-        chunks, arrivals, total = [], [], 0
-        try:
-            while total < in_len:
-                want = min(SNIFF_READ, in_len - total)
-                data = self.handle.bulk_in(EP_IN, want, pending.deadline)
-                total += len(data)
-                chunks.append(data)
-                arrivals.append((self.clock.monotonic(), total // TRACE["record_bytes"]))
-                if progress is not None:
-                    progress.update(len(data))
-                if len(data) < want:
-                    break
-            status = self.receive_status(pending)
-        except XumerTimeout as err:
-            self._timed_out(pending, b"".join(chunks), err)
-        data = b"".join(chunks)
-        return tracing.parse(data, arrivals, self.checked(status, data))
+        data, status, arrivals = self.receive_in(
+            pending, in_len, chunk=SNIFF_READ, progress=progress
+        )
+        records = [(at, total // TRACE["record_bytes"]) for at, total in arrivals]
+        return tracing.parse(data, records, self.checked(status, data))
+
+    def xb(self):
+        """The XB transport at 1 MHz (xumer.fast.XB); NotSupported without the xb capability."""
+        from xumer.fast import XB  # pylint: disable=import-outside-toplevel
+
+        return XB(self)

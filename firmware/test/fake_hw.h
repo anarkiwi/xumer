@@ -45,7 +45,33 @@ typedef struct {
   uint8_t deaf;
   uint8_t stall_bits;
   uint8_t silent_talker;
+  uint8_t fast;
 } fake_dev_t;
+
+/* The device's fast_open and fast_close side (docs/spec/transports.md). */
+enum {
+  FAKE_FAST_OFF,
+  FAKE_FAST_CLK,
+  FAKE_FAST_RELEASED,
+};
+
+#define FAKE_XB_BYTES 256
+#define FAKE_XB_BURSTS 16
+
+/* Drive code answering XB go with SYNC: misses slices see no SYNC first, and
+ * after stop_after bursts (0: never) it stops answering. */
+typedef struct {
+  uint8_t present;
+  uint8_t misses;
+  uint8_t stop_after;
+  uint8_t tx[FAKE_XB_BYTES];
+  unsigned tx_i;
+  uint8_t rx[FAKE_XB_BYTES];
+  unsigned n_rx;
+  uint8_t burst[FAKE_XB_BURSTS];
+  unsigned bursts;
+  unsigned slices;
+} fake_xb_t;
 
 typedef struct {
   uint8_t lines;
@@ -69,7 +95,9 @@ typedef struct {
   uint32_t fine;
   unsigned waits;
   uint8_t wait_lost;
+  uint8_t out_pos;
   fake_dev_t dev;
+  fake_xb_t xb;
 } fake_hw_t;
 
 extern fake_hw_t fake;
