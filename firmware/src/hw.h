@@ -59,6 +59,13 @@ void xu_hw_sniff(xu_sniff_t *s);
 uint8_t xu_hw_xb_read(uint8_t n);
 uint8_t xu_hw_xb_write(const uint8_t *buf, uint8_t n);
 
+/* One SRQ burst (docs/spec/transports.md#srq) on the 2 MHz schedule when
+ * clk2. A read returns the bytes read: 0 when no SYNC came (go retracted),
+ * fewer than n when a next byte did not come (sync_lost). A write returns 1
+ * when it ran, 0 when no SYNC came. */
+uint8_t xu_hw_srq_read(uint8_t n, uint8_t clk2);
+uint8_t xu_hw_srq_write(const uint8_t *buf, uint8_t n, uint8_t clk2);
+
 #define XU_WAIT_EDGES 6
 #define XU_WAIT_NO_ACT 0xFF
 #define XU_WAIT_LIMIT_MAX XU_IECWAIT_LIMIT_MAX

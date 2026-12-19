@@ -412,7 +412,7 @@ def check_sync(section, code, points, consts, spec, report):
     loaded = loads_before(code, points["retract"], "r24")[-1]
     report.exact(section, "grace polls loaded", grace, [loaded])
     head = max(c for _, c, _ in paths(code, points["enter"], {points["go"]}))
-    return head + (polls_loaded + grace) * poll + outer * 2 * poll
+    return head + (polls_loaded + grace) * poll + outer * 2
 
 
 def check_loop(section, code, points, period, report):
@@ -431,7 +431,7 @@ def check_loop(section, code, points, period, report):
 def check_transfer(section, code, points, consts, spec, report):
     """A burst section: the go and SYNC wait, offsets from detection, the byte loop period."""
     waited = check_sync(section, code, points, consts, spec, report)
-    f, table, period_key, offsets = FAST[section]
+    f, table, period_key, offsets = FAST[section][:4]
     derived = spec["derived"][table][f"f{f}"]
     polls = {points[d] for d, _ in DETECTS}
     loop = points["loop"]
@@ -461,17 +461,111 @@ def xb_write_offsets(derived):
     return out
 
 
+def limit_clocks(spec):
+    """The longest a timed section may take, in clocks."""
+    return spec["usb"]["timing"]["control_service_max_ms"] * CLOCKS_PER_MS
+
+
+def from_any(code, starts, stops, stop):
+    """Clocks of every path from any start to stop."""
+    return [c for start in starts for c in ending(paths(code, start, stops), stop)]
+
+
+def check_next_polls(section, code, points, polls, spec, report):
+    """The next-fall wait: poll period through both phases and the counted bound."""
+    nxt, fall = points["next"], points["fall"]
+    stops = {nxt, fall, points["loop"]}
+    period = [
+        c for start in (nxt, fall) for end, c, _ in paths(code, start, stops) if end in (nxt, fall)
+    ]
+    report.exact(section, "next-fall poll period", spec["budgets"]["srq_poll_clocks"], period)
+    loaded = loads_before(code, nxt, "r24")[-1]
+    report.exact(section, "next-fall counter loads polls + 1", polls + 1, [loaded])
+
+
+def check_srq_read(section, code, points, consts, spec, report):
+    """An SRQ read burst: samples and next-fall polls from each byte's detection."""
+    waited = check_sync(section, code, points, consts, spec, report)
+    derived = spec["derived"]["srq"][f"f{FAST[section][0]}"]
+    polls = {points[d] for d, _ in DETECTS}
+    loop, nxt, fall = points["loop"], points["next"], points["fall"]
+    into = from_any(code, polls | {fall}, polls | {fall, nxt, loop}, loop)
+    for j, value in enumerate(derived["sample_clocks"]):
+        stop = points[f"sample{j}"]
+        inside = ending(paths(code, loop, {loop, stop}), stop)
+        report.exact(
+            section, f"detection -> sample{j}", value, [i + c for i in into for c in inside]
+        )
+    to_next = paths(code, loop, {loop, nxt, fall})
+    first = [i + c for i in into for c in ending(to_next, nxt)]
+    report.exact(section, "detection -> first next-fall poll", derived["next_start_clocks"], first)
+    check_next_polls(section, code, points, derived["next_polls"], spec, report)
+    banked = sorted({points["bank"] in trail for end, _, trail in to_next if end == nxt})
+    report.row(section, "bank hand-off on one byte path", [False, True], banked, banked == [0, 1])
+    byte = max(ending(to_next, nxt)) + derived["next_polls"] * spec["budgets"]["srq_poll_clocks"]
+    out = max(c for end, c, _ in paths(code, loop, {loop, nxt}) if end is None)
+    burst = spec["budgets"]["burst_bytes"]
+    longest = waited + max(into) + (burst - 1) * (byte + max(into)) + out
+    report.row(
+        section, "longest path", f"<= {limit_clocks(spec)}", longest, longest <= limit_clocks(spec)
+    )
+
+
+def check_srq_write(section, code, points, consts, spec, report):
+    """An SRQ write burst: SRQ low time, bit and byte periods, DATA release."""
+    waited = check_sync(section, code, points, consts, spec, report)
+    derived = spec["derived"]["srq"][f"f{FAST[section][0]}"]
+    report.exact(
+        section,
+        "first SRQ assertion is found",
+        derived["first_clocks"],
+        [spec["budgets"]["found_clocks"]],
+    )
+    loop = points["loop"]
+    asserts = {points[f] for _, f in DETECTS} | {points["assert"]}
+    into = from_any(code, asserts, {loop}, loop)
+    rows = (
+        ("SRQ assertion -> release", "release", derived["low_clocks"]),
+        ("bit period", "assert", derived["bit_clocks"]),
+        ("last SRQ assertion -> DATA release", "end", derived["bit_clocks"]),
+    )
+    for name, point, value in rows:
+        inside = ending(paths(code, loop, {loop, points[point]}), points[point])
+        report.exact(section, name, value, [i + c for i in into for c in inside])
+    bits = [
+        i + c
+        for i in into
+        for c in ending(paths(code, loop, {loop, points["assert"]}), points["assert"])
+    ]
+    report.exact(section, "byte period", derived["byte_period_clocks"], [8 * b for b in bits])
+    burst = spec["budgets"]["burst_bytes"]
+    longest = waited + max(into) + 8 * burst * max(bits)
+    report.row(
+        section, "longest path", f"<= {limit_clocks(spec)}", longest, longest <= limit_clocks(spec)
+    )
+
+
 # section: (adapter clocks per drive cycle, derived table, loop period, offsets)
 FAST = {
     "xb_read": (16, "xb", "send_period_clocks", xb_read_offsets),
     "xb_write": (16, "xb", "recv_period_clocks", xb_write_offsets),
+    "srq_read_f16": (16,),
+    "srq_read_f8": (8,),
+    "srq_write_f16": (16,),
+    "srq_write_f8": (8,),
 }
+SRQ_READ_POINTS = SYNC_POINTS | {"loop", "bank", "next", "fall", *(f"sample{j}" for j in range(8))}
+SRQ_WRITE_POINTS = SYNC_POINTS | {"loop", "release", "assert", "end"}
 
 RULES = {
     "xb_read": (
         check_transfer,
         SYNC_POINTS | {"loop", "bank", "sample0", "sample1", "sample2", "sample3"},
     ),
+    "srq_read_f16": (check_srq_read, SRQ_READ_POINTS),
+    "srq_read_f8": (check_srq_read, SRQ_READ_POINTS),
+    "srq_write_f16": (check_srq_write, SRQ_WRITE_POINTS),
+    "srq_write_f8": (check_srq_write, SRQ_WRITE_POINTS),
     "xb_write": (
         check_transfer,
         SYNC_POINTS | {"loop", "change1", "change2", "change3", "change4", "release"},

@@ -320,3 +320,42 @@ def test_cyclecheck_counted_wait():
     assert cyclecheck.successors(code[0x102], code) == [(0x106, 767)]
     other = cyclecheck.parse_disassembly(text.replace("ldi\tr24", "ldi\tr25"))
     assert cyclecheck.counted_wait(other[0x102], other) is None
+
+
+SRQ = (DATA / "timed_srq.dis").read_text()
+SRQ_NM = (DATA / "timed_srq.nm").read_text()
+
+
+def check_srq(disassembly=SRQ):
+    return check_timed(disassembly, SRQ_NM)
+
+
+def srq_changed(old, new):
+    assert SRQ.count(old) == 1
+    return SRQ.replace(old, new)
+
+
+def test_cyclecheck_srq_passes():
+    lines, failures = check_srq()
+    assert not failures
+    assert "srq_read_f16 | detection -> sample7 | = 485 | [485] | ok" in lines
+    assert "srq_read_f8 | detection -> first next-fall poll | = 273 | [273] | ok" in lines
+    assert "srq_write_f16 | bit period | = 83 | [83] | ok" in lines
+    assert "srq_write_f8 | SRQ assertion -> release | = 21 | [21] | ok" in lines
+
+
+def test_cyclecheck_srq_catches_changes():
+    late = srq_changed("3e94:\tbc e0       \tldi\tr27, 0x0C", "3e94:\tbc e0       \tldi\tr27, 0x0D")
+    assert failing(check_srq(late)) == {"detection -> first next-fall poll"}
+    polls = srq_changed(
+        "3e92:\t8a e8       \tldi\tr24, 0x8A", "3e92:\t8a e8       \tldi\tr24, 0x89"
+    )
+    assert failing(check_srq(polls)) == {"next-fall counter loads polls + 1"}
+    slow = srq_changed("3ea4:\t00 00       \tnop", "3ea4:\t00 00       \tlpm")
+    assert failing(check_srq(slow)) == {"next-fall poll period"}
+    entry = srq_changed("3eae:\t00 00       \tnop", "3eae:\t00 00       \tlpm")
+    assert {f"detection -> sample{j}" for j in range(8)} <= failing(check_srq(entry))
+    boundary = srq_changed(
+        "4028:\tb2 e0       \tldi\tr27, 0x02", "4028:\tb2 e0       \tldi\tr27, 0x03"
+    )
+    assert failing(check_srq(boundary)) == {"bit period", "byte period"}

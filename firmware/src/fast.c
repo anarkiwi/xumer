@@ -10,7 +10,28 @@ _Static_assert(BURST == 2 * BANK, "a burst fills both banks");
 _Static_assert(XU_DRIVE_XB_BURST_BYTES == BURST, "drive and adapter bursts");
 
 uint8_t xu_fast_op(uint8_t op) {
-  return op == XU_OPS_XB_READ || op == XU_OPS_XB_WRITE;
+  return op == XU_OPS_XB_READ || op == XU_OPS_XB_WRITE ||
+         op == XU_OPS_SRQ_READ || op == XU_OPS_SRQ_WRITE;
+}
+
+static uint8_t clk2(const xu_engine_t *e) {
+  return (e->cmd.flags & (1U << XU_FLAGS_CLK2)) != 0;
+}
+
+/* Bytes one read burst moved: n, fewer when a next byte did not come, 0
+ * when no SYNC came. */
+static uint8_t read_burst(xu_engine_t *e, uint8_t n) {
+  if (e->cmd.op == XU_OPS_XB_READ) {
+    return xu_hw_xb_read(n) ? n : 0;
+  }
+  return xu_hw_srq_read(n, clk2(e));
+}
+
+static uint8_t write_burst(xu_engine_t *e, uint8_t n) {
+  if (e->cmd.op == XU_OPS_XB_WRITE) {
+    return xu_hw_xb_write(e->burst, n);
+  }
+  return xu_hw_srq_write(e->burst, n, clk2(e));
 }
 
 static uint8_t timed_out(const xu_engine_t *e, uint32_t now) {
@@ -45,12 +66,13 @@ static void run_read(xu_engine_t *e, uint32_t now) {
     return;
   }
   uint8_t n = burst_of(left);
-  uint8_t ok = xu_hw_xb_read(n);
-  ran(e, ok);
-  if (ok) {
-    e->in_sent += n;
-    e->count = e->in_sent;
-    e->bank_fill = (uint8_t)(n % BANK);
+  uint8_t got = read_burst(e, n);
+  ran(e, got != 0);
+  e->in_sent += got;
+  e->count = e->in_sent;
+  e->bank_fill = (uint8_t)(got % BANK);
+  if (got && got < n) {
+    xu_engine_finish(e, XU_STATUS_SYNC_LOST);
   }
 }
 
@@ -79,7 +101,7 @@ static void run_write(xu_engine_t *e, uint32_t now) {
   if (e->staged < n) {
     return;
   }
-  uint8_t ok = xu_hw_xb_write(e->burst, n);
+  uint8_t ok = write_burst(e, n);
   ran(e, ok);
   if (ok) {
     e->count += n;
@@ -88,7 +110,7 @@ static void run_write(xu_engine_t *e, uint32_t now) {
 }
 
 void xu_fast_run(xu_engine_t *e, uint32_t now) {
-  if (e->cmd.op == XU_OPS_XB_READ) {
+  if (e->cmd.op == XU_OPS_XB_READ || e->cmd.op == XU_OPS_SRQ_READ) {
     run_read(e, now);
   } else {
     run_write(e, now);

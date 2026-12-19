@@ -357,50 +357,70 @@ uint8_t xu_hw_in_idle(void) {
 }
 
 /* Whether the drive answers this go; counts the slice. */
-static uint8_t xb_sync(void) {
-  fake.xb.slices++;
-  if (!fake.xb.present ||
-      (fake.xb.stop_after && fake.xb.bursts >= fake.xb.stop_after)) {
+static uint8_t drive_sync(void) {
+  fake.drive.slices++;
+  if (!fake.drive.present ||
+      (fake.drive.stop_after && fake.drive.bursts >= fake.drive.stop_after)) {
     return 0;
   }
-  if (fake.xb.misses) {
-    fake.xb.misses--;
+  if (fake.drive.misses) {
+    fake.drive.misses--;
     return 0;
   }
   return 1;
 }
 
-static void xb_count(uint8_t n) {
-  if (fake.xb.bursts < FAKE_XB_BURSTS) {
-    fake.xb.burst[fake.xb.bursts] = n;
+static void drive_count(uint8_t n) {
+  if (fake.drive.bursts < FAKE_DRIVE_BURSTS) {
+    fake.drive.burst[fake.drive.bursts] = n;
   }
-  fake.xb.bursts++;
+  fake.drive.bursts++;
 }
 
-uint8_t xu_hw_xb_read(uint8_t n) {
-  if (!xb_sync()) {
-    return 0;
-  }
+/* The drive's bytes for a read burst into the IN banks. */
+static uint8_t drive_send(uint8_t n) {
   for (uint8_t i = 0; i < n; i++) {
-    uint8_t byte = fake.xb.tx[fake.xb.tx_i++ % FAKE_XB_BYTES];
+    uint8_t byte = fake.drive.tx[fake.drive.tx_i++ % FAKE_DRIVE_BYTES];
     xu_hw_in_put(&byte, 1);
     if (fake.bank_len == XU_USB_BANK_BYTES) {
       xu_hw_in_commit();
     }
   }
-  xb_count(n);
+  drive_count(n);
+  return n;
+}
+
+uint8_t xu_hw_xb_read(uint8_t n) {
+  if (!drive_sync()) {
+    return 0;
+  }
+  drive_send(n);
   return 1;
 }
 
 uint8_t xu_hw_xb_write(const uint8_t *buf, uint8_t n) {
-  if (!xb_sync()) {
+  if (!drive_sync()) {
     return 0;
   }
   for (uint8_t i = 0; i < n; i++) {
-    fake.xb.rx[fake.xb.n_rx++ % FAKE_XB_BYTES] = buf[i];
+    fake.drive.rx[fake.drive.n_rx++ % FAKE_DRIVE_BYTES] = buf[i];
   }
-  xb_count(n);
+  drive_count(n);
   return 1;
+}
+
+uint8_t xu_hw_srq_read(uint8_t n, uint8_t clk2) {
+  fake.drive.clk2 = clk2;
+  if (!drive_sync()) {
+    return 0;
+  }
+  uint8_t lose = fake.drive.lose_after;
+  return drive_send(lose && lose < n ? lose : n);
+}
+
+uint8_t xu_hw_srq_write(const uint8_t *buf, uint8_t n, uint8_t clk2) {
+  fake.drive.clk2 = clk2;
+  return xu_hw_xb_write(buf, n);
 }
 
 int16_t xu_hw_out_packet(uint8_t buf[XU_USB_BANK_BYTES]) {

@@ -375,3 +375,37 @@ uint8_t xu_hw_xb_write(const uint8_t *buf, uint8_t n) {
   return 0;
 #endif
 }
+
+uint8_t xu_hw_srq_read(uint8_t n, uint8_t clk2) {
+#if XU_IMAGE_HAS_LINES
+  wdt_reset();
+  xu_hw_now();
+  Endpoint_SelectEndpoint(XU_USB_EP_IN);
+  uint8_t got = clk2 ? xu_srq_read_f8_loop(n) : xu_srq_read_f16_loop(n);
+  Endpoint_SelectEndpoint(ENDPOINT_CONTROLEP);
+  outputs_now = 0;
+  wdt_reset();
+  return got;
+#else
+  (void)n;
+  (void)clk2;
+  return 0;
+#endif
+}
+
+uint8_t xu_hw_srq_write(const uint8_t *buf, uint8_t n, uint8_t clk2) {
+#if XU_IMAGE_HAS_LINES
+  wdt_reset();
+  xu_hw_now();
+  uint8_t ran =
+      clk2 ? xu_srq_write_f8_loop(buf, n) : xu_srq_write_f16_loop(buf, n);
+  outputs_now = 0;
+  wdt_reset();
+  return ran;
+#else
+  (void)buf;
+  (void)n;
+  (void)clk2;
+  return 0;
+#endif
+}

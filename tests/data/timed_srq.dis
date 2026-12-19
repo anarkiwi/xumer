@@ -1,0 +1,697 @@
+00003db6 <xt_srq_read_f16_enter>:
+    3db6:	f8 94       	cli
+    3db8:	68 2f       	mov	r22, r24
+    3dba:	70 e2       	ldi	r23, 0x20	; 32
+    3dbc:	ae e7       	ldi	r26, 0x7E	; 126
+    3dbe:	51 e0       	ldi	r21, 0x01	; 1
+    3dc0:	ee 27       	eor	r30, r30
+    3dc2:	86 e8       	ldi	r24, 0x86	; 134
+    3dc4:	90 ed       	ldi	r25, 0xD0	; 208
+
+00003dc6 <xt_srq_read_f16_go>:
+    3dc6:	5b b9       	out	0x0b, r21	; 11
+
+00003dc8 <xt_srq_read_f16_wait>:
+    3dc8:	4d 9b       	sbis	0x09, 5	; 9
+    3dca:	17 c0       	rjmp	.+46     	; 0x3dfa <.Lcount36>
+    3dcc:	00 00       	nop
+
+00003dce <.Lnext36>:
+    3dce:	8a 95       	dec	r24
+    3dd0:	81 f4       	brne	.+32     	; 0x3df2 <xt_srq_read_f16_detect>
+    3dd2:	9a 95       	dec	r25
+
+00003dd4 <xt_srq_read_f16_detect1>:
+    3dd4:	4d 99       	sbic	0x09, 5	; 9
+    3dd6:	02 c0       	rjmp	.+4      	; 0x3ddc <.Lround36>
+
+00003dd8 <xt_srq_read_f16_found1>:
+    3dd8:	1b b8       	out	0x0b, r1	; 11
+    3dda:	15 c0       	rjmp	.+42     	; 0x3e06 <xt_srq_read_f16_loop>
+
+00003ddc <.Lround36>:
+    3ddc:	49 f4       	brne	.+18     	; 0x3df0 <.Lturn36>
+    3dde:	88 e3       	ldi	r24, 0x38	; 56
+
+00003de0 <xt_srq_read_f16_retract>:
+    3de0:	1b b8       	out	0x0b, r1	; 11
+
+00003de2 <xt_srq_read_f16_detect2>:
+    3de2:	4d 99       	sbic	0x09, 5	; 9
+    3de4:	02 c0       	rjmp	.+4      	; 0x3dea <.Lgrace36>
+
+00003de6 <xt_srq_read_f16_found2>:
+    3de6:	1b b8       	out	0x0b, r1	; 11
+    3de8:	0e c0       	rjmp	.+28     	; 0x3e06 <xt_srq_read_f16_loop>
+
+00003dea <.Lgrace36>:
+    3dea:	8a 95       	dec	r24
+    3dec:	d1 f7       	brne	.-12     	; 0x3de2 <xt_srq_read_f16_detect2>
+    3dee:	09 c0       	rjmp	.+18     	; 0x3e02 <.Lmiss36>
+
+00003df0 <.Lturn36>:
+    3df0:	00 00       	nop
+
+00003df2 <xt_srq_read_f16_detect>:
+    3df2:	4d 99       	sbic	0x09, 5	; 9
+    3df4:	ec cf       	rjmp	.-40     	; 0x3dce <.Lnext36>
+
+00003df6 <xt_srq_read_f16_found>:
+    3df6:	1b b8       	out	0x0b, r1	; 11
+    3df8:	06 c0       	rjmp	.+12     	; 0x3e06 <xt_srq_read_f16_loop>
+
+00003dfa <.Lcount36>:
+    3dfa:	8a 95       	dec	r24
+    3dfc:	29 f7       	brne	.-54     	; 0x3dc8 <xt_srq_read_f16_wait>
+    3dfe:	9a 95       	dec	r25
+    3e00:	19 f7       	brne	.-58     	; 0x3dc8 <xt_srq_read_f16_wait>
+
+00003e02 <.Lmiss36>:
+    3e02:	1b b8       	out	0x0b, r1	; 11
+    3e04:	56 c0       	rjmp	.+172    	; 0x3eb2 <.Lsrqr_leave35>
+
+00003e06 <xt_srq_read_f16_loop>:
+    3e06:	ba e0       	ldi	r27, 0x0A	; 10
+
+00003e08 <.L1^B14>:
+    3e08:	ba 95       	dec	r27
+    3e0a:	f1 f7       	brne	.-4      	; 0x3e08 <.L1^B14>
+    3e0c:	00 c0       	rjmp	.+0      	; 0x3e0e <xt_srq_read_f16_sample0>
+
+00003e0e <xt_srq_read_f16_sample0>:
+    3e0e:	29 b1       	in	r18, 0x09	; 9
+    3e10:	22 fb       	bst	r18, 2
+    3e12:	47 f9       	bld	r20, 7
+    3e14:	b4 e1       	ldi	r27, 0x14	; 20
+
+00003e16 <.L1^B15>:
+    3e16:	ba 95       	dec	r27
+    3e18:	f1 f7       	brne	.-4      	; 0x3e16 <.L1^B15>
+    3e1a:	00 00       	nop
+
+00003e1c <xt_srq_read_f16_sample1>:
+    3e1c:	29 b1       	in	r18, 0x09	; 9
+    3e1e:	22 fb       	bst	r18, 2
+    3e20:	46 f9       	bld	r20, 6
+    3e22:	b4 e1       	ldi	r27, 0x14	; 20
+
+00003e24 <.L1^B16>:
+    3e24:	ba 95       	dec	r27
+    3e26:	f1 f7       	brne	.-4      	; 0x3e24 <.L1^B16>
+    3e28:	00 00       	nop
+
+00003e2a <xt_srq_read_f16_sample2>:
+    3e2a:	29 b1       	in	r18, 0x09	; 9
+    3e2c:	22 fb       	bst	r18, 2
+    3e2e:	45 f9       	bld	r20, 5
+    3e30:	b4 e1       	ldi	r27, 0x14	; 20
+
+00003e32 <.L1^B17>:
+    3e32:	ba 95       	dec	r27
+    3e34:	f1 f7       	brne	.-4      	; 0x3e32 <.L1^B17>
+    3e36:	00 00       	nop
+
+00003e38 <xt_srq_read_f16_sample3>:
+    3e38:	29 b1       	in	r18, 0x09	; 9
+    3e3a:	22 fb       	bst	r18, 2
+    3e3c:	44 f9       	bld	r20, 4
+    3e3e:	b4 e1       	ldi	r27, 0x14	; 20
+
+00003e40 <.L1^B18>:
+    3e40:	ba 95       	dec	r27
+    3e42:	f1 f7       	brne	.-4      	; 0x3e40 <.L1^B18>
+    3e44:	00 00       	nop
+
+00003e46 <xt_srq_read_f16_sample4>:
+    3e46:	29 b1       	in	r18, 0x09	; 9
+    3e48:	22 fb       	bst	r18, 2
+    3e4a:	43 f9       	bld	r20, 3
+    3e4c:	b4 e1       	ldi	r27, 0x14	; 20
+
+00003e4e <.L1^B19>:
+    3e4e:	ba 95       	dec	r27
+    3e50:	f1 f7       	brne	.-4      	; 0x3e4e <.L1^B19>
+    3e52:	00 00       	nop
+
+00003e54 <xt_srq_read_f16_sample5>:
+    3e54:	29 b1       	in	r18, 0x09	; 9
+    3e56:	22 fb       	bst	r18, 2
+    3e58:	42 f9       	bld	r20, 2
+    3e5a:	b4 e1       	ldi	r27, 0x14	; 20
+
+00003e5c <.L1^B20>:
+    3e5c:	ba 95       	dec	r27
+    3e5e:	f1 f7       	brne	.-4      	; 0x3e5c <.L1^B20>
+    3e60:	00 00       	nop
+
+00003e62 <xt_srq_read_f16_sample6>:
+    3e62:	29 b1       	in	r18, 0x09	; 9
+    3e64:	22 fb       	bst	r18, 2
+    3e66:	41 f9       	bld	r20, 1
+    3e68:	b4 e1       	ldi	r27, 0x14	; 20
+
+00003e6a <.L1^B21>:
+    3e6a:	ba 95       	dec	r27
+    3e6c:	f1 f7       	brne	.-4      	; 0x3e6a <.L1^B21>
+    3e6e:	00 00       	nop
+
+00003e70 <xt_srq_read_f16_sample7>:
+    3e70:	29 b1       	in	r18, 0x09	; 9
+    3e72:	22 fb       	bst	r18, 2
+    3e74:	40 f9       	bld	r20, 0
+    3e76:	40 93 f1 00 	sts	0x00F1, r20	; 0x8000f1 <xc_fast_slice_polls+0x7f309b>
+    3e7a:	7a 95       	dec	r23
+    3e7c:	21 f4       	brne	.+8      	; 0x3e86 <.L1^B22>
+
+00003e7e <xt_srq_read_f16_bank>:
+    3e7e:	a0 93 e8 00 	sts	0x00E8, r26	; 0x8000e8 <xc_fast_slice_polls+0x7f3092>
+    3e82:	70 e2       	ldi	r23, 0x20	; 32
+    3e84:	03 c0       	rjmp	.+6      	; 0x3e8c <.L2^B2>
+
+00003e86 <.L1^B22>:
+    3e86:	00 c0       	rjmp	.+0      	; 0x3e88 <L0^A>
+
+00003e88 <L0^A>:
+    3e88:	00 00       	nop
+    3e8a:	00 00       	nop
+
+00003e8c <.L2^B2>:
+    3e8c:	e3 95       	inc	r30
+    3e8e:	6a 95       	dec	r22
+    3e90:	81 f0       	breq	.+32     	; 0x3eb2 <.Lsrqr_leave35>
+    3e92:	8a e8       	ldi	r24, 0x8A	; 138
+    3e94:	bc e0       	ldi	r27, 0x0C	; 12
+
+00003e96 <.L1^B23>:
+    3e96:	ba 95       	dec	r27
+    3e98:	f1 f7       	brne	.-4      	; 0x3e96 <.L1^B23>
+    3e9a:	00 c0       	rjmp	.+0      	; 0x3e9c <L0^A>
+
+00003e9c <L0^A>:
+    3e9c:	8a 95       	dec	r24
+    3e9e:	49 f0       	breq	.+18     	; 0x3eb2 <.Lsrqr_leave35>
+
+00003ea0 <xt_srq_read_f16_next>:
+    3ea0:	4d 9b       	sbis	0x09, 5	; 9
+    3ea2:	fc cf       	rjmp	.-8      	; 0x3e9c <L0^A>
+    3ea4:	00 00       	nop
+
+00003ea6 <.Lsrqr_fall35>:
+    3ea6:	8a 95       	dec	r24
+    3ea8:	21 f0       	breq	.+8      	; 0x3eb2 <.Lsrqr_leave35>
+
+00003eaa <xt_srq_read_f16_fall>:
+    3eaa:	4d 99       	sbic	0x09, 5	; 9
+    3eac:	fc cf       	rjmp	.-8      	; 0x3ea6 <.Lsrqr_fall35>
+    3eae:	00 00       	nop
+    3eb0:	aa cf       	rjmp	.-172    	; 0x3e06 <xt_srq_read_f16_loop>
+
+00003eb2 <.Lsrqr_leave35>:
+    3eb2:	8e 2f       	mov	r24, r30
+
+00003eb4 <xt_srq_read_f16_exit>:
+    3eb4:	08 95       	ret
+
+00003eb6 <xt_srq_read_f8_enter>:
+    3eb6:	f8 94       	cli
+    3eb8:	68 2f       	mov	r22, r24
+    3eba:	70 e2       	ldi	r23, 0x20	; 32
+    3ebc:	ae e7       	ldi	r26, 0x7E	; 126
+    3ebe:	51 e0       	ldi	r21, 0x01	; 1
+    3ec0:	ee 27       	eor	r30, r30
+    3ec2:	86 e8       	ldi	r24, 0x86	; 134
+    3ec4:	90 ed       	ldi	r25, 0xD0	; 208
+
+00003ec6 <xt_srq_read_f8_go>:
+    3ec6:	5b b9       	out	0x0b, r21	; 11
+
+00003ec8 <xt_srq_read_f8_wait>:
+    3ec8:	4d 9b       	sbis	0x09, 5	; 9
+    3eca:	17 c0       	rjmp	.+46     	; 0x3efa <.Lcount64>
+    3ecc:	00 00       	nop
+
+00003ece <.Lnext64>:
+    3ece:	8a 95       	dec	r24
+    3ed0:	81 f4       	brne	.+32     	; 0x3ef2 <xt_srq_read_f8_detect>
+    3ed2:	9a 95       	dec	r25
+
+00003ed4 <xt_srq_read_f8_detect1>:
+    3ed4:	4d 99       	sbic	0x09, 5	; 9
+    3ed6:	02 c0       	rjmp	.+4      	; 0x3edc <.Lround64>
+
+00003ed8 <xt_srq_read_f8_found1>:
+    3ed8:	1b b8       	out	0x0b, r1	; 11
+    3eda:	15 c0       	rjmp	.+42     	; 0x3f06 <xt_srq_read_f8_loop>
+
+00003edc <.Lround64>:
+    3edc:	49 f4       	brne	.+18     	; 0x3ef0 <.Lturn64>
+    3ede:	8c e1       	ldi	r24, 0x1C	; 28
+
+00003ee0 <xt_srq_read_f8_retract>:
+    3ee0:	1b b8       	out	0x0b, r1	; 11
+
+00003ee2 <xt_srq_read_f8_detect2>:
+    3ee2:	4d 99       	sbic	0x09, 5	; 9
+    3ee4:	02 c0       	rjmp	.+4      	; 0x3eea <.Lgrace64>
+
+00003ee6 <xt_srq_read_f8_found2>:
+    3ee6:	1b b8       	out	0x0b, r1	; 11
+    3ee8:	0e c0       	rjmp	.+28     	; 0x3f06 <xt_srq_read_f8_loop>
+
+00003eea <.Lgrace64>:
+    3eea:	8a 95       	dec	r24
+    3eec:	d1 f7       	brne	.-12     	; 0x3ee2 <xt_srq_read_f8_detect2>
+    3eee:	09 c0       	rjmp	.+18     	; 0x3f02 <.Lmiss64>
+
+00003ef0 <.Lturn64>:
+    3ef0:	00 00       	nop
+
+00003ef2 <xt_srq_read_f8_detect>:
+    3ef2:	4d 99       	sbic	0x09, 5	; 9
+    3ef4:	ec cf       	rjmp	.-40     	; 0x3ece <.Lnext64>
+
+00003ef6 <xt_srq_read_f8_found>:
+    3ef6:	1b b8       	out	0x0b, r1	; 11
+    3ef8:	06 c0       	rjmp	.+12     	; 0x3f06 <xt_srq_read_f8_loop>
+
+00003efa <.Lcount64>:
+    3efa:	8a 95       	dec	r24
+    3efc:	29 f7       	brne	.-54     	; 0x3ec8 <xt_srq_read_f8_wait>
+    3efe:	9a 95       	dec	r25
+    3f00:	19 f7       	brne	.-58     	; 0x3ec8 <xt_srq_read_f8_wait>
+
+00003f02 <.Lmiss64>:
+    3f02:	1b b8       	out	0x0b, r1	; 11
+    3f04:	56 c0       	rjmp	.+172    	; 0x3fb2 <.Lsrqr_leave63>
+
+00003f06 <xt_srq_read_f8_loop>:
+    3f06:	b5 e0       	ldi	r27, 0x05	; 5
+
+00003f08 <.L1^B24>:
+    3f08:	ba 95       	dec	r27
+    3f0a:	f1 f7       	brne	.-4      	; 0x3f08 <.L1^B24>
+    3f0c:	00 00       	nop
+
+00003f0e <xt_srq_read_f8_sample0>:
+    3f0e:	29 b1       	in	r18, 0x09	; 9
+    3f10:	22 fb       	bst	r18, 2
+    3f12:	47 f9       	bld	r20, 7
+    3f14:	b9 e0       	ldi	r27, 0x09	; 9
+
+00003f16 <.L1^B25>:
+    3f16:	ba 95       	dec	r27
+    3f18:	f1 f7       	brne	.-4      	; 0x3f16 <.L1^B25>
+    3f1a:	00 c0       	rjmp	.+0      	; 0x3f1c <xt_srq_read_f8_sample1>
+
+00003f1c <xt_srq_read_f8_sample1>:
+    3f1c:	29 b1       	in	r18, 0x09	; 9
+    3f1e:	22 fb       	bst	r18, 2
+    3f20:	46 f9       	bld	r20, 6
+    3f22:	b9 e0       	ldi	r27, 0x09	; 9
+
+00003f24 <.L1^B26>:
+    3f24:	ba 95       	dec	r27
+    3f26:	f1 f7       	brne	.-4      	; 0x3f24 <.L1^B26>
+    3f28:	00 c0       	rjmp	.+0      	; 0x3f2a <xt_srq_read_f8_sample2>
+
+00003f2a <xt_srq_read_f8_sample2>:
+    3f2a:	29 b1       	in	r18, 0x09	; 9
+    3f2c:	22 fb       	bst	r18, 2
+    3f2e:	45 f9       	bld	r20, 5
+    3f30:	b9 e0       	ldi	r27, 0x09	; 9
+
+00003f32 <.L1^B27>:
+    3f32:	ba 95       	dec	r27
+    3f34:	f1 f7       	brne	.-4      	; 0x3f32 <.L1^B27>
+    3f36:	00 c0       	rjmp	.+0      	; 0x3f38 <xt_srq_read_f8_sample3>
+
+00003f38 <xt_srq_read_f8_sample3>:
+    3f38:	29 b1       	in	r18, 0x09	; 9
+    3f3a:	22 fb       	bst	r18, 2
+    3f3c:	44 f9       	bld	r20, 4
+    3f3e:	b9 e0       	ldi	r27, 0x09	; 9
+
+00003f40 <.L1^B28>:
+    3f40:	ba 95       	dec	r27
+    3f42:	f1 f7       	brne	.-4      	; 0x3f40 <.L1^B28>
+    3f44:	00 c0       	rjmp	.+0      	; 0x3f46 <xt_srq_read_f8_sample4>
+
+00003f46 <xt_srq_read_f8_sample4>:
+    3f46:	29 b1       	in	r18, 0x09	; 9
+    3f48:	22 fb       	bst	r18, 2
+    3f4a:	43 f9       	bld	r20, 3
+    3f4c:	b9 e0       	ldi	r27, 0x09	; 9
+
+00003f4e <.L1^B29>:
+    3f4e:	ba 95       	dec	r27
+    3f50:	f1 f7       	brne	.-4      	; 0x3f4e <.L1^B29>
+    3f52:	00 c0       	rjmp	.+0      	; 0x3f54 <xt_srq_read_f8_sample5>
+
+00003f54 <xt_srq_read_f8_sample5>:
+    3f54:	29 b1       	in	r18, 0x09	; 9
+    3f56:	22 fb       	bst	r18, 2
+    3f58:	42 f9       	bld	r20, 2
+    3f5a:	b9 e0       	ldi	r27, 0x09	; 9
+
+00003f5c <.L1^B30>:
+    3f5c:	ba 95       	dec	r27
+    3f5e:	f1 f7       	brne	.-4      	; 0x3f5c <.L1^B30>
+    3f60:	00 c0       	rjmp	.+0      	; 0x3f62 <xt_srq_read_f8_sample6>
+
+00003f62 <xt_srq_read_f8_sample6>:
+    3f62:	29 b1       	in	r18, 0x09	; 9
+    3f64:	22 fb       	bst	r18, 2
+    3f66:	41 f9       	bld	r20, 1
+    3f68:	b9 e0       	ldi	r27, 0x09	; 9
+
+00003f6a <.L1^B31>:
+    3f6a:	ba 95       	dec	r27
+    3f6c:	f1 f7       	brne	.-4      	; 0x3f6a <.L1^B31>
+    3f6e:	00 c0       	rjmp	.+0      	; 0x3f70 <xt_srq_read_f8_sample7>
+
+00003f70 <xt_srq_read_f8_sample7>:
+    3f70:	29 b1       	in	r18, 0x09	; 9
+    3f72:	22 fb       	bst	r18, 2
+    3f74:	40 f9       	bld	r20, 0
+    3f76:	40 93 f1 00 	sts	0x00F1, r20	; 0x8000f1 <xc_fast_slice_polls+0x7f309b>
+    3f7a:	7a 95       	dec	r23
+    3f7c:	21 f4       	brne	.+8      	; 0x3f86 <.L1^B32>
+
+00003f7e <xt_srq_read_f8_bank>:
+    3f7e:	a0 93 e8 00 	sts	0x00E8, r26	; 0x8000e8 <xc_fast_slice_polls+0x7f3092>
+    3f82:	70 e2       	ldi	r23, 0x20	; 32
+    3f84:	03 c0       	rjmp	.+6      	; 0x3f8c <.L2^B3>
+
+00003f86 <.L1^B32>:
+    3f86:	00 c0       	rjmp	.+0      	; 0x3f88 <L0^A>
+
+00003f88 <L0^A>:
+    3f88:	00 00       	nop
+    3f8a:	00 00       	nop
+
+00003f8c <.L2^B3>:
+    3f8c:	e3 95       	inc	r30
+    3f8e:	6a 95       	dec	r22
+    3f90:	81 f0       	breq	.+32     	; 0x3fb2 <.Lsrqr_leave63>
+    3f92:	86 e4       	ldi	r24, 0x46	; 70
+    3f94:	b3 e0       	ldi	r27, 0x03	; 3
+
+00003f96 <.L1^B33>:
+    3f96:	ba 95       	dec	r27
+    3f98:	f1 f7       	brne	.-4      	; 0x3f96 <.L1^B33>
+    3f9a:	00 00       	nop
+
+00003f9c <.Lsrqr_next63>:
+    3f9c:	8a 95       	dec	r24
+    3f9e:	49 f0       	breq	.+18     	; 0x3fb2 <.Lsrqr_leave63>
+
+00003fa0 <xt_srq_read_f8_next>:
+    3fa0:	4d 9b       	sbis	0x09, 5	; 9
+    3fa2:	fc cf       	rjmp	.-8      	; 0x3f9c <.Lsrqr_next63>
+    3fa4:	00 00       	nop
+
+00003fa6 <.Lsrqr_fall63>:
+    3fa6:	8a 95       	dec	r24
+    3fa8:	21 f0       	breq	.+8      	; 0x3fb2 <.Lsrqr_leave63>
+
+00003faa <xt_srq_read_f8_fall>:
+    3faa:	4d 99       	sbic	0x09, 5	; 9
+    3fac:	fc cf       	rjmp	.-8      	; 0x3fa6 <.Lsrqr_fall63>
+    3fae:	00 00       	nop
+    3fb0:	aa cf       	rjmp	.-172    	; 0x3f06 <xt_srq_read_f8_loop>
+
+00003fb2 <.Lsrqr_leave63>:
+    3fb2:	8e 2f       	mov	r24, r30
+
+00003fb4 <xt_srq_read_f8_exit>:
+    3fb4:	08 95       	ret
+
+00003fb6 <xt_srq_write_f16_enter>:
+    3fb6:	f8 94       	cli
+    3fb8:	fc 01       	movw	r30, r24
+    3fba:	41 91       	ld	r20, Z+
+    3fbc:	78 e0       	ldi	r23, 0x08	; 8
+    3fbe:	38 e1       	ldi	r19, 0x18	; 24
+    3fc0:	47 fd       	sbrc	r20, 7
+    3fc2:	30 e1       	ldi	r19, 0x10	; 16
+    3fc4:	58 e0       	ldi	r21, 0x08	; 8
+    3fc6:	86 e8       	ldi	r24, 0x86	; 134
+    3fc8:	90 ed       	ldi	r25, 0xD0	; 208
+
+00003fca <xt_srq_write_f16_go>:
+    3fca:	5b b9       	out	0x0b, r21	; 11
+
+00003fcc <xt_srq_write_f16_wait>:
+    3fcc:	49 9b       	sbis	0x09, 1	; 9
+    3fce:	17 c0       	rjmp	.+46     	; 0x3ffe <.Lcount93>
+    3fd0:	00 00       	nop
+
+00003fd2 <.Lnext93>:
+    3fd2:	8a 95       	dec	r24
+    3fd4:	81 f4       	brne	.+32     	; 0x3ff6 <xt_srq_write_f16_detect>
+    3fd6:	9a 95       	dec	r25
+
+00003fd8 <xt_srq_write_f16_detect1>:
+    3fd8:	49 99       	sbic	0x09, 1	; 9
+    3fda:	02 c0       	rjmp	.+4      	; 0x3fe0 <.Lround93>
+
+00003fdc <xt_srq_write_f16_found1>:
+    3fdc:	3b b9       	out	0x0b, r19	; 11
+    3fde:	15 c0       	rjmp	.+42     	; 0x400a <xt_srq_write_f16_loop>
+
+00003fe0 <.Lround93>:
+    3fe0:	49 f4       	brne	.+18     	; 0x3ff4 <.Lturn93>
+    3fe2:	88 e3       	ldi	r24, 0x38	; 56
+
+00003fe4 <xt_srq_write_f16_retract>:
+    3fe4:	1b b8       	out	0x0b, r1	; 11
+
+00003fe6 <xt_srq_write_f16_detect2>:
+    3fe6:	49 99       	sbic	0x09, 1	; 9
+    3fe8:	02 c0       	rjmp	.+4      	; 0x3fee <.Lgrace93>
+
+00003fea <xt_srq_write_f16_found2>:
+    3fea:	3b b9       	out	0x0b, r19	; 11
+    3fec:	0e c0       	rjmp	.+28     	; 0x400a <xt_srq_write_f16_loop>
+
+00003fee <.Lgrace93>:
+    3fee:	8a 95       	dec	r24
+    3ff0:	d1 f7       	brne	.-12     	; 0x3fe6 <xt_srq_write_f16_detect2>
+    3ff2:	09 c0       	rjmp	.+18     	; 0x4006 <.Lmiss93>
+
+00003ff4 <.Lturn93>:
+    3ff4:	00 00       	nop
+
+00003ff6 <xt_srq_write_f16_detect>:
+    3ff6:	49 99       	sbic	0x09, 1	; 9
+    3ff8:	ec cf       	rjmp	.-40     	; 0x3fd2 <.Lnext93>
+
+00003ffa <xt_srq_write_f16_found>:
+    3ffa:	3b b9       	out	0x0b, r19	; 11
+    3ffc:	06 c0       	rjmp	.+12     	; 0x400a <xt_srq_write_f16_loop>
+
+00003ffe <.Lcount93>:
+    3ffe:	8a 95       	dec	r24
+    4000:	29 f7       	brne	.-54     	; 0x3fcc <xt_srq_write_f16_wait>
+    4002:	9a 95       	dec	r25
+    4004:	19 f7       	brne	.-58     	; 0x3fcc <xt_srq_write_f16_wait>
+
+00004006 <.Lmiss93>:
+    4006:	1b b8       	out	0x0b, r1	; 11
+    4008:	21 c0       	rjmp	.+66     	; 0x404c <.Lsrqw_miss91>
+
+0000400a <xt_srq_write_f16_loop>:
+    400a:	23 2f       	mov	r18, r19
+    400c:	2f 7e       	andi	r18, 0xEF	; 239
+    400e:	b9 e0       	ldi	r27, 0x09	; 9
+
+00004010 <.L1^B34>:
+    4010:	ba 95       	dec	r27
+    4012:	f1 f7       	brne	.-4      	; 0x4010 <.L1^B34>
+    4014:	00 00       	nop
+
+00004016 <xt_srq_write_f16_release>:
+    4016:	2b b9       	out	0x0b, r18	; 11
+    4018:	44 0f       	add	r20, r20
+    401a:	7a 95       	dec	r23
+    401c:	29 f4       	brne	.+10     	; 0x4028 <.L1^B35>
+    401e:	6a 95       	dec	r22
+    4020:	71 f0       	breq	.+28     	; 0x403e <.Lsrqw_last91>
+    4022:	41 91       	ld	r20, Z+
+    4024:	78 e0       	ldi	r23, 0x08	; 8
+    4026:	03 c0       	rjmp	.+6      	; 0x402e <.L2^B4>
+
+00004028 <.L1^B35>:
+    4028:	b2 e0       	ldi	r27, 0x02	; 2
+
+0000402a <.L1^B36>:
+    402a:	ba 95       	dec	r27
+    402c:	f1 f7       	brne	.-4      	; 0x402a <.L1^B36>
+
+0000402e <.L2^B4>:
+    402e:	38 e1       	ldi	r19, 0x18	; 24
+    4030:	47 fd       	sbrc	r20, 7
+    4032:	30 e1       	ldi	r19, 0x10	; 16
+    4034:	bc e0       	ldi	r27, 0x0C	; 12
+
+00004036 <.L1^B37>:
+    4036:	ba 95       	dec	r27
+    4038:	f1 f7       	brne	.-4      	; 0x4036 <.L1^B37>
+
+0000403a <xt_srq_write_f16_assert>:
+    403a:	3b b9       	out	0x0b, r19	; 11
+    403c:	e6 cf       	rjmp	.-52     	; 0x400a <xt_srq_write_f16_loop>
+
+0000403e <.Lsrqw_last91>:
+    403e:	be e0       	ldi	r27, 0x0E	; 14
+
+00004040 <.L1^B38>:
+    4040:	ba 95       	dec	r27
+    4042:	f1 f7       	brne	.-4      	; 0x4040 <.L1^B38>
+    4044:	00 00       	nop
+
+00004046 <xt_srq_write_f16_end>:
+    4046:	1b b8       	out	0x0b, r1	; 11
+    4048:	81 e0       	ldi	r24, 0x01	; 1
+    404a:	01 c0       	rjmp	.+2      	; 0x404e <xt_srq_write_f16_exit>
+
+0000404c <.Lsrqw_miss91>:
+    404c:	88 27       	eor	r24, r24
+
+0000404e <xt_srq_write_f16_exit>:
+    404e:	08 95       	ret
+
+00004050 <xt_srq_write_f8_enter>:
+    4050:	f8 94       	cli
+    4052:	fc 01       	movw	r30, r24
+    4054:	41 91       	ld	r20, Z+
+    4056:	78 e0       	ldi	r23, 0x08	; 8
+    4058:	38 e1       	ldi	r19, 0x18	; 24
+    405a:	47 fd       	sbrc	r20, 7
+    405c:	30 e1       	ldi	r19, 0x10	; 16
+    405e:	58 e0       	ldi	r21, 0x08	; 8
+    4060:	86 e8       	ldi	r24, 0x86	; 134
+    4062:	90 ed       	ldi	r25, 0xD0	; 208
+
+00004064 <xt_srq_write_f8_go>:
+    4064:	5b b9       	out	0x0b, r21	; 11
+
+00004066 <xt_srq_write_f8_wait>:
+    4066:	49 9b       	sbis	0x09, 1	; 9
+    4068:	17 c0       	rjmp	.+46     	; 0x4098 <.Lcount105>
+    406a:	00 00       	nop
+
+0000406c <.Lnext105>:
+    406c:	8a 95       	dec	r24
+    406e:	81 f4       	brne	.+32     	; 0x4090 <xt_srq_write_f8_detect>
+    4070:	9a 95       	dec	r25
+
+00004072 <xt_srq_write_f8_detect1>:
+    4072:	49 99       	sbic	0x09, 1	; 9
+    4074:	02 c0       	rjmp	.+4      	; 0x407a <.Lround105>
+
+00004076 <xt_srq_write_f8_found1>:
+    4076:	3b b9       	out	0x0b, r19	; 11
+    4078:	15 c0       	rjmp	.+42     	; 0x40a4 <xt_srq_write_f8_loop>
+
+0000407a <.Lround105>:
+    407a:	49 f4       	brne	.+18     	; 0x408e <.Lturn105>
+    407c:	8c e1       	ldi	r24, 0x1C	; 28
+
+0000407e <xt_srq_write_f8_retract>:
+    407e:	1b b8       	out	0x0b, r1	; 11
+
+00004080 <xt_srq_write_f8_detect2>:
+    4080:	49 99       	sbic	0x09, 1	; 9
+    4082:	02 c0       	rjmp	.+4      	; 0x4088 <.Lgrace105>
+
+00004084 <xt_srq_write_f8_found2>:
+    4084:	3b b9       	out	0x0b, r19	; 11
+    4086:	0e c0       	rjmp	.+28     	; 0x40a4 <xt_srq_write_f8_loop>
+
+00004088 <.Lgrace105>:
+    4088:	8a 95       	dec	r24
+    408a:	d1 f7       	brne	.-12     	; 0x4080 <xt_srq_write_f8_detect2>
+    408c:	09 c0       	rjmp	.+18     	; 0x40a0 <.Lmiss105>
+
+0000408e <.Lturn105>:
+    408e:	00 00       	nop
+
+00004090 <xt_srq_write_f8_detect>:
+    4090:	49 99       	sbic	0x09, 1	; 9
+    4092:	ec cf       	rjmp	.-40     	; 0x406c <.Lnext105>
+
+00004094 <xt_srq_write_f8_found>:
+    4094:	3b b9       	out	0x0b, r19	; 11
+    4096:	06 c0       	rjmp	.+12     	; 0x40a4 <xt_srq_write_f8_loop>
+
+00004098 <.Lcount105>:
+    4098:	8a 95       	dec	r24
+    409a:	29 f7       	brne	.-54     	; 0x4066 <xt_srq_write_f8_wait>
+    409c:	9a 95       	dec	r25
+    409e:	19 f7       	brne	.-58     	; 0x4066 <xt_srq_write_f8_wait>
+
+000040a0 <.Lmiss105>:
+    40a0:	1b b8       	out	0x0b, r1	; 11
+    40a2:	21 c0       	rjmp	.+66     	; 0x40e6 <.Lsrqw_miss103>
+
+000040a4 <xt_srq_write_f8_loop>:
+    40a4:	23 2f       	mov	r18, r19
+    40a6:	2f 7e       	andi	r18, 0xEF	; 239
+    40a8:	b5 e0       	ldi	r27, 0x05	; 5
+
+000040aa <.L1^B39>:
+    40aa:	ba 95       	dec	r27
+    40ac:	f1 f7       	brne	.-4      	; 0x40aa <.L1^B39>
+    40ae:	00 00       	nop
+
+000040b0 <xt_srq_write_f8_release>:
+    40b0:	2b b9       	out	0x0b, r18	; 11
+    40b2:	44 0f       	add	r20, r20
+    40b4:	7a 95       	dec	r23
+    40b6:	29 f4       	brne	.+10     	; 0x40c2 <.L1^B40>
+    40b8:	6a 95       	dec	r22
+    40ba:	71 f0       	breq	.+28     	; 0x40d8 <.Lsrqw_last103>
+    40bc:	41 91       	ld	r20, Z+
+    40be:	78 e0       	ldi	r23, 0x08	; 8
+    40c0:	03 c0       	rjmp	.+6      	; 0x40c8 <.L2^B5>
+
+000040c2 <.L1^B40>:
+    40c2:	b2 e0       	ldi	r27, 0x02	; 2
+
+000040c4 <.L1^B41>:
+    40c4:	ba 95       	dec	r27
+    40c6:	f1 f7       	brne	.-4      	; 0x40c4 <.L1^B41>
+
+000040c8 <.L2^B5>:
+    40c8:	38 e1       	ldi	r19, 0x18	; 24
+    40ca:	47 fd       	sbrc	r20, 7
+    40cc:	30 e1       	ldi	r19, 0x10	; 16
+    40ce:	b5 e0       	ldi	r27, 0x05	; 5
+
+000040d0 <.L1^B42>:
+    40d0:	ba 95       	dec	r27
+    40d2:	f1 f7       	brne	.-4      	; 0x40d0 <.L1^B42>
+
+000040d4 <xt_srq_write_f8_assert>:
+    40d4:	3b b9       	out	0x0b, r19	; 11
+    40d6:	e6 cf       	rjmp	.-52     	; 0x40a4 <xt_srq_write_f8_loop>
+
+000040d8 <.Lsrqw_last103>:
+    40d8:	b7 e0       	ldi	r27, 0x07	; 7
+
+000040da <.L1^B43>:
+    40da:	ba 95       	dec	r27
+    40dc:	f1 f7       	brne	.-4      	; 0x40da <.L1^B43>
+    40de:	00 00       	nop
+
+000040e0 <xt_srq_write_f8_end>:
+    40e0:	1b b8       	out	0x0b, r1	; 11
+    40e2:	81 e0       	ldi	r24, 0x01	; 1
+    40e4:	01 c0       	rjmp	.+2      	; 0x40e8 <xt_srq_write_f8_exit>
+
+000040e6 <.Lsrqw_miss103>:
+    40e6:	88 27       	eor	r24, r24
+
+000040e8 <xt_srq_write_f8_exit>:
+    40e8:	08 95       	ret

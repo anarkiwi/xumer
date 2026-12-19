@@ -602,3 +602,9 @@ class Adapter:  # pylint: disable=too-many-public-methods
         from xumer.fast import XB  # pylint: disable=import-outside-toplevel
 
         return XB(self)
+
+    def srq(self, clock=1):
+        """The SRQ transport at the drive's clock in MHz (xumer.fast.Srq)."""
+        from xumer.fast import Srq  # pylint: disable=import-outside-toplevel
+
+        return Srq(self, clock)
