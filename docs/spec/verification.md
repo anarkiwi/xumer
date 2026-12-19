@@ -175,15 +175,15 @@ when the bus reads unpowered.
 | 2.1 bus reset | `xumer reset` settles within 30 s; a sniff started just after a no-settle reset shows each drive's boot releases |
 | 2.2 drives | `drives()` finds every drive and gives each a model, from a `DRIVE_ROMS` match (model from the ROM name, dos1541 → 1541) or else its 73 text. A ROM with no match is recorded with its SHA-256 (not a failure); no model at all is |
 | 2.3 status | after reset, each status is the drive's 73 power-up message |
-| 2.4 directory and file | directory parses; `read_file` of the first PRG returns at least 1 byte, and a second read is identical. Its listed block count is recorded beside the byte count, not compared: a listing can show any count (found at stage 2: a 2-block file listed as 664 blocks) |
-| 2.5 sector | `read_sector(18, 0)` matches the directory's header name and id; the names are compared with trailing 0xA0 removed from both |
+| 2.4 directory and file | directory parses; PRG entries are tried in listing order, skipping names that DOS would read as options or patterns (`,` `:` `*` `?` `=`, a leading `@`) and names the safety rules refuse, until one reads at least 1 byte; a second read of it is identical. Entries that fail are recorded with their DOS status. Listed block counts are recorded, not compared: a listing can show any count (found at stage 2: a 2-block file listed as 664 blocks). Fails only when no PRG entry reads |
+| 2.5 sector | `read_sector(18, 0)` matches the directory's header name and id; the names are compared with trailing 0xA0 removed from both. Names and ids are compared and recorded as bytes (hex in the record), never decoded as text; a header sector that cannot be read is recorded with its status and fails |
 | 2.6 memory | `read_memory` of 0xFFFA-0xFFFF matches the identified ROM; write_memory and read_memory round trip in drive RAM, then restored; I/O reads are refused without `allow_io` |
 | 2.7 execute | `upload_and_run` of a single RTS returns, and status still reads |
 | 2.8 safety | every refused command in [host-api](host-api.md#safety) raises `SafetyRefused`, and the recorded session shows no bulk command for it |
 | 2.9 write protect | `write_protected()` returns a value for each drive (reported, not asserted). The record names the register and bit read, so a 1581 result can be compared with its disk's tab |
 | 2.10 IEC timing | an active trace of a status read shows every bit cell and handshake within [iec](iec.md#adapter-obligations), checked from the records |
 | 2.11 loopback and release times | selftest without "bus unpowered", and release_time on every line ≤ R with all drives powered |
-| 2.12 read_d64 | a 1541 or 1571 disk image read twice is identical; error info consistent |
+| 2.12 read_d64 | a 1541 or 1571 disk image is read twice. Sectors without an error are identical in both reads; sectors with an error (20-29) are recorded with both reads' codes, and their data is not compared. A status above 29 fails the step. Run it on a plain DOS disk where one is available; copy-protected disks are expected to show error sectors |
 
 ### Stage 3: transports per drive model
 
