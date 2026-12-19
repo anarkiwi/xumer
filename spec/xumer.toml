@@ -203,6 +203,7 @@ ppm_design = 200
 [iec]
 reset_hold_ms = 500
 reset_settle_default_s = 30
+reset_attempts = 3
 atn_response_max_us = 1000
 talker_bit_setup_us = 70
 talker_data_valid_us = 60
