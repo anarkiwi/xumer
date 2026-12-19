@@ -1,6 +1,5 @@
 #include "descriptors.h"
 
-#include "buildinfo.h"
 #include "xumer_spec.h"
 
 typedef __CHAR16_TYPE__ char16_t;
@@ -35,8 +34,8 @@ const uint8_t xu_device_descriptor[XU_DEVICE_DESCRIPTOR_BYTES] XU_PROGMEM = {
     XU_USB_EP0_SIZE,
     XU_LE16(XU_USB_VID),
     XU_LE16(XU_USB_PID),
-    XU_BCD(XU_FW_MINOR),
-    XU_BCD(XU_FW_MAJOR),
+    XU_BCD(XU_FIRMWARE_VERSION_MINOR),
+    XU_BCD(XU_FIRMWARE_VERSION_MAJOR),
     XU_STRING_MANUFACTURER,
     XU_STRING_PRODUCT,
     XU_STRING_SERIAL,

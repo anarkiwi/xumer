@@ -1,5 +1,5 @@
-/* Bulk command framing (docs/spec/usb.md#bulk-framing) and the command
- * engine of an image whose ops are all unsupported. */
+/* Bulk command framing (docs/spec/usb.md#bulk-framing): header decoding, the
+ * status precedence and the status block. */
 #ifndef XU_COMMAND_H
 #define XU_COMMAND_H
 
@@ -7,8 +7,7 @@
 
 #include "xumer_spec.h"
 
-/* timeout_ms range of the command header (docs/spec/usb.md#command). */
-#define XU_TIMEOUT_MAX_MS 3600000UL
+#define XU_FLAG(name) (1U << XU_FLAGS_##name)
 
 typedef struct {
   uint16_t magic;
@@ -19,6 +18,7 @@ typedef struct {
   uint32_t out_len;
   uint32_t in_len;
   uint32_t timeout_ms;
+  uint8_t params[XU_USB_PARAMS_MAX_BYTES];
 } xu_cmd_t;
 
 typedef struct {
@@ -26,28 +26,8 @@ typedef struct {
   uint8_t version_ok;
 } xu_session_t;
 
-typedef enum {
-  XU_BULK_IDLE,
-  XU_BULK_DISCARD,
-  XU_BULK_TERMINATE,
-  XU_BULK_STATUS,
-} xu_bulk_state_t;
-
-typedef enum {
-  XU_BULK_NONE,
-  XU_BULK_SEND_ZLP,
-  XU_BULK_SEND_STATUS,
-} xu_bulk_action_t;
-
-typedef struct {
-  xu_bulk_state_t state;
-  xu_cmd_t cmd;
-  uint8_t code;
-  uint32_t remaining;
-  uint32_t start;
-  uint32_t limit;
-  uint8_t status[XU_USB_STATUS_BYTES];
-} xu_bulk_t;
+/* Whether identify's wValue names exactly this protocol version. */
+uint8_t xu_version_matches(uint16_t w_value);
 
 /* Decode a command packet. Returns ok or bad_request; fields that the
  * packet holds are filled either way, others are 0. */
@@ -55,33 +35,20 @@ uint8_t xu_cmd_decode(const uint8_t *buf, uint8_t len, xu_cmd_t *cmd);
 
 uint8_t xu_op_known(uint8_t op);
 
-/* The status code for a decoded command in this image. */
+/* The status code for a decoded command in an image with these caps. */
 uint8_t xu_cmd_verdict(const xu_cmd_t *cmd, uint8_t decoded,
-                       const xu_session_t *session);
+                       const xu_session_t *session, uint32_t caps);
+
+/* The command's timeout in ms, clamped into the header's range. */
+uint32_t xu_cmd_timeout_ms(const xu_cmd_t *cmd);
+
+uint16_t xu_get16(const uint8_t *p);
+uint32_t xu_get32(const uint8_t *p);
+void xu_put16(uint8_t *p, uint16_t v);
+void xu_put32(uint8_t *p, uint32_t v);
 
 void xu_status_pack(uint8_t out[XU_USB_STATUS_BYTES], const xu_cmd_t *cmd,
-                    uint8_t code, uint32_t count, uint32_t detail);
-
-void xu_bulk_reset(xu_bulk_t *bulk);
-
-/* A command packet arrived while idle. now is in clock ticks. */
-void xu_bulk_command(xu_bulk_t *bulk, const uint8_t *buf, uint8_t len,
-                     const xu_session_t *session, uint32_t now,
-                     uint32_t ticks_per_s);
-
-/* OUT data of len bytes arrived while discarding. */
-void xu_bulk_out_data(xu_bulk_t *bulk, uint16_t len);
-
-/* Whether the engine reads the OUT endpoint in its current state. */
-uint8_t xu_bulk_wants_out(const xu_bulk_t *bulk);
-
-xu_bulk_action_t xu_bulk_step(xu_bulk_t *bulk, uint32_t now);
-
-/* The packet asked for by the last step was sent. Returns 1 when that
- * completed the command (its status block went out). */
-uint8_t xu_bulk_sent(xu_bulk_t *bulk);
-
-/* Abort: fill the abort reply and return to idle. */
-void xu_bulk_abort(xu_bulk_t *bulk, uint8_t reply[XU_USB_ABORT_REPLY_BYTES]);
+                    uint8_t code, uint8_t flags, uint8_t lines, uint32_t count,
+                    uint32_t detail);
 
 #endif

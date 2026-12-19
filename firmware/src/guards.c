@@ -51,6 +51,11 @@ uint32_t xu_clock_advance(xu_clock_t *clock, uint16_t counter) {
   return clock->ticks;
 }
 
+void xu_clock_jump(xu_clock_t *clock, uint32_t ticks, uint16_t counter) {
+  clock->ticks += ticks;
+  clock->last = counter;
+}
+
 uint32_t xu_ms_to_ticks(uint32_t ms, uint32_t ticks_per_s) {
   return (ms / MS_PER_S) * ticks_per_s +
          ((ms % MS_PER_S) * ticks_per_s + MS_PER_S - 1) / MS_PER_S;

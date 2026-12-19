@@ -5,8 +5,10 @@ import json
 
 import pytest
 
-from tests.helpers import BUILD_A, BUILD_B
+from tests.helpers import BUILD_A, BUILD_B, full_board
 from xumer import cli, udev
+from xumer.constants import Lines
+from xumer.fake import FakeBackend
 
 
 def run(argv, backend, clock):
@@ -74,8 +76,6 @@ def test_reset_adapter(backend, board, clock):
 
 
 def test_no_adapter_is_usage_error(clock):
-    from xumer.fake import FakeBackend  # pylint: disable=import-outside-toplevel
-
     code, text = run(["identify"], FakeBackend(clock), clock)
     assert code == 2
     assert "no xumer adapter" in text
@@ -103,4 +103,68 @@ def test_usage_errors():
     with pytest.raises(SystemExit):
         cli.parser().parse_args(["flash"])
     with pytest.raises(SystemExit):
-        cli.parser().parse_args(["verify", "--stage", "1"])
+        cli.parser().parse_args(["verify", "--stage", "2", "--hex", "x"])
+
+
+@pytest.fixture(name="full")
+def fixture_full(clock):
+    return full_board(clock, powered=True)
+
+
+def test_selftest(full, clock):
+    backend = FakeBackend(clock, [full])
+    code, text = run(["--json", "selftest", "--no-progress", "--no-reset"], backend, clock)
+    assert code == 0, text
+    checks = [json.loads(line) for line in text.splitlines()]
+    assert [c["name"] for c in checks] == [
+        "echo",
+        "power",
+        "stuck lines",
+        "loopback",
+        "timer",
+        "report",
+    ]
+    full.iec.powered = False
+    code, text = run(["selftest", "--no-progress", "--require-powered"], backend, clock)
+    assert code == 1 and "power: fail" in text
+
+
+def test_lines_read_set_and_watch(full, clock):
+    backend = FakeBackend(clock, [full])
+    code, text = run(["lines"], backend, clock)
+    assert (code, text.split()[0]) == (0, "ATN=released")
+    code, text = run(["--json", "lines", "--set", "CLK", "--set", "DATA"], backend, clock)
+    assert json.loads(text)["outputs"] == 6
+    full.iec.edges = []
+    code, text = run(["--json", "lines", "--watch", "--for", "0.5"], backend, clock)
+    assert code == 0 and len(text.splitlines()) == 1
+    full.iec.held = Lines.SRQ
+    code, text = run(["lines", "--watch", "--for", "0.2"], backend, clock)
+    assert "SRQ=asserted" in text.splitlines()[0]
+
+
+def test_trace_and_sniff(full, clock, tmp_path):
+    backend = FakeBackend(clock, [full])
+    out = tmp_path / "t.npz"
+    code, text = run(
+        ["--json", "trace", "--sniff", "0.5", "--out", str(out), "--no-progress"], backend, clock
+    )
+    summary = json.loads(text)
+    assert code == 0 and summary["end"] == "duration" and out.exists()
+    code, text = run(["sniff", "0.1", "--no-progress"], backend, clock)
+    assert code == 0 and "end=duration" in text
+    code, text = run(["sniff", "1", "--no-progress", "--timeout", "0.5"], backend, clock)
+    assert code == 0
+
+
+def test_bus_reset(full, clock):
+    backend = FakeBackend(clock, [full])
+    code, text = run(["--json", "reset"], backend, clock)
+    assert (code, json.loads(text)) == (0, {"settle_s": 1.2, "lines": "none"})
+    code, text = run(["reset", "--no-settle"], backend, clock)
+    assert text.strip() == "bus reset: settle None s, lines none"
+    full.iec.powered = False
+    code, text = run(["reset", "--settle", "0.5"], backend, clock)
+    assert code == 1 and "timeout" in text
+    code, text = run(["reset", "--reboot"], backend, clock)
+    assert code == 2 and "--reboot needs --adapter" in text

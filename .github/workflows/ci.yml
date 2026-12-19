@@ -41,7 +41,7 @@ jobs:
           outputs: type=local,dest=artifacts/firmware
           cache-from: type=gha
       - name: SHA256SUMS
-        run: cd artifacts/firmware && sha256sum minimal.hex minimal.elf | tee SHA256SUMS
+        run: cd artifacts/firmware && sha256sum minimal.hex minimal.elf full.hex full.elf | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ env.GIT_COMMIT }}

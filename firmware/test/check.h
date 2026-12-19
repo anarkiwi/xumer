@@ -22,7 +22,8 @@ void test_descriptors(void);
 void test_identify(void);
 void test_control(void);
 void test_command(void);
-void test_bulk(void);
+void test_engine(void);
+void test_bus(void);
 void test_guards(void);
 
 #endif

@@ -1,72 +1,104 @@
-# xumer firmware. `make` builds the minimal image, `make test` runs the
-# portable modules' unit tests on the host with coverage.
+# xumer firmware. `make` builds the minimal and full images, `make test` runs
+# the portable modules' unit tests on the host with coverage.
 
-FW_VERSION := 0.1.0
 LUFA_PATH ?= /opt/lufa/LUFA
 BUILD ?= build
 GIT_COMMIT ?=
 GIT_DIRTY ?= 0
 PYTHON ?= python3
 NM ?= avr-nm
+OBJDUMP ?= avr-objdump
 
 MCU := atmega32u2
-CPU_HZ := $(shell sed -n 's/^\#define XU_BOARD_CPU_HZ //p' gen/xumer_spec.h)
-APP_MAX := $(shell sed -n 's/^\#define XU_BOARD_APP_MAX_BYTES //p' gen/xumer_spec.h)
+spec = $(shell sed -n 's/^\#define $(1) //p' gen/xumer_spec.h)
+CPU_HZ := $(call spec,XU_BOARD_CPU_HZ)
+APP_MAX := $(call spec,XU_BOARD_APP_MAX_BYTES)
+# The sniff table sits on a 256-byte boundary at the start of RAM, data after.
+SNIFF_TABLE := 0x800100
+DATA_START := 0x800200
 
-PORTABLE := src/command.c src/control.c src/descriptors.c src/guards.c src/identify.c
+PORTABLE := src/bus.c src/command.c src/control.c src/descriptors.c \
+	src/engine.c src/guards.c src/identify.c
+AVR_SRC := $(PORTABLE) src/hw_avr.c src/main.c src/usb_poll.c
 LUFA_SRC := $(addprefix $(LUFA_PATH)/Drivers/USB/Core/, \
 	AVR8/Device_AVR8.c AVR8/Endpoint_AVR8.c AVR8/EndpointStream_AVR8.c \
 	AVR8/USBController_AVR8.c DeviceStandardReq.c Events.c USBTask.c)
 
 DEFS := -DF_CPU=$(CPU_HZ)UL -DF_USB=$(CPU_HZ)UL -DARCH=ARCH_AVR8 \
-	-DBOARD=BOARD_NONE -DUSE_LUFA_CONFIG_HEADER -DXU_IMAGE_MINIMAL
+	-DBOARD=BOARD_NONE -DUSE_LUFA_CONFIG_HEADER
 INCS := -Isrc -Igen -I$(BUILD) -I$(LUFA_PATH)/..
 AVR_CFLAGS := -mmcu=$(MCU) -Os -std=gnu11 -ffunction-sections -fdata-sections \
 	-fshort-enums -fno-strict-aliasing $(DEFS) $(INCS)
 WARN := -Wall -Wextra -Werror
 AVR_LDFLAGS := -mmcu=$(MCU) -Wl,--gc-sections \
 	-Wl,--defsym=__TEXT_REGION_LENGTH__=$(APP_MAX)
+FULL_LDFLAGS := -Wl,--section-start=.sniff_table=$(SNIFF_TABLE) \
+	-Wl,-Tdata=$(DATA_START)
 
-MIN_OBJ := $(patsubst src/%.c,$(BUILD)/minimal/%.o,$(PORTABLE) src/main.c src/usb_poll.c) \
-	$(patsubst $(LUFA_PATH)/%.c,$(BUILD)/minimal/lufa/%.o,$(LUFA_SRC))
+objs = $(patsubst src/%.c,$(BUILD)/$(1)/%.o,$(AVR_SRC)) \
+	$(patsubst $(LUFA_PATH)/%.c,$(BUILD)/$(1)/lufa/%.o,$(LUFA_SRC))
+MIN_OBJ := $(call objs,minimal)
+FULL_OBJ := $(call objs,full) $(BUILD)/full/timed.o
+HEADERS := $(BUILD)/buildinfo.h gen/xumer_spec.h $(wildcard src/*.h)
 
 .PHONY: all clean test portcheck
-all: $(BUILD)/minimal.hex $(BUILD)/cyclecheck.txt portcheck
+all: $(BUILD)/minimal.hex $(BUILD)/full.hex $(BUILD)/cyclecheck.txt portcheck
 
 $(BUILD)/buildinfo.h: FORCE
-	$(PYTHON) ../tools/buildinfo.py --out $@ --version $(FW_VERSION) --root .. \
+	$(PYTHON) ../tools/buildinfo.py --out $@ --root .. \
 		$(if $(GIT_COMMIT),--commit $(GIT_COMMIT) --dirty $(GIT_DIRTY))
-
-$(BUILD)/minimal/%.o: src/%.c $(BUILD)/buildinfo.h gen/xumer_spec.h $(wildcard src/*.h)
-	@mkdir -p $(dir $@)
-	avr-gcc $(AVR_CFLAGS) $(WARN) -c $< -o $@
 
 $(BUILD)/minimal/lufa/%.o: $(LUFA_PATH)/%.c src/LUFAConfig.h
 	@mkdir -p $(dir $@)
-	avr-gcc $(AVR_CFLAGS) -c $< -o $@
+	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_MINIMAL -c $< -o $@
+
+$(BUILD)/full/lufa/%.o: $(LUFA_PATH)/%.c src/LUFAConfig.h
+	@mkdir -p $(dir $@)
+	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_FULL -c $< -o $@
+
+$(BUILD)/minimal/%.o: src/%.c $(HEADERS)
+	@mkdir -p $(dir $@)
+	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_MINIMAL $(WARN) -c $< -o $@
+
+$(BUILD)/full/%.o: src/%.c $(HEADERS)
+	@mkdir -p $(dir $@)
+	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_FULL $(WARN) -c $< -o $@
+
+$(BUILD)/full/timed.o: src/timed.S $(HEADERS)
+	@mkdir -p $(dir $@)
+	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_FULL -c $< -o $@
 
 $(BUILD)/minimal.elf: $(MIN_OBJ)
 	avr-gcc $(AVR_LDFLAGS) $^ -o $@
 	avr-size $@
 
-$(BUILD)/minimal.hex: $(BUILD)/minimal.elf
+$(BUILD)/full.elf: $(FULL_OBJ)
+	avr-gcc $(AVR_LDFLAGS) $(FULL_LDFLAGS) $^ -o $@
+	avr-size $@
+
+$(BUILD)/%.hex: $(BUILD)/%.elf
 	avr-objcopy -O ihex -R .eeprom -R .fuse -R .lock -R .signature $< $@
 	sha256sum $@
 
-$(BUILD)/cyclecheck.txt: $(BUILD)/minimal.elf
-	$(PYTHON) ../tools/cyclecheck.py $< --report $@ --nm $(NM)
+$(BUILD)/cyclecheck.txt: $(BUILD)/minimal.elf $(BUILD)/full.elf
+	$(PYTHON) ../tools/cyclecheck.py $^ --spec ../spec/xumer.toml --report $@ \
+		--nm $(NM) --objdump $(OBJDUMP)
 
-portcheck: $(BUILD)/minimal.elf
-	$(PYTHON) ../tools/portcheck.py $< --objdump avr-objdump
+portcheck: $(BUILD)/minimal.elf $(BUILD)/full.elf
+	$(PYTHON) ../tools/portcheck.py $(BUILD)/minimal.elf --objdump $(OBJDUMP) \
+		--nm $(NM)
+	$(PYTHON) ../tools/portcheck.py $(BUILD)/full.elf --full \
+		--objdump $(OBJDUMP) --nm $(NM)
 
 HOST_CC ?= gcc
 HOST_BUILD := build/host
-HOST_CFLAGS := -std=gnu11 -O0 -g --coverage $(WARN) -I$(CURDIR)/test -I$(CURDIR)/src \
-	-I$(CURDIR)/gen -DXU_IMAGE_MINIMAL
+HOST_CFLAGS := -std=gnu11 -O0 -g --coverage $(WARN) -I$(CURDIR)/test \
+	-I$(CURDIR)/src -I$(CURDIR)/gen -DXU_IMAGE_FULL
 
 $(HOST_BUILD)/unit: $(PORTABLE) $(wildcard test/*.c test/*.h src/*.h) gen/xumer_spec.h
 	@mkdir -p $(dir $@)
-	cd $(HOST_BUILD) && $(HOST_CC) $(HOST_CFLAGS) $(addprefix $(CURDIR)/,$(PORTABLE) $(wildcard test/*.c)) -o unit
+	cd $(HOST_BUILD) && $(HOST_CC) $(HOST_CFLAGS) \
+		$(addprefix $(CURDIR)/,$(PORTABLE) $(wildcard test/*.c)) -o unit
 
 test: $(HOST_BUILD)/unit
 	rm -f $(HOST_BUILD)/*.gcda

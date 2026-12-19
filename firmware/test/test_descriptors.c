@@ -2,6 +2,7 @@
 
 #include "check.h"
 #include "descriptors.h"
+#include "xumer_spec.h"
 
 static const uint8_t *bytes_of(xu_descriptor_t d) {
   return (const uint8_t *)d.addr;
@@ -33,8 +34,9 @@ static void test_device(void) {
   CHECK_EQ(p[7], 32);
   CHECK_EQ(p[8] | p[9] << 8, 0x1209);
   CHECK_EQ(p[10] | p[11] << 8, 0x0001);
-  /* bcdDevice: firmware 12.34 of test/buildinfo.h */
-  CHECK_EQ(p[12] | p[13] << 8, 0x1234);
+  /* bcdDevice: firmware.version major.minor in BCD */
+  CHECK_EQ(p[12] | p[13] << 8,
+           (XU_FIRMWARE_VERSION_MAJOR << 8) | XU_FIRMWARE_VERSION_MINOR);
   CHECK_EQ(p[14], 1);
   CHECK_EQ(p[15], 2);
   CHECK_EQ(p[16], 3);

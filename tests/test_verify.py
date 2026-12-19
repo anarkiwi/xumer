@@ -8,7 +8,7 @@ import pytest
 from tests.helpers import BUILD_B, image_data, write_hex
 from xumer import cli, hexfile
 from xumer.fake import FakeBackend
-from xumer.verify import Stage0, Stage0Config, Sysfs
+from xumer.verify import Stage0, Stage0Config, StepFailed, Sysfs
 
 V14 = image_data("cc" * 20)
 V14[700:704] = 0
@@ -61,35 +61,29 @@ class Bench:
 
 
 class FakeSysfs:
-    """sysfs authorization for the fake board's bus."""
+    """The hub port of the fake board."""
 
     def __init__(self, board, usable=True):
         self.board = board
         self.ok = usable
-        self.default = "1"
-
-    def usable(self, bus, euid):
-        return self.ok and bus == self.board.bus and euid == 0
-
-    def authorized_default(self, bus):
-        del bus
-        return self.default
-
-    def set_authorized_default(self, bus, value):
-        del bus
-        self.default = str(value)
-        self.board.authorized = self.default == "1"
+        self.writes = []
 
     def find(self, vid, pid, bus):
-        del bus
-        self.board.present()
-        if self.board.waiting == "bootloader" and (vid, pid) == (0x03EB, 0x2FF0):
-            return "dev"
+        if (vid, pid, bus) == (0x1209, 0x0001, self.board.bus):
+            return "1-1.4"
         return None
 
-    def authorize(self, path):
-        assert path == "dev"
-        self.board.authorize()
+    @staticmethod
+    def port_control(device):
+        return f"{device}:disable"
+
+    def usable(self, control, euid):
+        return self.ok and euid == 0 and control == "1-1.4:disable"
+
+    def set_disabled(self, control, disabled):
+        assert control == "1-1.4:disable"
+        self.writes.append(disabled)
+        self.board.set_port(not disabled)
 
 
 @pytest.fixture(name="bench")
@@ -135,7 +129,10 @@ def test_stage0_passes(bench, hex_b, tmp_path):
     )
     assert lines[2]["values"]["echo"] == "not_supported"
     assert lines[3]["values"]["enter_s"] == pytest.approx(1.0, abs=0.2)
-    assert 20 <= lines[7]["values"]["bootloader_s"] <= 25
+    guard = lines[7]["values"]
+    assert guard["guard_hold_s"] == 25 and guard["control_hold_s"] == 10
+    assert guard["bootloader_after_s"] < 1 and guard["application_after_s"] < 1
+    assert st.sysfs.writes == [True, False, True, False, False]
     assert bench.calls.count(["dfu-programmer", "atmega32u2", "erase"]) == 1
     path = st.write("T")
     assert [json.loads(x)["step"] for x in path.read_text().splitlines()] == names
@@ -183,14 +180,24 @@ def test_wrong_image_fails_identity_check(bench, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "guard_s,message", [(5.0, "outside 20-25 s"), (100.0, "no bootloader within")]
+    "guard_s,message",
+    [(30.0, "guard hold of 25 s: the application came back"), (5.0, "control hold of 10 s")],
 )
 def test_guard_timing_enforced(bench, hex_b, tmp_path, monkeypatch, guard_s, message):
     monkeypatch.setattr("xumer.fake.ENUMERATION_GUARD_S", guard_s)
     st = stage(bench, hex_b, tmp_path, round_trips=1)
     assert not st.run()
     assert message in st.lines[-1]["values"]["error"]
-    assert st.sysfs.default == "1"
+    assert st.sysfs.writes[-1] is False and bench.board.port_enabled
+
+
+def test_guarded_boot_needs_the_port(bench, hex_b, tmp_path):
+    st = stage(bench, hex_b, tmp_path, round_trips=1, sysfs=FakeSysfs(bench.board, usable=False))
+    assert st.run()
+    assert st.lines[-1]["result"] == "skipped"
+    st.sysfs.find = lambda vid, pid, bus: None
+    with pytest.raises(StepFailed, match="not in sysfs"):
+        st.guarded_boot()
 
 
 def test_no_adapter(bench, hex_b, tmp_path):
@@ -198,30 +205,33 @@ def test_no_adapter(bench, hex_b, tmp_path):
     st = stage(bench, hex_b, tmp_path)
     assert not st.run()
     assert st.lines[-1]["values"]["error"] == "no adapter found"
-    with pytest.raises(Exception, match="adapter not found"):
-        st._bus()  # pylint: disable=protected-access
+    with pytest.raises(StepFailed, match="0 xumer applications"):
+        st.guarded_boot()
 
 
 def test_real_sysfs(tmp_path):
     root = tmp_path / "sys" / "bus" / "usb" / "devices"
-    (root / "usb3").mkdir(parents=True)
-    (root / "usb3" / "authorized_default").write_text("1\n")
-    dev = root / "3-1"
-    dev.mkdir()
-    (dev / "idVendor").write_text("03eb\n")
-    (dev / "idProduct").write_text("2ff0\n")
+    dev = root / "3-1.4"
+    dev.mkdir(parents=True)
+    (dev / "idVendor").write_text("1209\n")
+    (dev / "idProduct").write_text("0001\n")
     (dev / "busnum").write_text("3\n")
     (root / "3-2").mkdir()
     sysfs = Sysfs(tmp_path / "sys")
-    assert sysfs.usable(3, 0)
-    assert not sysfs.usable(3, 1000)
-    assert not sysfs.usable(4, 0)
-    sysfs.set_authorized_default(3, 0)
-    assert sysfs.authorized_default(3) == "0"
-    assert sysfs.find(0x03EB, 0x2FF0, 3) == dev
-    assert sysfs.find(0x03EB, 0x2FF0, 2) is None
-    sysfs.authorize(dev)
-    assert (dev / "authorized").read_text() == "1\n"
+    assert sysfs.find(0x1209, 0x0001, 3) == dev
+    assert sysfs.find(0x1209, 0x0001, 2) is None
+    control = sysfs.port_control(dev)
+    assert control == root / "3-1:1.0" / "3-1-port4" / "disable"
+    assert sysfs.port_control(root / "3-2") == root / "3-0:1.0" / "usb3-port2" / "disable"
+    assert not sysfs.usable(control, 0)
+    control.parent.mkdir(parents=True)
+    control.write_text("0\n")
+    assert sysfs.usable(control, 0)
+    assert not sysfs.usable(control, 1000)
+    sysfs.set_disabled(control, True)
+    assert control.read_text() == "1\n"
+    sysfs.set_disabled(control, False)
+    assert control.read_text() == "0\n"
 
 
 def test_cli_verify(bench, hex_b, tmp_path, monkeypatch):

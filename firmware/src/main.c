@@ -1,6 +1,5 @@
-/* xumer minimal image: USB identity, identify, enter_dfu, reboot, abort and
- * the two start-up guards. Every bulk command answers not_supported, and no
- * IEC pin is touched. Interrupts stay disabled; USB is polled. */
+/* xumer firmware: USB identity, management requests, the start-up guards and
+ * the bulk command engine. Interrupts stay disabled; USB is polled. */
 #include <avr/boot.h>
 #include <avr/interrupt.h>
 #include <avr/io.h>
@@ -10,18 +9,16 @@
 
 #include <LUFA/Drivers/USB/USB.h>
 
-#include "command.h"
 #include "control.h"
 #include "descriptors.h"
+#include "engine.h"
 #include "guards.h"
+#include "hw_avr.h"
 #include "identify.h"
 #include "usb_poll.h"
 #include "xu_image.h"
 #include "xumer_spec.h"
 
-/* Timer 1 runs from the CPU clock divided by 1024 (CS12 and CS10). */
-#define TIMER1_DIVIDER 1024UL
-#define TICKS_PER_S (XU_BOARD_CPU_HZ / TIMER1_DIVIDER)
 /* Watchdog prescale WDP = 1: 4K oscillator cycles; the reset comes at the
  * second time-out, 64 ms typical (datasheet doc 7799, Tables 10-1, 10-3). */
 #define WDT_PRESCALE 1
@@ -34,19 +31,14 @@
 _Static_assert((WDT_RESET_MS_AT_PRESCALE_0 << WDT_PRESCALE) ==
                    XU_USB_TIMING_WATCHDOG_MS,
                "watchdog prescale does not give usb.timing.watchdog_ms");
-_Static_assert(XU_BOARD_CPU_HZ % TIMER1_DIVIDER == 0,
-               "timer ticks must be whole per second");
+_Static_assert(XU_IMAGE_CAPS <= 0xFFFFFFFFULL, "the engine keeps 32 caps bits");
 
 static xu_bootloop_t bootloop __attribute__((section(".noinit")));
 static xu_serial_descriptor_t serial_descriptor;
-static xu_session_t session;
-static xu_bulk_t bulk;
-static xu_clock_t clock;
+static xu_engine_t engine;
 static xu_enum_guard_t enum_guard;
 static uint8_t reset_cause;
 static uint8_t configured;
-
-static uint32_t now(void) { return xu_clock_advance(&clock, TCNT1); }
 
 static void bulk_endpoints_reset(void) {
   Endpoint_ResetEndpoint(XU_USB_EP_IN);
@@ -57,6 +49,7 @@ static void bulk_endpoints_reset(void) {
 static void enter_bootloader(void) __attribute__((noreturn));
 static void enter_bootloader(void) {
   cli();
+  xu_hw_bus_release_all();
   wdt_disable();
   TCCR1B = 0;
   TCCR1A = 0;
@@ -75,6 +68,7 @@ static void enter_bootloader(void) {
 
 static void reboot(void) __attribute__((noreturn));
 static void reboot(void) {
+  xu_hw_bus_release_all();
   xu_bootloop_mark_reboot(&bootloop);
   wdt_enable(WDT_SHORTEST);
   for (;;) {
@@ -86,10 +80,10 @@ static void reboot(void) {
 static void finish_out_request(void) {
   Endpoint_ClearSETUP();
   Endpoint_ClearStatusStage();
-  uint32_t start = now();
+  uint32_t start = xu_hw_now();
   uint32_t limit =
-      xu_ms_to_ticks(XU_USB_TIMING_CONTROL_SERVICE_MAX_MS, TICKS_PER_S);
-  while (!Endpoint_IsINReady() && now() - start < limit) {
+      xu_ms_to_ticks(XU_USB_TIMING_CONTROL_SERVICE_MAX_MS, XU_TICKS_PER_S);
+  while (!Endpoint_IsINReady() && xu_hw_now() - start < limit) {
     wdt_reset();
   }
 }
@@ -110,26 +104,28 @@ void EVENT_USB_Device_ControlRequest(void) {
     return;
   case XU_CTL_ENTER_DFU:
     finish_out_request();
+    xu_engine_abort(&engine, buf);
     bulk_endpoints_reset();
-    xu_bulk_reset(&bulk);
     enter_bootloader();
   case XU_CTL_IDENTIFY:
-    session.identified = 1;
-    session.version_ok = (setup.w_value >> 8) == XU_PROTOCOL_MAJOR;
+    xu_engine_identify(&engine, setup.w_value);
     xu_identify_fill(buf, reset_cause);
     reply(buf, XU_USB_IDENTIFY_BYTES);
     return;
   case XU_CTL_ABORT:
-    if (bulk.state != XU_BULK_IDLE) {
+    if (xu_engine_abort(&engine, buf)) {
       bulk_endpoints_reset();
     }
-    xu_bulk_abort(&bulk, buf);
     reply(buf, XU_USB_ABORT_REPLY_BYTES);
+    return;
+  case XU_CTL_LINES:
+    xu_engine_lines(&engine, buf);
+    reply(buf, XU_LINES_REPLY_BYTES);
     return;
   case XU_CTL_REBOOT:
     finish_out_request();
+    xu_engine_abort(&engine, buf);
     reboot();
-  case XU_CTL_LINES:
   case XU_CTL_STALL:
   default:
     Endpoint_ClearSETUP();
@@ -138,16 +134,10 @@ void EVENT_USB_Device_ControlRequest(void) {
   }
 }
 
-static void session_reset(void) {
-  session.identified = 0;
-  session.version_ok = 0;
-  xu_bulk_reset(&bulk);
-}
-
-void EVENT_USB_Device_Reset(void) { session_reset(); }
+void EVENT_USB_Device_Reset(void) { xu_engine_session_reset(&engine); }
 
 void EVENT_USB_Device_ConfigurationChanged(void) {
-  session_reset();
+  xu_engine_session_reset(&engine);
   if (USB_Device_ConfigurationNumber) {
     configured = 1;
   }
@@ -168,51 +158,6 @@ uint16_t CALLBACK_USB_GetDescriptor(const uint16_t wValue,
   return desc.size;
 }
 
-static void bulk_read_out(void) {
-  Endpoint_SelectEndpoint(XU_USB_EP_OUT);
-  if (!Endpoint_IsOUTReceived()) {
-    return;
-  }
-  uint16_t count = Endpoint_BytesInEndpoint();
-  if (bulk.state == XU_BULK_IDLE) {
-    uint8_t packet[XU_USB_BANK_BYTES];
-    uint8_t len = count > sizeof(packet) ? sizeof(packet) : (uint8_t)count;
-    for (uint8_t i = 0; i < len; i++) {
-      packet[i] = Endpoint_Read_8();
-    }
-    Endpoint_ClearOUT();
-    xu_bulk_command(&bulk, packet, len, &session, now(), TICKS_PER_S);
-  } else {
-    Endpoint_ClearOUT();
-    xu_bulk_out_data(&bulk, count);
-  }
-}
-
-static void bulk_service(void) {
-  if (USB_DeviceState != DEVICE_STATE_Configured) {
-    return;
-  }
-  if (xu_bulk_wants_out(&bulk)) {
-    bulk_read_out();
-  }
-  xu_bulk_action_t action = xu_bulk_step(&bulk, now());
-  if (action != XU_BULK_NONE) {
-    Endpoint_SelectEndpoint(XU_USB_EP_IN);
-    if (Endpoint_IsINReady()) {
-      if (action == XU_BULK_SEND_STATUS) {
-        for (uint8_t i = 0; i < XU_USB_STATUS_BYTES; i++) {
-          Endpoint_Write_8(bulk.status[i]);
-        }
-      }
-      Endpoint_ClearIN();
-      if (xu_bulk_sent(&bulk)) {
-        xu_bootloop_clear(&bootloop);
-      }
-    }
-  }
-  Endpoint_SelectEndpoint(ENDPOINT_CONTROLEP);
-}
-
 static void read_serial(void) {
   uint8_t serial[XU_SERIAL_BYTES];
   for (uint8_t i = 0; i < XU_SERIAL_BYTES; i++) {
@@ -222,6 +167,7 @@ static void read_serial(void) {
 }
 
 int main(void) {
+  xu_hw_bus_init();
   clock_prescale_set(clock_div_1);
   /* After the bootloader's jump the vectors may still select the boot
    * section: move them back to 0. Interrupts stay off. */
@@ -236,20 +182,21 @@ int main(void) {
     enter_bootloader();
   }
   wdt_enable(WDT_PRESCALE);
-  TCCR1A = 0;
-  TCCR1B = (1 << CS12) | (1 << CS10);
-  xu_clock_init(&clock, TCNT1);
+  xu_hw_timer_init();
+  xu_engine_init(&engine, (uint32_t)XU_IMAGE_CAPS);
   xu_enum_guard_init(
       &enum_guard, 0,
-      xu_ms_to_ticks(XU_USB_TIMING_ENUMERATION_GUARD_MS, TICKS_PER_S));
+      xu_ms_to_ticks(XU_USB_TIMING_ENUMERATION_GUARD_MS, XU_TICKS_PER_S));
   read_serial();
-  session_reset();
   USB_Init();
   for (;;) {
     wdt_reset();
     xu_usb_poll();
-    bulk_service();
-    if (xu_enum_guard_update(&enum_guard, now(), configured)) {
+    if (USB_DeviceState == DEVICE_STATE_Configured &&
+        xu_engine_poll(&engine, xu_hw_now())) {
+      xu_bootloop_clear(&bootloop);
+    }
+    if (xu_enum_guard_update(&enum_guard, xu_hw_now(), configured)) {
       enter_bootloader();
     }
   }

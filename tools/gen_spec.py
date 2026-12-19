@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
 import sys
 import tomllib
 
@@ -17,6 +18,8 @@ HEADER = pathlib.Path("firmware") / "gen" / "xumer_spec.h"
 MODULE = pathlib.Path("xumer") / "spec.py"
 DIGEST_BYTES = 8
 INDENT = "    "
+PIN = re.compile(r"P([A-Z])([0-7])")
+VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 
 def digest(raw):
@@ -53,6 +56,27 @@ def c_macros(table, prefix=()):
     return out
 
 
+def pin_macros(pins):
+    """Port letter and bit of every single-pin entry of [pins]."""
+    out = []
+    for key, value in pins.items():
+        match = PIN.fullmatch(value) if isinstance(value, str) else None
+        if match:
+            name = c_name(("pins", key))
+            out.append((name + "_PORT", f"'{match[1]}'"))
+            out.append((name + "_BIT", match[2]))
+    return out
+
+
+def version_macros(version):
+    """Numeric parts of the firmware version."""
+    match = VERSION.fullmatch(version)
+    if not match:
+        raise ValueError(f"firmware.version must be MAJOR.MINOR.PATCH: {version!r}")
+    names = ("MAJOR", "MINOR", "PATCH")
+    return [(f"XU_FIRMWARE_VERSION_{name}", part) for name, part in zip(names, match.groups())]
+
+
 def header_text(spec, raw):
     """The firmware header for a parsed toml and its bytes."""
     lines = [
@@ -62,7 +86,9 @@ def header_text(spec, raw):
         "#define XUMER_SPEC_H",
         "",
     ]
-    lines += [f"#define {name} {value}" for name, value in c_macros(spec)]
+    macros = c_macros(spec) + pin_macros(spec["pins"])
+    macros += version_macros(spec["firmware"]["version"])
+    lines += [f"#define {name} {value}" for name, value in macros]
     caps = spec["caps"]
     mask = 0
     for name in caps["minimal_image"]:

@@ -5,10 +5,12 @@ import hashlib
 import numpy as np
 
 from xumer import hexfile
+from xumer.fake import FakeBoard
 from xumer.spec import SPEC_DIGEST
 
 BUILD_A = "aa" * 20
 BUILD_B = "bb" * 20
+FULL_CAPS = 0x60F
 
 
 def identify_bytes(build_id=BUILD_A, kind=0, caps=1, major=0, minor=1, digest=SPEC_DIGEST):
@@ -42,3 +44,16 @@ def write_hex(path, data):
     """Write data at address 0 as an Intel HEX file."""
     path.write_text(hexfile.dump(data), encoding="ascii")
     return path
+
+
+def full_board(clock, build_id=BUILD_A, **iec):
+    """A board running the full image of build_id, its IEC bus set from iec."""
+    board = FakeBoard(clock, image=hexfile.parse(hexfile.dump(full_data(build_id))))
+    for name, value in iec.items():
+        setattr(board.iec, name, value)
+    return board
+
+
+def full_data(build_id=BUILD_A):
+    """Application bytes of a full image."""
+    return image_data(build_id, kind=1, caps=FULL_CAPS)

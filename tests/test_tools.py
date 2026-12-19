@@ -1,5 +1,6 @@
 """The generator, build-info and cycle checker tools."""
 
+import pathlib
 import shutil
 import subprocess
 
@@ -52,16 +53,13 @@ def test_header_rejects_odd_strings():
 def test_buildinfo(tmp_path, capsys):
     out = tmp_path / "b.h"
     commit = "0123456789abcdef0123456789abcdef01234567"
-    argv = ["--out", str(out), "--version", "1.2.3", "--commit", commit.upper(), "--dirty", "1"]
-    assert buildinfo.main(argv) == 0
+    assert buildinfo.main(["--out", str(out), "--commit", commit.upper(), "--dirty", "1"]) == 0
     text = out.read_text()
-    assert "#define XU_FW_MAJOR 1\n" in text and "#define XU_FW_PATCH 3\n" in text
     assert "#define XU_BUILD_ID_BYTES 0x01, 0x23," in text
     assert "#define XU_BUILD_DIRTY 1\n" in text
-    assert buildinfo.main(["--out", str(out), "--version", "1.2", "--commit", commit]) == 2
-    assert buildinfo.main(["--out", str(out), "--version", "1.2.3", "--commit", "xyz"]) == 2
-    assert buildinfo.main(["--out", str(out), "--version", "100.0.0", "--commit", commit]) == 2
-    assert "out of range" in capsys.readouterr().err
+    assert "XU_FW" not in text
+    assert buildinfo.main(["--out", str(out), "--commit", "xyz"]) == 2
+    assert "40 lower-case hex" in capsys.readouterr().err
 
 
 def test_buildinfo_from_git(tmp_path):
@@ -76,41 +74,100 @@ def test_buildinfo_from_git(tmp_path):
     (tmp_path / "f").write_text("y")
     assert buildinfo.from_git(tmp_path)[1]
     out = tmp_path / "h.h"
-    assert buildinfo.main(["--out", str(out), "--version", "0.1.0", "--root", str(tmp_path)]) == 0
+    assert buildinfo.main(["--out", str(out), "--root", str(tmp_path)]) == 0
     assert "#define XU_BUILD_DIRTY 1" in out.read_text()
 
 
-NM = """00800100 B serial_descriptor
-00000110 T xt_xb_read_f16_enter
-00000120 T xt_xb_read_f16_sample0
-00000140 T xt_xb_read_f16_exit
-00000200 T xt_sniff_enter
-         U undefined_symbol
-"""
+DATA = pathlib.Path(__file__).parent / "data"
+TIMED = (DATA / "timed_full.dis").read_text()
+TIMED_NM = (DATA / "timed_full.nm").read_text()
 
 
-def test_cyclecheck_finds_sections():
-    names = [name for _, name in cyclecheck.symbols(NM)]
-    sections = cyclecheck.timed_sections(names)
-    assert sections == {"xb_read_f16": {"enter", "sample0", "exit"}, "sniff": {"enter"}}
-    lines, failures = cyclecheck.check(sections)
-    assert "sniff: missing exit label" in failures
-    assert len(lines) == 3
-    assert cyclecheck.check({}) == (["section | constraint | required | measured | result"], [])
+def check_timed(disassembly=TIMED, nm=TIMED_NM, **consts):
+    found = cyclecheck.symbols(nm)
+    addresses = {name: address for address, name in found}
+    values = {name: address for address, name in found if cyclecheck.CONSTANT.match(name)}
+    values["xu_sniff_table"] = addresses["xu_sniff_table"] & 0xFFFF
+    values.update(consts)
+    sections = cyclecheck.timed_sections(addresses)
+    code = cyclecheck.parse_disassembly(disassembly)
+    return cyclecheck.check(sections, addresses, values, code, spec.SPEC)
 
 
-def test_cyclecheck_main(tmp_path):
-    nm = tmp_path / "nm"
-    nm.write_text("#!/bin/sh\necho '00000100 T main'\n")
-    nm.chmod(0o755)
+def mutate(old, new):
+    assert TIMED.count(old) == 1
+    return TIMED.replace(old, new)
+
+
+def failing(result):
+    return {line.split(" | ")[1] for line in result[0] if line.endswith("FAIL")}
+
+
+def test_cyclecheck_built_sections_pass():
+    lines, failures = check_timed()
+    assert not failures
+    assert "sniff | loop period, no change | = 12 | [12] | ok" in lines
+    assert "sniff | change -> next sample | = 40 | [40] | ok" in lines
+    assert "release_clk | release -> first poll | = 6 | [6] | ok" in lines
+    assert len([line for line in lines if line.startswith("release_")]) == 5 * 7
+
+
+def test_cyclecheck_catches_timing_changes():
+    slow_idle = mutate("20ce:\t00 00       \tnop", "20ce:\t00 00       \tlpm")
+    assert failing(check_timed(slow_idle)) == {
+        "loop period, no change",
+        "every loop path keeps the phase",
+    }
+    wrong_offset = mutate("sbiw\tr24, 0x07", "sbiw\tr24, 0x06")
+    assert failing(check_timed(wrong_offset)) == {"timestamp offset subtracted"}
+    short_bank = mutate("2140:\t00 00       \tnop", "2140:\t00 00       \tsei")
+    assert failing(check_timed(short_bank)) == {"no sei, reti or calls"}
+    assert failing(check_timed(xc_sniff_stamp_offset=6)) == {
+        "sample -> timestamp read",
+        "timestamp offset subtracted",
+    }
+    assert failing(check_timed(xc_sniff_sync_target=2)) == {"sync target"}
+    assert failing(check_timed(xu_sniff_table=0x180)) == {"line table 256-byte aligned"}
+    short_count = mutate("ldi\tr26, 0xAC\t; 172\n    21aa", "ldi\tr26, 0xAB\t; 171\n    21aa")
+    assert failing(check_timed(short_count)) == {"counter loads polls + 1"}
+    assert failing(check_timed(xc_release_polls=10000)) == {
+        "counter loads polls + 1",
+        "polls x period",
+    }
+
+
+def test_cyclecheck_rejects_unchecked_loops_and_sections():
+    loose = mutate("rjmp\t.-22     \t; 0x20c0", "rjmp\t.-18     \t; 0x20c4")
+    assert failing(check_timed(loose)) == {"paths"}
+    extra = TIMED_NM + "00002300 T xt_foo_enter\n00002302 T xt_foo_exit\n"
+    assert failing(check_timed(nm=extra)) == {"checker rules"}
+    missing = TIMED_NM.replace("T xt_sniff_stamp\n", "T unrelated\n")
+    assert failing(check_timed(nm=missing)) == {"labels"}
+    assert cyclecheck.check({}) == ([cyclecheck.HEADER], [])
+    skip_last = "    100:\tb0 99       \tsbic\t0x16, 0\t; 22\n"
+    with pytest.raises(cyclecheck.CheckError):
+        cyclecheck.paths(cyclecheck.parse_disassembly(skip_last), 0x100, set())
+
+
+def tool_script(path, text):
+    path.write_text(f"#!/bin/sh\ncat <<'END'\n{text}END\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_cyclecheck_main(tmp_path, capsys):
+    nm = tool_script(tmp_path / "nm", TIMED_NM)
+    objdump = tool_script(tmp_path / "objdump", TIMED)
     report = tmp_path / "r.txt"
-    assert cyclecheck.main(["x.elf", "--report", str(report), "--nm", str(nm)]) == 0
-    assert "0 timed section(s), 0 failure(s)" in report.read_text()
-    nm.write_text("#!/bin/sh\necho '00000100 T xt_a_enter'\necho '00000102 T xt_a_exit'\n")
-    assert cyclecheck.main(["x.elf", "--report", str(report), "--nm", str(nm)]) == 1
+    argv = ["a.elf", "--spec", str(gen_spec.ROOT / "spec" / "xumer.toml"), "--report", str(report)]
+    assert cyclecheck.main([*argv, "--nm", nm, "--objdump", objdump]) == 0
+    assert report.read_text().endswith("6 timed section(s), 0 failure(s)\n")
+    tool_script(tmp_path / "objdump", mutate("sbiw\tr24, 0x07", "sbiw\tr24, 0x06"))
+    assert cyclecheck.main([*argv, "--nm", nm, "--objdump", objdump]) == 1
+    assert "timestamp offset subtracted" in capsys.readouterr().err
 
 
-DISASSEMBLY = """
+PORTS = """
      9b8:\t0c 94 00 38 \tjmp\t0x7000\t; 0x7000
      9bc:\t8b b9       \tout\t0x0b, r24\t; 11
      9be:\t5f 9a       \tsbi\t0x0b, 7\t; 11
@@ -118,18 +175,38 @@ DISASSEMBLY = """
      9c4:\t80 93 e1 00 \tsts\t0x00E1, r24\t; 0x8000e1
      9c8:\t85 b7       \tin\tr24, 0x35\t; 53
      9ca:\t3e 9b       \tsbis\t0x07, 6\t; 7
+     9cc:\t29 b1       \tin\tr18, 0x09\t; 9
+     9ce:\t58 98       \tcbi\t0x0b, 0\t; 11
+"""
+PORT_NM = """000009b8 T main
+000009be T xu_hw_outputs
+000009c0 t .L8
+000009ca T xt_release_clk_sample
+000009cc T xt_sniff_sample
+000009ce t sniff_overflow
+00800100 B xu_sniff_table
 """
 
 
 def test_portcheck_finds_port_c_and_d():
-    found = portcheck.port_accesses(DISASSEMBLY)
-    assert [address for address, _ in found] == [0x9BC, 0x9BE, 0x9C0, 0x9CA]
+    found = portcheck.port_accesses(PORTS)
+    assert [address for address, _, _ in found] == [0x9BC, 0x9BE, 0x9C0, 0x9CA, 0x9CC, 0x9CE]
+    symbols = portcheck.code_symbols(PORT_NM)
+    assert portcheck.owner(symbols, 0x9C0) == "xu_hw_outputs"
+    assert portcheck.owner(symbols, 0x100) == "?"
+    full = portcheck.violations(found, symbols, full=True)
+    assert [(address, reason.split()[0]) for address, _, reason in full] == [
+        (0x9BC, "main"),
+        (0x9CE, "sniff_overflow"),
+    ]
+    assert len(portcheck.violations(found, symbols, full=False)) == len(found)
 
 
-def test_portcheck_main(tmp_path):
-    tool = tmp_path / "objdump"
-    tool.write_text("#!/bin/sh\nprintf '     9c8:\\t85 b7 \\tin\\tr24, 0x35\\n'\n")
-    tool.chmod(0o755)
-    assert portcheck.main(["x.elf", "--objdump", str(tool)]) == 0
-    tool.write_text("#!/bin/sh\nprintf '     9c8:\\t85 b7 \\tin\\tr24, 0x09\\n'\n")
-    assert portcheck.main(["x.elf", "--objdump", str(tool)]) == 1
+def test_portcheck_main(tmp_path, capsys):
+    nm = tool_script(tmp_path / "nm", PORT_NM)
+    objdump = tool_script(tmp_path / "objdump", "     9c8:\t85 b7 \tin\tr24, 0x35\n")
+    assert portcheck.main(["x.elf", "--objdump", objdump, "--nm", nm]) == 0
+    tool_script(tmp_path / "objdump", "     9cc:\t29 b1 \tin\tr18, 0x09\n")
+    assert portcheck.main(["x.elf", "--objdump", objdump, "--nm", nm, "--full"]) == 0
+    assert portcheck.main(["x.elf", "--objdump", objdump, "--nm", nm]) == 1
+    assert "the minimal image touches no IEC pin" in capsys.readouterr().err

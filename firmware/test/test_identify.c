@@ -19,13 +19,13 @@ void test_identify(void) {
   CHECK_EQ(b[4], 0);
   CHECK_EQ(b[5], 1);
   CHECK_EQ(b[6] | b[7] << 8, 64);
-  /* minimal image: dfu_entry (bit 0) only */
-  CHECK_EQ(le32(b + 8), 1);
+  /* full image: dfu_entry, echo, bus_reset, raw, trace_sniff, release_time */
+  CHECK_EQ(le32(b + 8), 0x60F);
   CHECK_EQ(le32(b + 12), 0);
-  CHECK_EQ(b[16], 12);
-  CHECK_EQ(b[17], 34);
-  CHECK_EQ(b[18] | b[19] << 8, 0x0506);
-  CHECK_EQ(b[20], 0);
+  CHECK_EQ(b[16], XU_FIRMWARE_VERSION_MAJOR);
+  CHECK_EQ(b[17], XU_FIRMWARE_VERSION_MINOR);
+  CHECK_EQ(b[18] | b[19] << 8, XU_FIRMWARE_VERSION_PATCH);
+  CHECK_EQ(b[20], 1);
   CHECK_EQ(b[21], 1);
   CHECK_EQ(b[22] | b[23] << 8, 0);
   CHECK_EQ(le32(b + 24), 16000000);

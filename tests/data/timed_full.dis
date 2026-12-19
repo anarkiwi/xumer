@@ -1,0 +1,324 @@
+00002066 <xt_sniff_enter>:
+    2066:	f8 94       	cli
+    2068:	2f 92       	push	r2
+    206a:	3f 92       	push	r3
+    206c:	4f 92       	push	r4
+    206e:	5f 92       	push	r5
+    2070:	6f 92       	push	r6
+    2072:	7f 92       	push	r7
+    2074:	8f 92       	push	r8
+    2076:	9f 92       	push	r9
+    2078:	af 92       	push	r10
+    207a:	cf 92       	push	r12
+    207c:	df 92       	push	r13
+    207e:	0f 93       	push	r16
+    2080:	1f 93       	push	r17
+    2082:	cf 93       	push	r28
+    2084:	df 93       	push	r29
+    2086:	6c 01       	movw	r12, r24
+    2088:	fc 01       	movw	r30, r24
+    208a:	a0 81       	ld	r26, Z
+    208c:	b1 81       	ldd	r27, Z+1	; 0x01
+    208e:	c2 81       	ldd	r28, Z+2	; 0x02
+    2090:	83 80       	ldd	r8, Z+3	; 0x03
+    2092:	94 80       	ldd	r9, Z+4	; 0x04
+    2094:	a5 80       	ldd	r10, Z+5	; 0x05
+    2096:	66 81       	ldd	r22, Z+6	; 0x06
+    2098:	0e e7       	ldi	r16, 0x7E	; 126
+    209a:	20 2e       	mov	r2, r16
+    209c:	01 e0       	ldi	r16, 0x01	; 1
+    209e:	30 2e       	mov	r3, r16
+    20a0:	00 e4       	ldi	r16, 0x40	; 64
+    20a2:	40 2e       	mov	r4, r16
+    20a4:	55 24       	eor	r5, r5
+    20a6:	66 24       	eor	r6, r6
+    20a8:	77 24       	eor	r7, r7
+    20aa:	f1 e0       	ldi	r31, 0x01	; 1
+    20ac:	e1 e0       	ldi	r30, 0x01	; 1
+
+000020ae <xt_sniff_sync>:
+    20ae:	80 91 84 00 	lds	r24, 0x0084	; 0x800084 <__TEXT_REGION_LENGTH__+0x7f9084>
+    20b2:	91 e0       	ldi	r25, 0x01	; 1
+    20b4:	98 1b       	sub	r25, r24
+    20b6:	93 70       	andi	r25, 0x03	; 3
+    20b8:	91 fd       	sbrc	r25, 1
+    20ba:	c8 95       	lpm
+    20bc:	90 fd       	sbrc	r25, 0
+    20be:	00 c0       	rjmp	.+0      	; 0x20c0 <xt_sniff_loop>
+
+000020c0 <xt_sniff_loop>:
+    20c0:	b0 99       	sbic	0x16, 0	; 22
+    20c2:	2b c0       	rjmp	.+86     	; 0x211a <sniff_overflow>
+
+000020c4 <xt_sniff_sample>:
+    20c4:	29 b1       	in	r18, 0x09	; 9
+    20c6:	36 99       	sbic	0x06, 6	; 6
+    20c8:	20 64       	ori	r18, 0x40	; 64
+    20ca:	2e 17       	cp	r18, r30
+    20cc:	21 f4       	brne	.+8      	; 0x20d6 <xt_sniff_stamp>
+    20ce:	00 00       	nop
+    20d0:	00 00       	nop
+    20d2:	00 00       	nop
+    20d4:	f5 cf       	rjmp	.-22     	; 0x20c0 <xt_sniff_loop>
+
+000020d6 <xt_sniff_stamp>:
+    20d6:	80 91 84 00 	lds	r24, 0x0084	; 0x800084 <__TEXT_REGION_LENGTH__+0x7f9084>
+    20da:	90 91 85 00 	lds	r25, 0x0085	; 0x800085 <__TEXT_REGION_LENGTH__+0x7f9085>
+    20de:	07 97       	sbiw	r24, 0x07	; 7
+    20e0:	e2 2f       	mov	r30, r18
+    20e2:	70 81       	ld	r23, Z
+    20e4:	a1 50       	subi	r26, 0x01	; 1
+    20e6:	b0 40       	sbci	r27, 0x00	; 0
+    20e8:	c0 40       	sbci	r28, 0x00	; 0
+    20ea:	f9 f1       	breq	.+126    	; 0x216a <sniff_done>
+    20ec:	60 52       	subi	r22, 0x20	; 32
+    20ee:	30 f0       	brcs	.+12     	; 0x20fc <xt_sniff_bank>
+    20f0:	00 00       	nop
+    20f2:	00 00       	nop
+    20f4:	00 00       	nop
+    20f6:	00 00       	nop
+    20f8:	00 00       	nop
+    20fa:	06 c0       	rjmp	.+12     	; 0x2108 <sniff_edge_write>
+
+000020fc <xt_sniff_bank>:
+    20fc:	20 92 e8 00 	sts	0x00E8, r2	; 0x8000e8 <__TEXT_REGION_LENGTH__+0x7f90e8>
+    2100:	10 91 e8 00 	lds	r17, 0x00E8	; 0x8000e8 <__TEXT_REGION_LENGTH__+0x7f90e8>
+    2104:	15 ff       	sbrs	r17, 5
+    2106:	35 c0       	rjmp	.+106    	; 0x2172 <sniff_overrun>
+
+00002108 <sniff_edge_write>:
+    2108:	80 93 f1 00 	sts	0x00F1, r24	; 0x8000f1 <__TEXT_REGION_LENGTH__+0x7f90f1>
+    210c:	90 93 f1 00 	sts	0x00F1, r25	; 0x8000f1 <__TEXT_REGION_LENGTH__+0x7f90f1>
+    2110:	70 93 f1 00 	sts	0x00F1, r23	; 0x8000f1 <__TEXT_REGION_LENGTH__+0x7f90f1>
+    2114:	10 92 f1 00 	sts	0x00F1, r1	; 0x8000f1 <__TEXT_REGION_LENGTH__+0x7f90f1>
+    2118:	d3 cf       	rjmp	.-90     	; 0x20c0 <xt_sniff_loop>
+
+0000211a <sniff_overflow>:
+    211a:	b0 9a       	sbi	0x16, 0	; 22
+    211c:	a8 95       	wdr
+    211e:	53 0c       	add	r5, r3
+    2120:	61 1c       	adc	r6, r1
+    2122:	71 1c       	adc	r7, r1
+    2124:	83 18       	sub	r8, r3
+    2126:	91 08       	sbc	r9, r1
+    2128:	a1 08       	sbc	r10, r1
+    212a:	09 f1       	breq	.+66     	; 0x216e <sniff_duration>
+    212c:	a1 50       	subi	r26, 0x01	; 1
+    212e:	b0 40       	sbci	r27, 0x00	; 0
+    2130:	c0 40       	sbci	r28, 0x00	; 0
+    2132:	d9 f0       	breq	.+54     	; 0x216a <sniff_done>
+    2134:	60 52       	subi	r22, 0x20	; 32
+    2136:	30 f0       	brcs	.+12     	; 0x2144 <sniff_time_bank>
+    2138:	00 00       	nop
+    213a:	00 00       	nop
+    213c:	00 00       	nop
+    213e:	00 00       	nop
+    2140:	00 00       	nop
+    2142:	06 c0       	rjmp	.+12     	; 0x2150 <sniff_time_write>
+
+00002144 <sniff_time_bank>:
+    2144:	20 92 e8 00 	sts	0x00E8, r2	; 0x8000e8 <__TEXT_REGION_LENGTH__+0x7f90e8>
+    2148:	10 91 e8 00 	lds	r17, 0x00E8	; 0x8000e8 <__TEXT_REGION_LENGTH__+0x7f90e8>
+    214c:	15 ff       	sbrs	r17, 5
+    214e:	11 c0       	rjmp	.+34     	; 0x2172 <sniff_overrun>
+
+00002150 <sniff_time_write>:
+    2150:	50 92 f1 00 	sts	0x00F1, r5	; 0x8000f1 <__TEXT_REGION_LENGTH__+0x7f90f1>
+    2154:	60 92 f1 00 	sts	0x00F1, r6	; 0x8000f1 <__TEXT_REGION_LENGTH__+0x7f90f1>
+    2158:	70 92 f1 00 	sts	0x00F1, r7	; 0x8000f1 <__TEXT_REGION_LENGTH__+0x7f90f1>
+    215c:	40 92 f1 00 	sts	0x00F1, r4	; 0x8000f1 <__TEXT_REGION_LENGTH__+0x7f90f1>
+    2160:	00 00       	nop
+    2162:	00 00       	nop
+    2164:	00 00       	nop
+    2166:	00 00       	nop
+    2168:	ab cf       	rjmp	.-170    	; 0x20c0 <xt_sniff_loop>
+
+0000216a <sniff_done>:
+    216a:	00 e0       	ldi	r16, 0x00	; 0
+    216c:	03 c0       	rjmp	.+6      	; 0x2174 <sniff_leave>
+
+0000216e <sniff_duration>:
+    216e:	02 e0       	ldi	r16, 0x02	; 2
+    2170:	01 c0       	rjmp	.+2      	; 0x2174 <sniff_leave>
+
+00002172 <sniff_overrun>:
+    2172:	01 e0       	ldi	r16, 0x01	; 1
+
+00002174 <sniff_leave>:
+    2174:	f6 01       	movw	r30, r12
+    2176:	a0 83       	st	Z, r26
+    2178:	b1 83       	std	Z+1, r27	; 0x01
+    217a:	c2 83       	std	Z+2, r28	; 0x02
+    217c:	83 82       	std	Z+3, r8	; 0x03
+    217e:	94 82       	std	Z+4, r9	; 0x04
+    2180:	a5 82       	std	Z+5, r10	; 0x05
+    2182:	66 83       	std	Z+6, r22	; 0x06
+    2184:	07 83       	std	Z+7, r16	; 0x07
+    2186:	df 91       	pop	r29
+    2188:	cf 91       	pop	r28
+    218a:	1f 91       	pop	r17
+    218c:	0f 91       	pop	r16
+    218e:	df 90       	pop	r13
+    2190:	cf 90       	pop	r12
+    2192:	af 90       	pop	r10
+    2194:	9f 90       	pop	r9
+    2196:	8f 90       	pop	r8
+    2198:	7f 90       	pop	r7
+    219a:	6f 90       	pop	r6
+    219c:	5f 90       	pop	r5
+    219e:	4f 90       	pop	r4
+    21a0:	3f 90       	pop	r3
+    21a2:	2f 90       	pop	r2
+
+000021a4 <xt_sniff_exit>:
+    21a4:	08 95       	ret
+
+000021a6 <xt_release_atn_enter>:
+    21a6:	f8 94       	cli
+    21a8:	ac ea       	ldi	r26, 0xAC	; 172
+    21aa:	ba e2       	ldi	r27, 0x2A	; 42
+
+000021ac <xt_release_atn_release>:
+    21ac:	47 98       	cbi	0x08, 7	; 8
+    21ae:	00 00       	nop
+    21b0:	00 00       	nop
+
+000021b2 <xt_release_atn_loop>:
+    21b2:	11 97       	sbiw	r26, 0x01	; 1
+    21b4:	39 f0       	breq	.+14     	; 0x21c4 <.L1^B1>
+
+000021b6 <xt_release_atn_sample>:
+    21b6:	36 9b       	sbis	0x06, 6	; 6
+    21b8:	fc cf       	rjmp	.-8      	; 0x21b2 <xt_release_atn_loop>
+    21ba:	8c ea       	ldi	r24, 0xAC	; 172
+    21bc:	9a e2       	ldi	r25, 0x2A	; 42
+    21be:	8a 1b       	sub	r24, r26
+    21c0:	9b 0b       	sbc	r25, r27
+    21c2:	02 c0       	rjmp	.+4      	; 0x21c8 <xt_release_atn_exit>
+
+000021c4 <.L1^B1>:
+    21c4:	88 27       	eor	r24, r24
+    21c6:	99 27       	eor	r25, r25
+
+000021c8 <xt_release_atn_exit>:
+    21c8:	08 95       	ret
+
+000021ca <xt_release_clk_enter>:
+    21ca:	f8 94       	cli
+    21cc:	ac ea       	ldi	r26, 0xAC	; 172
+    21ce:	ba e2       	ldi	r27, 0x2A	; 42
+
+000021d0 <xt_release_clk_release>:
+    21d0:	58 98       	cbi	0x0b, 0	; 11
+    21d2:	00 00       	nop
+    21d4:	00 00       	nop
+
+000021d6 <xt_release_clk_loop>:
+    21d6:	11 97       	sbiw	r26, 0x01	; 1
+    21d8:	39 f0       	breq	.+14     	; 0x21e8 <.L1^B2>
+
+000021da <xt_release_clk_sample>:
+    21da:	49 9b       	sbis	0x09, 1	; 9
+    21dc:	fc cf       	rjmp	.-8      	; 0x21d6 <xt_release_clk_loop>
+    21de:	8c ea       	ldi	r24, 0xAC	; 172
+    21e0:	9a e2       	ldi	r25, 0x2A	; 42
+    21e2:	8a 1b       	sub	r24, r26
+    21e4:	9b 0b       	sbc	r25, r27
+    21e6:	02 c0       	rjmp	.+4      	; 0x21ec <xt_release_clk_exit>
+
+000021e8 <.L1^B2>:
+    21e8:	88 27       	eor	r24, r24
+    21ea:	99 27       	eor	r25, r25
+
+000021ec <xt_release_clk_exit>:
+    21ec:	08 95       	ret
+
+000021ee <xt_release_data_enter>:
+    21ee:	f8 94       	cli
+    21f0:	ac ea       	ldi	r26, 0xAC	; 172
+    21f2:	ba e2       	ldi	r27, 0x2A	; 42
+
+000021f4 <xt_release_data_release>:
+    21f4:	5b 98       	cbi	0x0b, 3	; 11
+    21f6:	00 00       	nop
+    21f8:	00 00       	nop
+
+000021fa <xt_release_data_loop>:
+    21fa:	11 97       	sbiw	r26, 0x01	; 1
+    21fc:	39 f0       	breq	.+14     	; 0x220c <.L1^B3>
+
+000021fe <xt_release_data_sample>:
+    21fe:	4a 9b       	sbis	0x09, 2	; 9
+    2200:	fc cf       	rjmp	.-8      	; 0x21fa <xt_release_data_loop>
+    2202:	8c ea       	ldi	r24, 0xAC	; 172
+    2204:	9a e2       	ldi	r25, 0x2A	; 42
+    2206:	8a 1b       	sub	r24, r26
+    2208:	9b 0b       	sbc	r25, r27
+    220a:	02 c0       	rjmp	.+4      	; 0x2210 <xt_release_data_exit>
+
+0000220c <.L1^B3>:
+    220c:	88 27       	eor	r24, r24
+    220e:	99 27       	eor	r25, r25
+
+00002210 <xt_release_data_exit>:
+    2210:	08 95       	ret
+
+00002212 <xt_release_srq_enter>:
+    2212:	f8 94       	cli
+    2214:	ac ea       	ldi	r26, 0xAC	; 172
+    2216:	ba e2       	ldi	r27, 0x2A	; 42
+
+00002218 <xt_release_srq_release>:
+    2218:	5c 98       	cbi	0x0b, 4	; 11
+    221a:	00 00       	nop
+    221c:	00 00       	nop
+
+0000221e <xt_release_srq_loop>:
+    221e:	11 97       	sbiw	r26, 0x01	; 1
+    2220:	39 f0       	breq	.+14     	; 0x2230 <.L1^B4>
+
+00002222 <xt_release_srq_sample>:
+    2222:	4d 9b       	sbis	0x09, 5	; 9
+    2224:	fc cf       	rjmp	.-8      	; 0x221e <xt_release_srq_loop>
+    2226:	8c ea       	ldi	r24, 0xAC	; 172
+    2228:	9a e2       	ldi	r25, 0x2A	; 42
+    222a:	8a 1b       	sub	r24, r26
+    222c:	9b 0b       	sbc	r25, r27
+    222e:	02 c0       	rjmp	.+4      	; 0x2234 <xt_release_srq_exit>
+
+00002230 <.L1^B4>:
+    2230:	88 27       	eor	r24, r24
+    2232:	99 27       	eor	r25, r25
+
+00002234 <xt_release_srq_exit>:
+    2234:	08 95       	ret
+
+00002236 <xt_release_reset_enter>:
+    2236:	f8 94       	cli
+    2238:	ac ea       	ldi	r26, 0xAC	; 172
+    223a:	ba e2       	ldi	r27, 0x2A	; 42
+
+0000223c <xt_release_reset_release>:
+    223c:	5e 98       	cbi	0x0b, 6	; 11
+    223e:	00 00       	nop
+    2240:	00 00       	nop
+
+00002242 <xt_release_reset_loop>:
+    2242:	11 97       	sbiw	r26, 0x01	; 1
+    2244:	39 f0       	breq	.+14     	; 0x2254 <.L1^B5>
+
+00002246 <xt_release_reset_sample>:
+    2246:	4f 9b       	sbis	0x09, 7	; 9
+    2248:	fc cf       	rjmp	.-8      	; 0x2242 <xt_release_reset_loop>
+    224a:	8c ea       	ldi	r24, 0xAC	; 172
+    224c:	9a e2       	ldi	r25, 0x2A	; 42
+    224e:	8a 1b       	sub	r24, r26
+    2250:	9b 0b       	sbc	r25, r27
+    2252:	02 c0       	rjmp	.+4      	; 0x2258 <xt_release_reset_exit>
+
+00002254 <.L1^B5>:
+    2254:	88 27       	eor	r24, r24
+    2256:	99 27       	eor	r25, r25
+
+00002258 <xt_release_reset_exit>:
+    2258:	08 95       	ret

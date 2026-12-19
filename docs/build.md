@@ -13,22 +13,38 @@ docker build --target firmware-out --output artifacts/firmware \
   --build-arg GIT_DIRTY=$(git diff --quiet HEAD && echo 0 || echo 1) .
 ```
 
-writes `minimal.hex`, `minimal.elf` and the cycle checker report to
-`artifacts/firmware/` (gitignored). The build fails if the image does not fit
-the application area, if any instruction addresses the IEC ports
-(`tools/portcheck.py`), or if the cycle checker fails (`tools/cyclecheck.py`;
-the minimal image has no timed sections).
+writes `minimal.hex`, `full.hex`, their ELFs and the cycle checker report to
+`artifacts/firmware/` (gitignored). Both images come from the same sources;
+`-DXU_IMAGE_MINIMAL` or `-DXU_IMAGE_FULL` selects the image kind, its
+capability bits and whether the hardware layer touches the IEC pins. The
+build fails if an image does not fit the application area, if the port check
+fails (`tools/portcheck.py`: the minimal image addresses no IEC port; in the
+full image only `xu_hw_*` and the timed sections do, and the sniff loop only
+reads them), or if the cycle checker fails (`tools/cyclecheck.py`).
+
+The cycle checker disassembles each linked ELF, follows every path between
+the `xt_<section>_<point>` labels of the timed sections in `timed.S` and
+checks them against the toml: the sniff loop's sample period, its period
+after an event or a timer overflow, the timestamp offset, the 4-clock phase
+the sync prologue sets up and the line table's alignment; and for
+release_time the first poll, the poll period and the counted bound. The
+report lists every constraint with its measured value.
+
+The full image links `.sniff_table` at the start of RAM (0x100, 256-byte
+aligned) and `.data` after it.
 
 `firmware/gen/xumer_spec.h` and `xumer/spec.py` are generated from
-`spec/xumer.toml` by `python tools/gen_spec.py`; CI fails when they are stale.
-`tools/buildinfo.py` writes the build id, dirty flag and firmware version at
-build time.
+`spec/xumer.toml` by `python tools/gen_spec.py`, including the pin map and
+the firmware version; CI fails when they are stale. `tools/buildinfo.py`
+writes the build id and dirty flag at build time.
 
 | Source | Role |
 |---|---|
-| `firmware/src/main.c` | AVR glue: clock, watchdog, timer, LUFA callbacks, DFU jump |
+| `firmware/src/main.c` | AVR glue: clock, watchdog, LUFA callbacks, management requests, DFU jump |
 | `firmware/src/usb_poll.c` | LUFA's USB general events, polled with interrupts off |
-| `firmware/src/{descriptors,identify,control,command,guards}.c` | portable logic, unit-tested on the host |
+| `firmware/src/hw_avr.c` | the hardware layer: IEC pins, Timer 1, bulk endpoints |
+| `firmware/src/timed.S` | timed sections: the sniff loop and release_time's poll |
+| `firmware/src/{bus,command,control,descriptors,engine,guards,identify}.c` | portable logic, unit-tested on the host against `firmware/test/fake_hw.c` |
 
 ## Tests and lint
 
@@ -55,10 +71,19 @@ xumer flash --enter-only     # to the DFU bootloader
 xumer flash --start-only     # back to the application
 xumer verify --stage 0 --hex artifacts/firmware/minimal.hex \
   --v14-hex V14.hex --v14-tool TOOL --v14-enter "CMD" --v14-check "CMD"
+xumer flash artifacts/firmware/full.hex
+xumer selftest               # no drive needed
+xumer lines                  # --watch, --set LINE, --release LINE
+xumer reset                  # bus reset; --adapter for abort, --adapter --reboot
+xumer sniff 10 --out t.npz   # same as: xumer trace --sniff 10
+xumer verify --stage 1 --hex artifacts/firmware/full.hex
 ```
 
 `xumer verify` writes a JSON lines record and a recorded USB session to
-`artifacts/`.
+`artifacts/`. Stage 1 needs a passing stage 0 record of the same build id in
+`--artifacts`: run stage 0 with the minimal image built from the same commit
+first. Run stage 1 with no drive connected, as step 1.1a requires; without a
+powered drive the steps that need pull-ups are recorded as skipped.
 
 ### Where to run `xumer verify`
 
