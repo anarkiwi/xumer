@@ -25,6 +25,7 @@ from xumer.flash import Flasher
 from xumer.identity import caps_names
 from xumer.selftest import Selftest
 from xumer.stage2 import Stage2, Stage2Config
+from xumer.stage3 import Stage3, Stage3Config
 from xumer.verify import Stage0, Stage0Config, Stage1, Stage1Config
 
 OK, FAILED, USAGE = 0, 1, 2
@@ -113,12 +114,17 @@ def parser():
 def _verify_parser(sub, common):
     """The verify subcommand's options."""
     verify = sub.add_parser("verify", parents=[common], help="run a hardware checklist stage")
-    verify.add_argument("--stage", type=int, required=True, choices=[0, 1, 2])
+    verify.add_argument("--stage", type=int, required=True, choices=[0, 1, 2, 3])
     verify.add_argument(
-        "--hex", type=pathlib.Path, required=True, help="stage 0: the minimal image; 1, 2: full"
+        "--hex", type=pathlib.Path, required=True, help="stage 0: the minimal image; 1-3: full"
     )
     verify.add_argument(
-        "--drives", help="stage 2: device numbers, comma separated (default: search 8-30)"
+        "--drive-code",
+        type=pathlib.Path,
+        help="stage 3: the directory `nybulah drivecode --out DIR` wrote",
+    )
+    verify.add_argument(
+        "--drives", help="stages 2, 3: device numbers, comma separated (default: search 8-30)"
     )
     verify.add_argument("--v14-hex", type=pathlib.Path)
     verify.add_argument("--v14-tool", type=pathlib.Path, action="append", default=[])
@@ -371,14 +377,17 @@ def cmd_verify(args, backend, out, clock):
         stage = Stage1(config, backend, clock, report=report, progress=progress)
     else:
         drives = None if args.drives is None else [int(d) for d in args.drives.split(",")]
-        config = Stage2Config(
+        kind, config_kind = (Stage2, Stage2Config) if args.stage == 2 else (Stage3, Stage3Config)
+        extra = {} if args.stage == 2 else {"drive_code": args.drive_code}
+        config = config_kind(
             hex=args.hex,
             artifacts=args.artifacts,
             serial=args.serial,
             drives=drives,
             no_reset=args.no_reset,
+            **extra,
         )
-        stage = Stage2(config, backend, clock, report=report, progress=progress)
+        stage = kind(config, backend, clock, report=report, progress=progress)
     passed = stage.run()
     path = stage.write(datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ"))
     out.emit({"record": str(path), "passed": passed}, f"record: {path}")

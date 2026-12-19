@@ -137,7 +137,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         self.adapter.abort()
         bus = self.adapter.lines()
         if unpowered(bus):
-            raise StepFailed(f"{UNPOWERED_REASON}: stage 2 needs powered drives")
+            raise StepFailed(f"{UNPOWERED_REASON}: stage {self.number} needs powered drives")
         return {"lines": line_names(bus), "build_id": self.adapter.identity.build_id}
 
     def bus_reset(self):

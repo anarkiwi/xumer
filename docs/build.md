@@ -97,6 +97,8 @@ xumer sniff 10 --out t.npz   # same as: xumer trace --sniff 10
 xumer verify --stage 1 --hex artifacts/firmware/full.hex
 xumer trace --active -- status 8   # one traced op: status DEV, dir DEV or reset
 xumer verify --stage 2 --hex artifacts/firmware/full.hex --drives 8,9,10
+xumer verify --stage 3 --hex artifacts/firmware/full.hex --drives 8,9,10 \
+  --drive-code DIR           # DIR from: nybulah drivecode --out DIR
 ```
 
 `xumer verify` writes a JSON lines record and a recorded USB session to
@@ -110,6 +112,12 @@ of that build running, and powered drives with readable DOS disks;
 searched). It refuses an unpowered bus. Its session file replays in tests
 (`ReplayBackend`); replay does not reproduce timing, so the selftest clock
 check in step 2.11 cannot pass on replay.
+Stage 3 needs a passing stage 2 record of the same build id and the drive
+code directory `nybulah drivecode --out DIR` writes; it refuses a file that
+does not match the manifest. Each transport runs only on the drives it
+serves, and a step with no such drive on the bus is recorded as skipped. In
+tests, `xumer.fakemonitor.MonitorHub` models the drive code on FakeAdapter;
+a drive it does not model records its steps as not run.
 
 ### Where to run `xumer verify`
 
