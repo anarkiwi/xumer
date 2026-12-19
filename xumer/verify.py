@@ -242,15 +242,19 @@ class Stage0(Stage):
         """The minimal image shows dfu_entry only."""
         return MINIMAL_CAPS
 
-    def external(self, argv):
-        """Run an external command; StepFailed unless it exits 0."""
+    def launch(self, argv):
+        """Run an external command; its CompletedProcess. StepFailed if it cannot run."""
         run = self.run_command or subprocess.run
         try:
-            result = run(
+            return run(
                 argv, capture_output=True, text=True, timeout=EXTERNAL_TIMEOUT_S, check=False
             )
         except (OSError, subprocess.TimeoutExpired) as err:
             raise StepFailed(f"{' '.join(argv)}: {err}") from err
+
+    def external(self, argv):
+        """Run an external command; StepFailed unless it exits 0."""
+        result = self.launch(argv)
         if result.returncode != 0:
             raise StepFailed(f"{' '.join(argv)} exited {result.returncode}: {result.stderr[-200:]}")
         return result.stdout[-200:]
@@ -278,11 +282,15 @@ class Stage0(Stage):
         for argv in (
             [dfu, "atmega32u2", "erase"],
             [dfu, "atmega32u2", "flash", str(self.config.v14_hex)],
-            [dfu, "atmega32u2", "start"],
         ):
             out[argv[2]] = self.external(argv)
+        started = self.launch([dfu, "atmega32u2", "start"])
+        out["start_exit"] = started.returncode
         start = self.clock.monotonic()
-        flasher.wait_for(is_upstream, APP_WAIT_S, "v14 (16d0:0504)")
+        try:
+            flasher.wait_for(is_upstream, APP_WAIT_S, "v14 (16d0:0504)")
+        except XumerTimeout as err:
+            raise StepFailed(f"dfu-programmer start (exit {started.returncode}): {err}") from err
         out["v14_enumerated_s"] = round(self.clock.monotonic() - start, 3)
         out["v14_check"] = self.external(self.config.v14_check)
         return out
