@@ -31,6 +31,7 @@ toml, or that disagrees with it, is a build failure.
 | IEC | standard serial bus as controller: LISTEN, TALK, UNLISTEN, UNTALK, OPEN, CLOSE, byte I/O with EOI, bus reset | [iec](iec.md) |
 | Raw lines | set, release, poll, wait with timeout, release-time measurement | [iec](iec.md#raw-line-access) |
 | Transports | XB (1541), SRQ read and write and the SRQ capture stream (1571, 1581); one transport per drive | [transports](transports.md#one-transport-per-drive) |
+| Drive code | nybulah's programs that stage 3 runs: manifest, monitor start, commands, clock switch, streams | [drivecode](drivecode.md) |
 | Trace | active trace of the adapter's own transactions; passive sniff | [trace](trace.md) |
 | Timing | budgets, derivations, the cycle checker | [timing](timing.md) |
 | Errors | timeouts, abort, watchdog, recovery | [errors](errors.md) |

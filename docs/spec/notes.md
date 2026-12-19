@@ -525,3 +525,32 @@ ambiguity and the reading implemented; the specification side decides.
     2. Should host-api.md say that the error channel is read after such a
        read?
 
+## Drive code
+
+Raised while writing [drivecode](drivecode.md) from nybulah's source.
+
+97. **1571 clock bit written by W.** nybulah's nibbler.py (`Nibbler.open`)
+    clears VIA1 port A bit 5 with a W, and `close` writes back the port A
+    it saved before that. When DOS left the 1571 at 2 MHz, the first W
+    changes the clock inside a command. The drive then sends that W's
+    response at 1 MHz while the host reads at 2 MHz, and the closing W does
+    the reverse. [drivecode](drivecode.md#1571-stream) avoids this: it
+    switches the clock with the clock switch first and saves port A after.
+    Open on the nybulah side: whether its own sessions should switch the
+    same way.
+98. **INDEX count in step 3.3.** Step 3.3 said "INDEX count =
+    revolutions". In drive/stream.s, revs counts rising index edges and
+    each edge sends one INDEX. nybulah writes revolutions + 1 so that whole
+    revolutions lie between the first and last INDEX. Step 3.3 now asks
+    for revolutions + 1 INDEX bytes.
+99. **Stage 3 block address.** nybulah's bench uses 0x8000. Whether
+    0x8000-0xBFFF is ROM on a 1541 (a mirror of 0xC000-0xFFFF) is not in
+    the sources checked, so [drivecode](drivecode.md#stage-3-transfers)
+    names 0xC000-0xDFFF, which is ROM on all three models.
+100. **Head placement for the 1571 stream.** nybulah places the head by
+     homing on the track 00 sensor, or by DOS's track byte 0x22 checked
+     against the sector headers under the head. Stage 3 relies on a DOS
+     sector read to place it instead. That this read leaves the head on
+     the track is DOS behaviour, not checked in nybulah. Step 3.3's
+     comparison with `read_sector` confirms it on every run.
+
