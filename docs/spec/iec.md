@@ -56,7 +56,8 @@ next reset recovers it.
 1. bus_reset with `settle_ms` 0. RESET is asserted for `hold_ms` and then
    released; its status confirms both (`lines` shows RESET released).
 2. **Boot started:** `lines_wait` for CLK released, bounded by
-   `iec.reset_boot_clk_ms` (500 ms, about six times the measured 83 ms).
+   500 ms (about six times the measured 83 ms; a host constant,
+   RESET_BOOT_CLK_MS).
    If CLK is still held at the bound, the boot did not start: record the
    attempt with its lines and go back to step 1.
 3. **Boot done:** `lines_wait` for CLK and DATA released, bounded by
@@ -65,7 +66,7 @@ next reset recovers it.
 4. The result reports the attempts made, the time of each milestone from
    the release of RESET, and the final lines.
 
-Step 1 is repeated at most `reset_attempts` (3) times. If no attempt passes
+Step 1 is repeated at most three times (a host constant, RESET_ATTEMPTS). If no attempt passes
 step 2, `reset_bus` fails naming the held lines. With no powered drive, CLK
 and DATA read released at step 2 and the boot counts as done at once.
 
