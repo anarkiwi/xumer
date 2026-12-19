@@ -217,9 +217,12 @@ fails before its first byte is explained by reading the error channel
 
 ### Stage 3: transports per drive model
 
-Drive code comes from a nybulah build (`--drive-code DIR`): its XB monitor
-for the 1541, its SRQ monitors for the 1571 and 1581, and its stream
-programs. Each transport is verified only on the drives it serves
+Drive code comes from a nybulah build (`--drive-code DIR`, written by
+`nybulah drivecode --out DIR`): its XB monitor for the 1541, its SRQ
+monitors for the 1571 and 1581, the 1571 clock switch, and its stream
+programs with their helpers. [drivecode](drivecode.md) gives the
+manifest, how each program is loaded and started, the monitor commands
+and block check, and how each stream is run and ended. Each transport is verified only on the drives it serves
 ([transports](transports.md#one-transport-per-drive)): no XB step on the
 1571 or 1581, and no SRQ or stream step on the 1541.
 
@@ -227,8 +230,8 @@ programs. Each transport is verified only on the drives it serves
 |---|---|
 | 3.1 XB (1541) | 100 blocks of 8 KiB each way: no check mismatch; rate ≥ 0.8 × drive-bound ([timing](timing.md#drive-bound-rates)); every length 1-4096 across bank boundaries once |
 | 3.2 SRQ (1571 at 1 and 2 MHz, 1581) | as 3.1; UNLISTEN after the session; DOS idle drives still answer status |
-| 3.3 stream (1571 at 2 MHz) | one-revolution and five-revolution streams of a DOS track: terminal status done, terminal counts match the decode, drive end done, START first, INDEX count = revolutions, data between sync marks parses as GCR sectors that match `read_sector` |
-| 3.4 stream (1581) | a Read Address list: done/done, records frame their data |
+| 3.3 stream (1571 at 2 MHz) | one-revolution and five-revolution streams of a DOS track: terminal status done, terminal counts match the decode, drive end done, START first, INDEX count = revolutions + 1 ([drivecode](drivecode.md#1571-stream)), data between sync marks parses as GCR sectors that match `read_sector` |
+| 3.4 stream (1581) | a Read Address list ([drivecode](drivecode.md#1581-stream)): done/done, records frame their data |
 | 3.5 stream stop | stop draining mid-stream: terminal status overrun; the drive returns to DOS and answers status; if a second adapter is attached, its sniff shows ATN held for 8624 µs to 29 624 µs |
 | 3.6 timeouts | a transfer with the drive code not running ends with `timeout` and lines released; the drive is still in DOS |
 

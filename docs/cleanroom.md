@@ -94,6 +94,28 @@ and `xumer/spec.py` with `tools/gen_spec.py`, and replaced the list of op
 numbers in `firmware/test/test_command.c` with the toml's new numbers; it
 wrote no other implementation code.
 
+The agent that wrote [drivecode](spec/drivecode.md) (stage 3 drive code)
+read only:
+
+- this repository at main a1e3177: `docs/`, `tools/speccheck.py`, the
+  `Dockerfile`, and by search the names of `xumer/dos.py`'s memory helpers;
+- nybulah at main d2bf401 (0.2.0): `drive/monitor.s`, `drive/burst.inc`,
+  `drive/proto_xb.inc`, `drive/proto_srq.inc`, the head of
+  `drive/proto_x.inc`, `drive/stream.s`, the head and prep of
+  `drive/track.s`, the header, entry and exit of `drive/mfmstream.s`, the
+  header of `drive/mfm.s`, `drive/wdtest.inc`, `drive/Makefile` and the
+  linker configs; `nybulah/monitor.py`, `nybulah/link.py`,
+  `nybulah/fastx.py`, `nybulah/stream.py`, `nybulah/mfmstream.py`,
+  `nybulah/r1581.py` (to the stream), `nybulah/nibbler.py`,
+  `nybulah/bench.py`, `nybulah/tool.py`, `nybulah/cli.py`, `recover` in
+  `nybulah/bus.py`; the session, burst X and SRQ sections of nybulah's
+  `docs/protocol.md`; and, in `nybulah/opencbm.py`, the four wrappers
+  `upload`, `download`, `command` and `status` (to learn that nybulah's
+  upload delegates its chunking). It also wrote `nybulah drivecode`
+  (nybulah/dcexport.py).
+
+It did not read OpenCBM, xum1541 or the fork.
+
 ## Implementation side
 
 ### Allowed sources
@@ -104,6 +126,8 @@ wrote no other implementation code.
 - the Atmel USB DFU bootloader document (doc 7618);
 - the ZoomFloppy pin facts as stated in [hardware](spec/hardware.md);
 - LUFA's own documentation and source (MIT);
+- the program files and manifest.json written by `nybulah drivecode`,
+  loaded as data ([drivecode](spec/drivecode.md));
 - nybulah's drive code (`drive/*.s`, `drive/*.inc`) and
   `nybulah/simx.py`, `nybulah/simsrq.py`, `nybulah/stream.py`.
   These files mention upstream constant and file names in comments. Treat
