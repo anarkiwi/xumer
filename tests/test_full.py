@@ -216,3 +216,13 @@ def test_lines_request_stalls_on_minimal(backend, board):
     with pytest.raises(Exception, match="stalled"):
         handle.control_in(0xC0, 0xA1, 0, 0, 2, 1.0)
     del board
+
+
+def test_status_after_abort_of_a_wait_that_follows_a_status(clock, full):
+    with opened(clock, full) as adapter:
+        with pytest.raises(XumerTimeout):
+            adapter.wait_lines(Lines(31), Lines(0), timeout=0.05)
+        adapter.send(Op.lines_wait, params=bytes([31, 0]), timeout=60)
+        assert adapter.abort().was_running
+        assert adapter.set_lines(assert_=Lines.ATN) & Lines.ATN
+        assert adapter.echo(b"next") == b"next"

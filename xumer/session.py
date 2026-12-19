@@ -5,7 +5,7 @@ import json
 import time
 
 from xumer import __version__, errors
-from xumer.backend import Backend, DeviceInfo, Handle
+from xumer.backend import CLEAR_HALT, Backend, DeviceInfo, Handle
 from xumer.constants import REQUESTS
 from xumer.spec import SPEC_DIGEST
 
@@ -125,6 +125,10 @@ class RecordingHandle(Handle):
     def bulk_out(self, endpoint, data, timeout):
         request = {"endpoint": endpoint, "length": len(data)}
         return self._run("bulk_out", request, data, self._inner.bulk_out, endpoint, data, timeout)
+
+    def clear_halt(self, endpoint, timeout):
+        fields = _control_fields(*CLEAR_HALT, endpoint, 0)
+        return self._run("ctrl_out", fields, b"", self._inner.clear_halt, endpoint, timeout)
 
     def close(self):
         self._inner.close()
@@ -252,6 +256,9 @@ class ReplayHandle(Handle):
 
     def bulk_out(self, endpoint, data, timeout):
         return self._result("bulk_out", {"endpoint": endpoint, "length": len(data)}, data)
+
+    def clear_halt(self, endpoint, timeout):
+        return self._result("ctrl_out", _control_fields(*CLEAR_HALT, endpoint, 0), b"")
 
     def close(self):
         return None
