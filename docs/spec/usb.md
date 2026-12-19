@@ -67,6 +67,17 @@ scan that reused one context missed both 03eb:2ff0 and 1209:0001 although
 each was back within milliseconds. A scan therefore enumerates through a
 context created for that scan, and opening a device does the same.
 
+### Claiming after enumeration
+
+Desktop services probe new USB devices as they appear: fwupd claims a DFU
+interface such as 03eb:2ff0's for a short time after it enumerates. Found
+at stage 1, on a host running fwupd: a claim made right after 03eb:2ff0
+appeared failed as busy, and the same claim succeeded moments later. So
+the host retries a claim that fails as busy every `claim_retry_poll_ms`
+until `claim_retry_ms` have passed since the device was found, and only
+then reports `Busy`. This applies to the application and the bootloader
+alike. The host never stops or reconfigures such services.
+
 ## Endpoints
 
 | Endpoint | Type | Size | Banks | Use |
