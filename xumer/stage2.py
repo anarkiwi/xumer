@@ -17,7 +17,7 @@ from xumer.selftest import UNPOWERED_REASON, Selftest
 from xumer.verify import LONG_WAIT_S, Skipped, Stage, StepFailed
 
 DRIVE_RANGE = range(8, 31)
-STAGE2_SNIFF_S = 5.0
+STAGE2_SNIFF_S = 10.0
 FILE_SLACK = 254
 RAM_PROBE = 0x0600
 RAM_PROBE_BYTES = 16
