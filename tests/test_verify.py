@@ -25,6 +25,8 @@ class Bench:
         self.tool = tmp_path / "v14tool"
         self.tool.write_bytes(b"tool")
         self.fail = set()
+        self.start_exit = 0
+        self.start_mode = "upstream"
 
     def run(self, argv, **kwargs):
         assert kwargs["timeout"] > 0
@@ -45,7 +47,9 @@ class Bench:
         elif name == "flash":
             board.flash[:] = hexfile.load(argv[3]).data
         elif name == "start":
-            board.switch("upstream", 1.5)
+            code = self.start_exit
+            if self.start_mode is not None:
+                board.switch(self.start_mode, 1.5)
         return subprocess.CompletedProcess(argv, code, stdout="ok", stderr="bad")
 
     def config(self, hex_path, tmp_path, **kwargs):
@@ -268,3 +272,39 @@ def test_cli_verify(bench, hex_b, tmp_path, monkeypatch):
     bench.fail.add("v14-enter")
     bench.board.switch("upstream", 0)
     assert cli.main(argv, backend=backend, clock=bench.clock, stdout=io.StringIO()) == 1
+
+
+def test_start_exit_status_is_not_the_result(bench, board, hex_b, tmp_path):
+    board.flash[:] = hexfile.load(hex_b).data
+    board.switch("app", 0)
+    bench.start_exit = 1
+    st = stage(bench, hex_b, tmp_path, round_trips=1)
+    assert st.run()
+    to_v14 = st.lines[1]["values"]["to_v14"]
+    assert to_v14["start_exit"] == 1
+    assert to_v14["v14_enumerated_s"] == pytest.approx(1.5, abs=0.2)
+
+
+@pytest.mark.parametrize("start_exit", [0, 1])
+def test_start_fails_when_v14_never_enumerates(bench, board, hex_b, tmp_path, start_exit):
+    board.flash[:] = hexfile.load(hex_b).data
+    board.switch("app", 0)
+    bench.start_exit = start_exit
+    bench.start_mode = None
+    st = stage(bench, hex_b, tmp_path, round_trips=1)
+    assert not st.run()
+    assert st.lines[-1]["step"] == "0.2 enter DFU from v14"
+    error = st.lines[-1]["values"]["error"]
+    assert f"dfu-programmer start (exit {start_exit})" in error
+    assert "no v14 (16d0:0504) within 10 s" in error
+
+
+def test_erase_and_flash_keep_their_exit_status(bench, board, hex_b, tmp_path):
+    board.flash[:] = hexfile.load(hex_b).data
+    board.switch("app", 0)
+    bench.fail.add("flash")
+    st = stage(bench, hex_b, tmp_path, round_trips=1)
+    assert not st.run()
+    assert (
+        "flash" in st.lines[-1]["values"]["error"] and "exited 1" in st.lines[-1]["values"]["error"]
+    )
