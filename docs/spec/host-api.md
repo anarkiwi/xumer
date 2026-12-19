@@ -136,7 +136,8 @@ class Dos:
   `DriveError(code, text)` only where an operation needs success
   (`read_file`, `read_sector`, `command`). `status` itself returns them.
 - `directory`: header name, id, entries (blocks, name, type, closed,
-  locked), blocks free. Load of `$` on secondary 0.
+  locked), blocks free. Load of `$` on secondary 0, parsed by the layout in
+  [directory listing](#directory-listing).
 - `read_sector`: opens a `#` buffer and reads one 256-byte sector with the
   DOS block-read user command. Never writes.
 - `read_d64`: 1541 and 1571 single-sided images, 35 tracks / 683 sectors.
@@ -302,3 +303,36 @@ hardware. Contract:
    recorded), so the flash flow is testable.
 6. **Trace**: active traces and sniff produce records from the simulated
    bus edges, in the [trace](trace.md) format.
+
+## Directory listing
+
+The `$` listing is a BASIC program, but it must be parsed by its fixed
+layout, not by searching for quotes or zero bytes: names may contain
+quotes, zero bytes and control characters (cursor and delete codes), and an
+entry may be named to look like the closing line. Found at stage 2 on a
+commercial disk in a 1571: a name with a quote in it, names made of delete
+codes, and a 0-block-looking entry named `BLOCKS FREE.` with zero bytes in
+its name field. Layout, offsets in bytes:
+
+1. A 2-byte load address.
+2. Every line: a 2-byte link, which the drive fills with placeholder
+   values (not a length or address), then a 2-byte little-endian line
+   number, then text.
+3. Header line: text is 0x12, a quote, a 16-byte name field, a quote, a
+   space, the 2-byte disk id, a space, the 2-byte DOS type, and 0x00. The
+   header name is the 16-byte field with trailing spaces removed.
+4. Entry line: 32 bytes in all. The line number is the block count. The
+   text is 28 bytes: one to three spaces (fewer for larger block
+   counts; values above 999 still get one), the opening quote, the 16-byte
+   name field, the
+   closing-quote column, the splat column (`*` when not closed), the
+   3-letter type, the lock column (`<` when locked), spaces, and 0x00 as
+   the last byte. The name is the field up to its first quote, or all 16
+   bytes when it has none; bytes after that quote are display text, not
+   part of the name. A quote or 0x00 inside the field does not end it.
+5. A line is an entry when its first non-space text byte is a quote. The
+   first line that is not an entry is the closing line: its line number is
+   the blocks free, and it is followed by a 2-byte zero link that ends the
+   listing.
+6. Names, the header and the id keep every byte as received.
+
