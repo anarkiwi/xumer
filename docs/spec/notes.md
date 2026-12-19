@@ -727,3 +727,17 @@ Raised while implementing fast_open, fast_close and XB.
      - finds the application by VID:PID and serial;
      - retries `Disconnected` and "not found" every 0.1 s until
        `app_wait_ms`.
+125. **Where the reset attempt count lives.** The spec digest in the
+     identify block is SHA-256 over the whole `spec/xumer.toml`. Any change
+     to that file changes the firmware image, even a key the firmware never
+     reads. So the attempt count is a host constant, `RESET_ATTEMPTS` = 3 in
+     `xumer/verify.py`, and the toml is unchanged. How the retries work:
+     - Each failed attempt is recorded as its own line, `<step>: reset
+       attempt N`, with result `retried`, the held lines and the error.
+       `retried` counts as passing when a later stage reads the record.
+     - Retried resets: 2.1's settled reset, 2.3's reset, the stage
+       recovery's reset, and stage 3's reset after a failed monitor
+       session (which replaced `Monitor.recover`).
+     - Step 2.1's no-settle reset has no settle to time out. Its sniff
+       ending with CLK or DATA held counts as the failed attempt, so that
+       reset and sniff are retried in the same way.

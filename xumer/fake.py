@@ -122,12 +122,13 @@ class FakeIec:
 
     Unpowered (no drive), the lines in unpowered_lines read asserted whatever
     the adapter does. held lines are asserted by other devices; hung lines
-    too, until a bus reset clears them.
+    too, until a bus reset, which hangs the next stick entry, clears them.
     """
 
     powered: bool = False
     held: Lines = Lines(0)
     hung: Lines = Lines(0)
+    stick: list = dataclasses.field(default_factory=list)
     unpowered_lines: Lines = UNPOWERED
     boot_s: float = 1.2
     boot_lines: Lines = Lines.CLK | Lines.DATA
@@ -558,12 +559,16 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         boot_ms = int(round(iec.boot_s * 1000))
         for drive in iec.devices.values():
             drive.reset()
-        iec.hung = Lines(0)
+        iec.hung = iec.stick.pop(0) if iec.stick else Lines(0)
         self._bus = None
         if settle_ms == 0:
             self._booting = True
             self._status(Status.ok, due=end)
-        elif iec.powered and not iec.held & (Lines.CLK | Lines.DATA) and boot_ms <= settle_ms:
+        elif (
+            iec.powered
+            and not (iec.held | iec.hung) & (Lines.CLK | Lines.DATA)
+            and boot_ms <= settle_ms
+        ):
             self._status(Status.ok, detail=boot_ms, due=end + iec.boot_s)
         else:
             self._status(Status.timeout, detail=settle_ms, due=end + settle_ms / 1000)
@@ -579,7 +584,9 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         scale = 1.0 + self.board.clock_ppm * 1e-6
         first = self.lines() | (self.board.iec.boot_lines if self._booting else Lines(0))
         self._booting = False
-        records = sniff_records(ms, run.in_len // RECORD_BYTES, first, self.board.iec.edges)
+        iec = self.board.iec
+        edges = [(t, lines | iec.held | iec.hung) for t, lines in iec.edges]
+        records = sniff_records(ms, run.in_len // RECORD_BYTES, first, edges)
         due = [start + t / scale for t, _ in records]
         data = np.array([r for _, r in records], dtype="<u4").tobytes()
         per = BANK_BYTES // RECORD_BYTES

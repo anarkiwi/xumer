@@ -14,9 +14,17 @@ from xumer import iectiming, safety
 from xumer.adapter import Adapter, unpowered
 from xumer.constants import IEC, ImageKind, Lines, line_names
 from xumer.dos import D64_ERROR_BASE, D64_NO_ERROR, LOAD_SA, SECTOR_BYTES, d64_locations
-from xumer.errors import DriveError, SafetyRefused, TransferError, XumerError
+from xumer.errors import DriveError, SafetyRefused, TransferError, XumerError, XumerTimeout
 from xumer.selftest import UNPOWERED_REASON, Selftest
-from xumer.verify import LONG_WAIT_S, RECOVERED, Skipped, Stage, StepFailed
+from xumer.verify import (
+    LONG_WAIT_S,
+    RECOVERED,
+    RESET_ATTEMPTS,
+    RETRIED,
+    Skipped,
+    Stage,
+    StepFailed,
+)
 
 DRIVE_RANGE = range(8, 31)
 HUNG = Lines.CLK | Lines.DATA | Lines.ATN
@@ -124,6 +132,27 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
 
         return meter, update
 
+    def _attempt_failed(self, label, attempt, lines, error):
+        """Record one failed reset attempt with the lines it left held."""
+        held = line_names(Lines(int(lines)) & HUNG)
+        self.record(f"{label}: reset attempt {attempt}", RETRIED, {"held": held, "error": error})
+
+    def settled_reset(self, label):
+        """reset_bus, retried while its settle times out, RESET_ATTEMPTS in all.
+
+        Each failed attempt is recorded; the last one's timeout is raised.
+        """
+        for attempt in range(1, RESET_ATTEMPTS + 1):
+            try:
+                return self.adapter.reset_bus(settle=float(IEC["reset_settle_default_s"]))
+            except XumerTimeout as err:
+                if err.lines is None:
+                    raise
+                self._attempt_failed(label, attempt, err.lines, str(err))
+                if attempt == RESET_ATTEMPTS:
+                    raise
+        raise AssertionError("unreachable")
+
     def recover(self, when):
         """With the adapter's outputs released, reset the bus if a drive holds CLK, DATA or ATN."""
         if self.adapter is None:
@@ -140,7 +169,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
                 return
             values = {"held": line_names(held)}
             try:
-                result = self.adapter.reset_bus(settle=float(IEC["reset_settle_default_s"]))
+                result = self.settled_reset(step)
             except XumerError as err:
                 self.record(step, "held", {**values, "reset": str(err)})
                 return
@@ -172,17 +201,22 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
 
         The lines are a wired OR, so several drives may give a single release.
         """
-        result = self.adapter.reset_bus(settle=float(IEC["reset_settle_default_s"]))
-        self.adapter.reset_bus(settle=None)
-        trace = self.adapter.sniff(self.config.sniff_s)
-        _, lines, _ = trace.edges
-        summary = trace.summary()
+        result = self.settled_reset("2.1 bus reset")
         boot = Lines.CLK | Lines.DATA
-        if not lines.size or not lines[0] & boot:
-            raise StepFailed(f"CLK and DATA released at the sniff's start: {summary}")
-        if lines[-1] & boot:
+        for attempt in range(1, RESET_ATTEMPTS + 1):
+            self.adapter.reset_bus(settle=None)
+            trace = self.adapter.sniff(self.config.sniff_s)
+            _, lines, _ = trace.edges
+            summary = trace.summary()
+            if not lines.size or not lines[0] & boot:
+                raise StepFailed(f"CLK and DATA released at the sniff's start: {summary}")
+            if not lines[-1] & boot:
+                break
             held = line_names(Lines(int(lines[-1])) & boot)
-            raise StepFailed(f"{held} still held at the sniff's end: {summary}")
+            error = f"{held} still held at the sniff's end: {summary}"
+            self._attempt_failed("2.1 bus reset (sniff)", attempt, lines[-1], error)
+            if attempt == RESET_ATTEMPTS:
+                raise StepFailed(error)
         self.adapter.wait_lines(Lines.CLK | Lines.DATA, Lines(0), timeout=LONG_WAIT_S)
         return {"settle_s": result.settle_s, "sniff": summary}
 
@@ -204,7 +238,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
 
     def power_on_status(self):
         """2.3: after reset, each status is the 73 power-up message."""
-        self.adapter.reset_bus(settle=float(IEC["reset_settle_default_s"]))
+        self.settled_reset("2.3 status")
         values = {}
         for dev in self.devices():
             status = self.adapter.dos.status(dev)

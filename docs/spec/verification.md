@@ -25,7 +25,7 @@ its own: before its first bus step, and after any step that fails, it reads
 the lines, and if CLK, DATA or ATN is held while the adapter's outputs are
 released it resets the bus and records the held lines and the reset's
 result. Every bus reset a stage makes, its own and 2.1's included, is
-retried while its settle times out, up to `reset_attempts` (3) in all, and
+retried while its settle times out, up to three attempts in all (a host constant, RESET_ATTEMPTS in xumer.verify: notes 125), and
 each failed attempt is recorded with the lines it left held: on the stage 3
 bench a JiffyDOS 1541 stayed with CLK and DATA held after about one reset in
 three, at every hold from 100 ms to 2 s, and the next reset released it. The step's own result stands. Restore at any point:
@@ -180,7 +180,7 @@ when the bus reads unpowered.
 
 | Step | Pass when |
 |---|---|
-| 2.1 bus reset | `xumer reset` settles within 30 s, within `reset_attempts` attempts (each failed one recorded); a sniff started just after a no-settle reset starts with CLK or DATA held and ends with both released. The lines are a wired OR, so with several drives the sniff may show a single release, when the slowest drive finishes booting (found at stage 3 setup: three drives gave one edge) |
+| 2.1 bus reset | `xumer reset` settles within 30 s, within three attempts (each failed one recorded); a sniff started just after a no-settle reset starts with CLK or DATA held and ends with both released. The lines are a wired OR, so with several drives the sniff may show a single release, when the slowest drive finishes booting (found at stage 3 setup: three drives gave one edge) |
 | 2.2 drives | `drives()` finds every drive and gives each a model, from a `DRIVE_ROMS` match (model from the ROM name, dos1541 → 1541) or else its 73 text. A ROM with no match is recorded with its SHA-256 (not a failure); no model at all is |
 | 2.3 status | after reset, each status is the drive's 73 power-up message. A reset that does not settle fails with the lines it was waiting on |
 | 2.4 directory and file | directory parses; PRG entries are tried in listing order, skipping names that DOS would read as options or patterns (`,` `:` `*` `?` `=`, a leading `@`) and names the safety rules refuse, until one reads at least 1 byte; a second read of it is identical. Entries that fail are recorded with their DOS status. Listed block counts are recorded, not compared: a listing can show any count (found at stage 2: a 2-block file listed as 664 blocks). Fails only when PRG entries are listed and none reads. A disk that lists no PRG entry (a freshly formatted disk) passes on its directory alone, with the file read recorded as not run (found at stage 3 setup: three blank disks) |

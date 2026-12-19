@@ -378,8 +378,14 @@ def test_stage2_records_a_hold_the_reset_cannot_clear(clock, board, full_hex, tm
 
     stage.find_drives = find_then_hold
     assert not stage.run()
-    assert lines[-2]["step"] == "2.3 status"
-    assert lines[-2]["values"]["error"] == "op 0x02: timeout: DATA held"
+    steps = [(line["step"], line["result"]) for line in lines[-8:]]
+    assert steps == [
+        *((f"2.3 status: reset attempt {n}", "retried") for n in (1, 2, 3)),
+        ("2.3 status", "fail"),
+        *((f"recovery after 2.3 status: reset attempt {n}", "retried") for n in (1, 2, 3)),
+        ("recovery after 2.3 status", "held"),
+    ]
+    assert lines[-5]["values"]["error"] == "op 0x02: timeout: DATA held"
     assert lines[-1] == {
         **lines[-1],
         "step": "recovery after 2.3 status",
@@ -436,3 +442,37 @@ def test_stage2_passes_blank_disks(clock, full_hex, tmp_path):
     assert steps["2.5 sector"]["result"] == "pass"
     assert steps["2.12 read_d64"]["values"]["bytes"] == 683 * 256
     assert steps["2.12 read_d64"]["values"]["clean_sectors"] == 683
+
+
+def test_stage2_retries_a_reset_that_leaves_a_drive_held(clock, board, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board.iec.stick = [Lines.CLK | Lines.DATA, Lines(0), Lines.CLK | Lines.DATA]
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert stage.run(), [line["values"] for line in lines if line["result"] == "fail"]
+    retried = [line for line in lines if line["result"] == "retried"]
+    assert [(line["step"], line["values"]["held"]) for line in retried] == [
+        ("2.1 bus reset: reset attempt 1", "CLK|DATA"),
+        ("2.1 bus reset (sniff): reset attempt 1", "CLK|DATA"),
+    ]
+    assert retried[0]["values"]["error"] == "op 0x02: timeout: CLK|DATA held"
+    path = stage.write("T")
+    assert passed_record(tmp_path / "art", 2, BUILD_A, "2.12 read_d64") == path
+
+
+@pytest.mark.parametrize("stick", [False, True])
+def test_stage2_fails_after_three_reset_attempts(clock, board, full_hex, tmp_path, stick):
+    stage1_record(tmp_path / "art", BUILD_A)
+    if stick:
+        board.iec.stick = [Lines(0)] + [Lines.CLK | Lines.DATA] * 3
+    else:
+        board.iec.stick = [Lines.DATA] * 3
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert not stage.run()
+    label = "2.1 bus reset (sniff)" if stick else "2.1 bus reset"
+    attempts = [line["step"] for line in lines if line["result"] == "retried"]
+    assert attempts[:3] == [f"{label}: reset attempt {n}" for n in (1, 2, 3)]
+    failed = next(line for line in lines if line["result"] == "fail")
+    assert failed["step"] == "2.1 bus reset"
+    held = "CLK|DATA still held at the sniff's end" if stick else "op 0x02: timeout: DATA held"
+    assert failed["values"]["error"].startswith(held)
+    assert lines[-1]["step"] == "recovery after 2.1 bus reset"

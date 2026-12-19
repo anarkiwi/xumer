@@ -116,6 +116,8 @@ class Sysfs:
 
 
 RECOVERED = "recovered"
+RETRIED = "retried"
+RESET_ATTEMPTS = 3
 
 
 class Stage:
@@ -474,7 +476,12 @@ def passed_record(artifacts, number, build_id, last):
     for path in sorted(pathlib.Path(artifacts).glob(pattern)):
         lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         steps = {line["step"]: line["result"] for line in lines if line["build_id"] == build_id}
-        if steps.get(last) == "pass" and set(steps.values()) <= {"pass", "skipped", RECOVERED}:
+        if steps.get(last) == "pass" and set(steps.values()) <= {
+            "pass",
+            "skipped",
+            RECOVERED,
+            RETRIED,
+        }:
             return path
     return None
 
