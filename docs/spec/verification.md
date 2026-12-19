@@ -49,7 +49,7 @@ enumerate, other than the untested HWB path
 | 0.2 enter DFU from v14 | the installed v14 tools put the adapter into the bootloader; 03eb:2ff0 within 30 s |
 | 0.3 flash minimal | `xumer flash minimal.hex` from the bootloader: erase, write, read-back compare, start; 1209:0001 within 10 s; identify shows the hex's build id, image kind minimal, caps `dfu_entry` |
 | 0.4 round trip × 3 | `xumer flash --enter-only` gives 03eb:2ff0 within 10 s; `xumer flash --start-only` gives 1209:0001 and the same build id |
-| 0.5 restore rehearsal | from minimal: enter DFU with xumer, then dfu-programmer erase, flash v14, start; v14 enumerates and its tools see it; then back to minimal through 0.2 and 0.3 |
+| 0.5 restore rehearsal | from minimal: enter DFU with xumer, then dfu-programmer erase, flash v14, start (judged by enumeration, [hardware](hardware.md#restore-to-the-previous-firmware)); v14 enumerates and its tools see it; then back to minimal through 0.2 and 0.3 |
 | 0.6 guarded boot | needs root (a privileged container is fine); see [below](#step-06-guarded-boot). Guard hold: after the reboot the adapter's hub port is held disabled for `enumeration_guard_ms` + `enumeration_guard_slack_ms` (together 25 s) and then enabled; 03eb:2ff0 appears and 1209:0001 does not. Control hold: the same with `enumeration_guard_control_ms` (10 s); 1209:0001 appears with the same build id. Then `--start-only` back to the application. Without root: recorded as skipped, and 0.6b is required instead |
 
 #### Step 0.6: guarded boot
