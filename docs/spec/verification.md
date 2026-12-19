@@ -185,6 +185,36 @@ when the bus reads unpowered.
 | 2.11 loopback and release times | selftest without "bus unpowered", and release_time on every line ≤ R with all drives powered |
 | 2.12 read_d64 | a 1541 or 1571 disk image is read twice. Sectors without an error are identical in both reads; sectors with an error (20-29) are recorded with both reads' codes, and their data is not compared. A status above 29 fails the step. Run it on a plain DOS disk where one is available; copy-protected disks are expected to show error sectors |
 
+### Stage 2 results
+
+Run with `xumer verify --stage 2`, firmware build fbdcabe (host main
+6d81ee7), one 1571 with a JiffyDOS 6.0 ROM on device 8 and a commercial
+disk with a trick directory.
+
+| Step | Result | Observed |
+|---|---|---|
+| 2.0, 2.0a | passed | stage 1 record of the same build; bus powered |
+| 2.1 bus reset | passed | settles in 0.67 s; boot releases in the sniff |
+| 2.2 drives | passed | device 8, ROM not in `DRIVE_ROMS` (recorded by SHA-256), model 1571 from the 73 text |
+| 2.3 status | passed | `73, JIFFYDOS 6.0 1571,00,00` |
+| 2.4 directory and file | passed | the first PRG reads 354 bytes twice identically; listed as 664 blocks |
+| 2.5 sector | passed | 18/0 name and id match the listing (name padded with 0x20) |
+| 2.6 memory, 2.7 execute | passed | |
+| 2.8 safety | passed | 20 refusals, no bulk command for any |
+| 2.9 write protect | passed | not protected (0x1C00 bit 4) |
+| 2.10 IEC timing | passed | every rule within [iec] |
+| 2.11 loopback and release times | passed | 0.375 µs release on every line |
+| 2.12 read_d64 | passed | 683 sectors clean in both reads |
+
+Found on hardware and fixed before this run: an absent device's primary
+was acknowledged by the present drive, so the next byte reported `frame`
+instead of `no_device`; M-R replies end with a CR with EOI that must be
+drained; the directory listing needs its fixed layout
+([host-api](host-api.md#directory-listing)); a listed block count is not
+the file's size; a header name may be padded with 0x20; and a read that
+fails before its first byte is explained by reading the error channel
+(the drive had reported `74, DRIVE NOT READY`).
+
 ### Stage 3: transports per drive model
 
 Drive code comes from a nybulah build (`--drive-code DIR`): its XB monitor
