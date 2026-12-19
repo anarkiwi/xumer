@@ -43,6 +43,32 @@ services USB between polls. The host's default settle bound is
 `iec.reset_settle_default_s` (30 s), longer than the slowest stock DOS boot
 (see the derivation in [timing](timing.md#iec-constants)).
 
+### Reset by state
+
+The host library's `reset_bus` follows the boot on the lines instead of
+waiting out one long bound. Measured on a 1541, a 1571 and a 1581 together
+(all JiffyDOS), every boot that succeeds shows the same sequence after RESET
+is released: CLK and DATA held, CLK released at 83 ms, DATA released at
+1.03 s. A boot that fails (seen on the 1541, about one reset in three, at
+every hold from 100 ms to 2 s) shows CLK and DATA held with no change; the
+next reset recovers it.
+
+1. bus_reset with `settle_ms` 0. RESET is asserted for `hold_ms` and then
+   released; its status confirms both (`lines` shows RESET released).
+2. **Boot started:** `lines_wait` for CLK released, bounded by
+   `iec.reset_boot_clk_ms` (500 ms, about six times the measured 83 ms).
+   If CLK is still held at the bound, the boot did not start: record the
+   attempt with its lines and go back to step 1.
+3. **Boot done:** `lines_wait` for CLK and DATA released, bounded by
+   `iec.reset_settle_default_s` from the release of RESET. A drive that
+   is still booting holds DATA only; a timeout here fails with the lines.
+4. The result reports the attempts made, the time of each milestone from
+   the release of RESET, and the final lines.
+
+Step 1 is repeated at most `reset_attempts` (3) times. If no attempt passes
+step 2, `reset_bus` fails naming the held lines. With no powered drive, CLK
+and DATA read released at step 2 and the boot counts as done at once.
+
 If RESET reads asserted before the op starts (another device holds it),
 the op fails with `bus_busy` and asserts nothing. With no powered drive the
 settle wait cannot end, since CLK and DATA never read released, and ends
