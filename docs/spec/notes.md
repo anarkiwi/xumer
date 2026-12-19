@@ -180,8 +180,7 @@ older protocol, with its reason.
 31. **Rise R.** The 1 µs bound is an acceptance limit; the drives'
     pull-up values and the bus capacitance are not in the public sources
     checked, so R is confirmed only by the stage 1 and 2 measurements.
-32. **Reset hold.** `reset_hold_ms` = 100 is not derived from a drive's
-    reset circuit, whose values are not in the sources checked.
+32. **Reset hold.** Resolved on hardware: 500 ms ([timing](timing.md#iec-constants)). A 100 ms hold intermittently left a 1541 holding CLK and DATA.
 33. **ATN quiet and the 1581.** The quiet bound assumes the drive's tail
     after its ATN check is a few bytes 40 cycles apart. The 1581's abort
     path includes a WD177x force-interrupt wait (`drive/mfm.inc` WDIDLE)

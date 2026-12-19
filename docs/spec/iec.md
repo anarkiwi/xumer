@@ -34,7 +34,7 @@ watchdog reset, except for the
 ## Bus reset
 
 bus_reset (op) asserts RESET for `hold_ms` (default `iec.reset_hold_ms`,
-100 ms), with every other output released, then releases it. If `settle_ms`
+500 ms), with every other output released, then releases it. If `settle_ms`
 is nonzero it then waits, asserting nothing, until CLK and DATA both read
 released. Drives assert CLK and DATA while their DOS boots, so this marks
 the end of the boot. `detail` is the settle time in ms. If the lines are
