@@ -157,20 +157,23 @@ def test_stage2_skips_d64_without_a_1541_or_1571(clock, full_hex, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "boot_lines, edges, error",
+    "boot_s, edges, error",
     [
-        (Lines.CLK | Lines.DATA, [], "CLK|DATA still held at the sniff's end"),
-        (Lines.DATA, [(0.5, Lines.CLK)], "CLK still held"),
-        (Lines(0), [], "released at the sniff's start"),
+        (1.2, [], "CLK|DATA still held at the sniff's end"),
+        (1.2, [(0.5, Lines.CLK)], "CLK still held"),
+        (0.0, [], "released at the sniff's start"),
     ],
 )
-def test_stage2_fails_without_a_boot_release(clock, full_hex, tmp_path, boot_lines, edges, error):
+def test_stage2_fails_without_a_boot_release(clock, full_hex, tmp_path, boot_s, edges, error):
     stage1_record(tmp_path / "art", BUILD_A)
     board = drive_board(clock)
-    board.iec.boot_lines, board.iec.edges = boot_lines, edges
+    board.iec.boot_s = boot_s
+    board.iec.boot_clk_s = min(boot_s, board.iec.boot_clk_s)
+    board.iec.edges = edges
     stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
     assert not stage.run()
-    assert lines[-1]["step"] == "2.1 bus reset" and error in lines[-1]["values"]["error"]
+    failed = next(line for line in lines if line["result"] == "fail")
+    assert failed["step"] == "2.1 bus reset" and error in failed["values"]["error"]
 
 
 def test_stage2_takes_one_wired_or_release_from_three_drives(clock, full_hex, tmp_path):
@@ -354,7 +357,7 @@ def test_stage2_recovers_a_hung_drive(clock, board, full_hex, tmp_path):
     assert lines[2]["result"] == "recovered"
     assert lines[2]["values"] == {
         "held": "CLK|DATA",
-        "reset": {"settle_s": pytest.approx(1.2), "lines": "none"},
+        "reset": {"settle_s": 1.2, "attempts": 1, "lines": "none"},
     }
     path = stage.write("T")
     assert passed_record(tmp_path / "art", 2, BUILD_A, "2.12 read_d64") == path
@@ -378,13 +381,16 @@ def test_stage2_records_a_hold_the_reset_cannot_clear(clock, board, full_hex, tm
 
     stage.find_drives = find_then_hold
     assert not stage.run()
-    assert lines[-2]["step"] == "2.3 status"
-    assert lines[-2]["values"]["error"] == "op 0x02: timeout: DATA held"
+    assert [(line["step"], line["result"]) for line in lines[-2:]] == [
+        ("2.3 status", "fail"),
+        ("recovery after 2.3 status", "held"),
+    ]
+    assert lines[-2]["values"]["error"] == "bus reset: boot not done within 30 s, DATA held"
     assert lines[-1] == {
         **lines[-1],
         "step": "recovery after 2.3 status",
         "result": "held",
-        "values": {"held": "DATA", "reset": "op 0x02: timeout: DATA held"},
+        "values": {"held": "DATA", "reset": "bus reset: boot not done within 30 s, DATA held"},
     }
 
 
@@ -436,3 +442,37 @@ def test_stage2_passes_blank_disks(clock, full_hex, tmp_path):
     assert steps["2.5 sector"]["result"] == "pass"
     assert steps["2.12 read_d64"]["values"]["bytes"] == 683 * 256
     assert steps["2.12 read_d64"]["values"]["clean_sectors"] == 683
+
+
+def test_stage2_retries_a_reset_that_leaves_a_drive_held(clock, board, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board.iec.stick = [Lines.CLK | Lines.DATA, Lines(0), Lines.CLK | Lines.DATA]
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert stage.run(), [line["values"] for line in lines if line["result"] == "fail"]
+    retried = [line for line in lines if line["result"] == "retried"]
+    assert [(line["step"], line["values"]["held"]) for line in retried] == [
+        ("2.1 bus reset: reset attempt 1", "CLK|DATA"),
+        ("2.1 bus reset (sniff): reset attempt 1", "CLK|DATA"),
+    ]
+    assert retried[0]["values"]["error"] == "boot did not start"
+    reset = next(line for line in lines if line["step"] == "2.1 bus reset")["values"]
+    assert (reset["attempts"], reset["clk_s"], reset["settle_s"]) == (2, 0.083, 1.2)
+    path = stage.write("T")
+    assert passed_record(tmp_path / "art", 2, BUILD_A, "2.12 read_d64") == path
+
+
+def test_stage2_fails_after_three_hung_boots(clock, board, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board.iec.stick = [Lines.CLK | Lines.DATA] * 3
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert not stage.run()
+    attempts = [line["step"] for line in lines if line["result"] == "retried"]
+    assert attempts == [f"2.1 bus reset: reset attempt {n}" for n in (1, 2, 3)]
+    failed = next(line for line in lines if line["result"] == "fail")
+    assert failed["step"] == "2.1 bus reset"
+    assert failed["values"] == {
+        "error": "bus reset: boot did not start in 3 attempts, CLK|DATA held",
+        "type": "ResetFailed",
+    }
+    assert lines[-1]["step"] == "recovery after 2.1 bus reset"
+    assert lines[-1]["result"] == "recovered"

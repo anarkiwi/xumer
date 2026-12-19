@@ -14,6 +14,14 @@ class XumerTimeout(XumerError, TimeoutError):
         self.lines = lines
 
 
+class ResetFailed(XumerTimeout):
+    """A reset by state whose boot did not start or finish; failed: (attempt, lines)."""
+
+    def __init__(self, message, lines=None, failed=()):
+        super().__init__(message, lines=lines)
+        self.failed = failed
+
+
 class NotSupported(XumerError):
     """A capability is missing or the protocol major differs."""
 

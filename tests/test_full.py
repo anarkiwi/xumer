@@ -8,8 +8,9 @@ import pytest
 from tests.helpers import full_board, identify_bytes
 from xumer.adapter import Adapter, unpowered
 from xumer.constants import ALL_LINES, Caps, Lines, Op, Status
-from xumer.errors import BusBusy, NotSupported, ProtocolError, XumerTimeout
+from xumer.errors import BusBusy, NotSupported, ProtocolError, ResetFailed, XumerTimeout
 from xumer.fake import FakeBackend
+from xumer.fakedrive import FakeDrive
 
 
 @pytest.fixture(name="full")
@@ -139,19 +140,41 @@ def test_release_time(clock, full):
             adapter.release_time(Lines.CLK, hold_us=1 << 16)
 
 
+def test_reset_bus_follows_the_boot(clock, full):
+    full.iec.powered = True
+    full.iec.devices = {8: FakeDrive("1541")}
+    full.iec.boot_s = 1.03
+    with opened(clock, full) as adapter:
+        start = clock.now
+        result = adapter.reset_bus()
+        assert (result.attempts, result.failed, result.lines) == (1, (), Lines(0))
+        assert result.clk_s == pytest.approx(0.083) and result.settle_s == pytest.approx(1.03)
+        assert clock.now - start == pytest.approx(0.5 + 1.03, abs=0.01)
+        full.iec.stick = [Lines.CLK | Lines.DATA]
+        result = adapter.reset_bus()
+        assert result.attempts == 2 and result.failed == ((1, Lines.CLK | Lines.DATA),)
+        full.iec.stick = [Lines.CLK | Lines.DATA] * 3
+        with pytest.raises(ResetFailed, match="did not start in 3 attempts, CLK|DATA held") as hung:
+            adapter.reset_bus()
+        assert [attempt for attempt, _ in hung.value.failed] == [1, 2, 3]
+        assert hung.value.lines == Lines.CLK | Lines.DATA
+        full.iec.held = Lines.DATA
+        with pytest.raises(ResetFailed, match="not done within 2 s, DATA held"):
+            adapter.reset_bus(settle=2.0)
+        full.iec.held = Lines(0)
+        no_settle = adapter.reset_bus(settle=None)
+        assert no_settle.settle_s is None and no_settle.lines == Lines.CLK | Lines.DATA
+        _, status = adapter.command(Op.bus_reset, params=struct.pack("<HH", 100, 2000))
+        assert status.code == Status.ok and status.detail == 1030
+
+
 def test_reset_bus(clock, full):
     with opened(clock, full) as adapter:
-        with pytest.raises(XumerTimeout):
-            adapter.reset_bus(settle=0.5)
-        assert adapter.reset_bus(settle=None).settle_s is None
+        result = adapter.reset_bus()
+        assert unpowered(result.lines) and (result.settle_s, result.attempts) == (0.0, 1)
         full.iec.powered = True
         result = adapter.reset_bus()
-        assert result.settle_s == pytest.approx(1.2) and result.lines == Lines(0)
-        full.iec.held = Lines.CLK
-        start = clock.now
-        with pytest.raises(XumerTimeout, match="op 0x02: timeout: CLK held") as stuck:
-            adapter.reset_bus(settle=2.0)
-        assert stuck.value.lines == Lines.CLK and clock.now - start >= 2.1
+        assert (result.settle_s, result.clk_s, result.lines) == (0.0, 0.0, Lines(0))
         full.iec.held = Lines.RESET
         with pytest.raises(BusBusy, match="lines") as caught:
             adapter.reset_bus()
@@ -161,6 +184,8 @@ def test_reset_bus(clock, full):
             adapter.reset_bus()
         with pytest.raises(ValueError):
             adapter.reset_bus(hold_ms=0)
+        with pytest.raises(ValueError):
+            adapter.reset_bus(settle=0)
 
 
 def test_sniff(clock, full):

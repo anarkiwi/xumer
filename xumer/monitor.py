@@ -185,12 +185,6 @@ class Monitor:
         if self.transport == "srq":
             self.adapter.iec.unlisten()
 
-    def recover(self):
-        """Release every line, reset the bus and wait for the drive's status."""
-        self.adapter.abort()
-        self.adapter.reset_bus()
-        return self.adapter.dos.status(self.dev)
-
     def _stream(self, entry, max_bytes):
         """J the stream entry, run the capture stream at once, then read the J response."""
         self.send_command(entry, 0, OP_J)

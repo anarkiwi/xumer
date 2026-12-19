@@ -73,7 +73,9 @@ class Stage3(Stage2):
             raise
         except XumerError as err:
             try:
-                monitor.recover()
+                self.adapter.abort()
+                self.settled_reset(f"device {info.device} recovery")
+                self.adapter.dos.status(info.device)
             except XumerError:
                 pass
             raise StepFailed(f"device {info.device}: {err}") from err

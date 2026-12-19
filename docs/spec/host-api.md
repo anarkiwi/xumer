@@ -34,8 +34,8 @@ class Adapter:
     identity: Identity                           # from identify, read at open
     caps: Caps                                   # enum.IntFlag over [caps]
 
-    def reset_bus(self, *, hold_ms: int = 100, settle: float | None = 30.0,
-                  timeout: float | None = None) -> ResetResult: ...
+    def reset_bus(self, *, hold_ms: int = 500,
+                  settle: float | None = 30.0) -> ResetResult: ...   # by state (iec.md)
     def lines(self) -> Lines: ...                # raw=True only
     def set_lines(self, assert_: Lines = Lines(0), release: Lines = Lines(0),
                   *, timeout: float | None = None) -> Lines: ...   # raw=True only

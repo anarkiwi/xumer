@@ -53,6 +53,7 @@ WDRF = 0x08
 PORF = 0x01
 COMMAND = struct.Struct("<HBBHBBIII")
 STATUS = struct.Struct("<HBBHBBII")
+TIME_EPSILON_S = 1e-9
 ENUMERATION_GUARD_S = TIMING["enumeration_guard_ms"] / 1000
 WRAP_S = 65536 / CLOCK_HZ
 RELEASE_TIMEOUT_CLOCKS = 65536
@@ -122,27 +123,31 @@ class FakeIec:
 
     Unpowered (no drive), the lines in unpowered_lines read asserted whatever
     the adapter does. held lines are asserted by other devices; hung lines
-    too, until a bus reset clears them.
+    too, until a bus reset, which hangs the next stick entry, clears them.
     """
 
     powered: bool = False
     held: Lines = Lines(0)
     hung: Lines = Lines(0)
+    stick: list = dataclasses.field(default_factory=list)
     unpowered_lines: Lines = UNPOWERED
     boot_s: float = 1.2
-    boot_lines: Lines = Lines.CLK | Lines.DATA
+    boot_clk_s: float = 0.083
+    booted_at: float | None = None
     release_clocks: int = 6
     drives: bool = False
     crosstalk: Lines = Lines(0)
     edges: list = dataclasses.field(default_factory=list)
     devices: dict = dataclasses.field(default_factory=dict)
 
-    def read(self, outputs):
-        """Bus lines for the adapter outputs given.
+    def read(self, outputs, now=None):
+        """Bus lines for the adapter outputs given, at time now.
 
         Drives answer ATN with DATA; crosstalk lines follow any asserted output.
+        After RESET is released (booted_at) the drives hold CLK and DATA until
+        boot_clk_s, then DATA until boot_s.
         """
-        lines = Lines(outputs) | self.held | self.hung
+        lines = Lines(outputs) | self.held | self.hung | self.booting(now)
         if not self.powered:
             lines |= self.unpowered_lines
         elif (self.drives or self.devices) and outputs & Lines.ATN:
@@ -150,6 +155,25 @@ class FakeIec:
         if outputs:
             lines |= self.crosstalk
         return lines
+
+    def booting(self, now):
+        """The lines the drives hold while they boot, at time now."""
+        if now is None or self.booted_at is None or not self.powered:
+            return Lines(0)
+        if not (self.drives or self.devices):
+            return Lines(0)
+        since = now - self.booted_at + TIME_EPSILON_S
+        if since < self.boot_clk_s:
+            return Lines.CLK | Lines.DATA
+        return Lines.DATA if since < self.boot_s else Lines(0)
+
+    def changes(self, now):
+        """Times after now at which the boot changes the lines."""
+        if self.booted_at is None:
+            return []
+        return [
+            t for t in (self.booted_at + self.boot_clk_s, self.booted_at + self.boot_s) if t > now
+        ]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -227,7 +251,6 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         self.host_toggles = {EP_IN: 0, EP_OUT: 0}
         self.role = None
         self._bus = None
-        self._booting = False
 
     @property
     def caps(self):
@@ -250,11 +273,11 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         """The board's clock."""
         return self.board.clock
 
-    def lines(self):
-        """Bus lines now; an image without raw reads none."""
+    def lines(self, at=None):
+        """Bus lines now (or at time at); an image without raw reads none."""
         if not self.caps & Caps.raw:
             return Lines(0)
-        return self.board.iec.read(self.outputs)
+        return self.board.iec.read(self.outputs, self.clock.now if at is None else at)
 
     def release(self):
         """Release every adapter output."""
@@ -360,7 +383,7 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
             return
         if run.in_len and run.sent == 0:
             self._push(b"", due)
-        lines = int(self.lines())
+        lines = int(self.lines(due))
         self._push(
             STATUS.pack(STATUS_MAGIC, run.op, code, run.tag, flags, lines, count, detail), due
         )
@@ -529,9 +552,12 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
 
     def _op_lines_wait(self, params):
         mask, value = params
-        if int(self.lines()) & mask == value:
-            self._status(Status.ok)
-            return
+        start = self.clock.now
+        limit = start + self.running.timeout_s
+        for at in [start, *self.board.iec.changes(start)]:
+            if at <= limit and int(self.lines(at)) & mask == value:
+                self._status(Status.ok, detail=int(round((at - start) * 1e6)), due=at)
+                return
         self.waiting = self.running
         self.queue.append((self.clock.now + self.running.timeout_s, None))
 
@@ -558,12 +584,16 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         boot_ms = int(round(iec.boot_s * 1000))
         for drive in iec.devices.values():
             drive.reset()
-        iec.hung = Lines(0)
+        iec.hung = iec.stick.pop(0) if iec.stick else Lines(0)
+        iec.booted_at = end
         self._bus = None
         if settle_ms == 0:
-            self._booting = True
             self._status(Status.ok, due=end)
-        elif iec.powered and not iec.held & (Lines.CLK | Lines.DATA) and boot_ms <= settle_ms:
+        elif (
+            iec.powered
+            and not (iec.held | iec.hung) & (Lines.CLK | Lines.DATA)
+            and boot_ms <= settle_ms
+        ):
             self._status(Status.ok, detail=boot_ms, due=end + iec.boot_s)
         else:
             self._status(Status.timeout, detail=settle_ms, due=end + settle_ms / 1000)
@@ -577,9 +607,10 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         run = self.running
         start = self.clock.now
         scale = 1.0 + self.board.clock_ppm * 1e-6
-        first = self.lines() | (self.board.iec.boot_lines if self._booting else Lines(0))
-        self._booting = False
-        records = sniff_records(ms, run.in_len // RECORD_BYTES, first, self.board.iec.edges)
+        first = self.lines()
+        iec = self.board.iec
+        edges = [(t, lines | iec.held | iec.hung) for t, lines in iec.edges]
+        records = sniff_records(ms, run.in_len // RECORD_BYTES, first, edges)
         due = [start + t / scale for t, _ in records]
         data = np.array([r for _, r in records], dtype="<u4").tobytes()
         per = BANK_BYTES // RECORD_BYTES

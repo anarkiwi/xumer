@@ -34,6 +34,7 @@ NOT_CONSTANTS = frozenset(
         "read_file",
         "read_memory",
         "read_sector",
+        "reset_bus",
         "settle_ms",
         "srq2_stream",
         "timeout_ms",
