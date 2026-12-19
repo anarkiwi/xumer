@@ -1,12 +1,15 @@
 """Transaction-level drive code for FakeAdapter's timed-transport models (docs/spec/host-api.md).
 
 A FastDrive answers fast_open and fast_close, sends its tx bytes and keeps
-what it receives. Faults: absent (timeout), a stop after some bytes, and
-(SRQ reads) SYNC lost after some bytes.
+what it receives; a StreamDrive sends a capture stream. Faults: absent
+(timeout), a stop after some bytes, SYNC lost and stream ends.
 """
 
 import dataclasses
 
+import numpy as np
+
+from xumer import stream
 from xumer.constants import BUDGETS, Op, Status, StatusFlag
 from xumer.fake import Outcome
 from xumer.spec import SPEC
@@ -103,3 +106,42 @@ class FastDrive:  # pylint: disable=too-many-instance-attributes
         data = bytes(self.tx[:done]).ljust(done, b"\0")
         del self.tx[:done]
         return data, outcome
+
+
+@dataclasses.dataclass
+class StreamDrive:
+    """Stream drive code on the fake bus, serving srq_stream.
+
+    It sends payload (meta flags its metadata bytes) and ends with end, or
+    stops after stop_after bytes (timeout); not running, no first fall comes.
+    """
+
+    payload: bytes = b""
+    meta: tuple = ()
+    end: str = "done"
+    stop_after: int | None = None
+    running: bool = True
+    runs: int = 0
+
+    def attach(self, board):
+        """Register as the srq_stream model on a FakeBoard."""
+        board.models[Op.srq_stream] = self.model
+
+    def model(self, op, flags, out_data, in_len, bus):
+        """The FakeAdapter model interface: (IN data, Outcome)."""
+        del op, out_data, bus
+        if not self.running:
+            return b"", Outcome(Status.timeout, count=0, flags=int(StatusFlag.retracted))
+        self.runs += 1
+        meta = np.zeros(len(self.payload), dtype=bool)
+        meta[: len(self.meta)] = np.asarray(self.meta[: len(self.payload)], dtype=bool)
+        n, end = len(self.payload), self.end
+        if self.stop_after is not None and self.stop_after < n:
+            n, end = self.stop_after, "timeout"
+        room = (in_len // stream.UNIT - 1) * stream.PAYLOAD
+        if n > room:
+            n, end = room, "truncated"
+        raw = stream.encode(np.frombuffer(self.payload[:n], dtype=np.uint8), meta[:n], end)
+        code = Status.ok if end == "done" else Status.stream_end
+        took = n * SRQ["sr_period_cycles"] / ((2 if flags & FLAG_CLK2 else 1) * 1e6)
+        return raw, Outcome(code, count=len(raw), detail=stream.ENDS[end], seconds=took)

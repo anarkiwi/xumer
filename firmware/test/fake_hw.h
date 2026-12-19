@@ -60,7 +60,9 @@ enum {
 
 /* Drive code answering XB and SRQ go with SYNC: misses slices see no SYNC
  * first, after stop_after bursts (0: never) it stops answering, and an SRQ
- * read burst loses SYNC after lose_after bytes (0: never). */
+ * read burst loses SYNC after lose_after bytes (0: never). A stream sends
+ * stream_n bytes of tx (meta flags metadata), the byte at framing_at - 1
+ * with SRQ still low at the framing check (0: none), then no more. */
 typedef struct {
   uint8_t present;
   uint8_t misses;
@@ -71,6 +73,9 @@ typedef struct {
   unsigned tx_i;
   uint8_t rx[FAKE_DRIVE_BYTES];
   unsigned n_rx;
+  uint8_t meta[FAKE_DRIVE_BYTES];
+  unsigned stream_n;
+  unsigned framing_at;
   uint8_t burst[FAKE_DRIVE_BURSTS];
   unsigned bursts;
   unsigned slices;

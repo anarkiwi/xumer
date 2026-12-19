@@ -596,3 +596,25 @@ Raised while implementing fast_open, fast_close and XB.
      to 398 545 clocks. The drive's own byte period (40 cycles) gives about
      361 000. The margin under the bound is small: a longer slice or more
      next-fall polls would break it.
+107. **Stream ends on the host.** host-api.md gives `srq_stream` a
+     `StreamResult` and lists `stream_end` under `TransferError` without
+     saying which an end other than done produces. `srq_stream` returns the
+     result for done and raises `TransferError` for the others, with the
+     parsed `StreamResult` as `.partial` and the status block as `.status`.
+108. **Stream lengths in the firmware.** The loop counts data units left in
+     24 bits and metadata bytes in 32, so an `in_len` above 2^24 data units
+     (about 1 GiB) is served as 2^24 - 1 data units: the stream ends
+     truncated there rather than at `in_len`.
+109. **Overrun point and the tail order.** The loop checks the IN bank
+     (UEINTX RWAL) for every byte after its framing check, so overrun is
+     the first byte with no room, which is lost. At an end other than done
+     ATN is asserted first, and the rest of the data unit and the terminal
+     unit go out while it is held; the status block follows both.
+110. **Queued IN reads.** `stream_inflight` queued transfers are kept by
+     the libusb backend only. FakeAdapter, record and replay read the same
+     transfer sizes one at a time. A session recorded during a stream
+     therefore runs the stream without the queue.
+111. **Drive end names and an early stop.** `StreamResult.drive_end` names
+     0x40, 0x44 and 0x48 "done", "no_index_or_timeout" and "atn". The host
+     API has no early stop (ceasing to drain IN); a client that needs one
+     limits the stream's length, which ends it truncated.

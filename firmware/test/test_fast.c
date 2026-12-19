@@ -274,6 +274,144 @@ static void test_srq_write(void) {
   CHECK_EQ(flags(), RETRACTED);
 }
 
+#define UNIT XU_STREAM_UNIT_BYTES
+#define ATN XU_LINE(ATN)
+#define SRQ XU_LINE(SRQ)
+
+/* n stream bytes, every fifth one metadata, the drive end at end_at (0:
+ * none). */
+static void stream_code(unsigned n, unsigned end_at) {
+  drive_code();
+  fake.drive.stream_n = n;
+  for (unsigned i = 0; i < n; i++) {
+    fake.drive.meta[i] = i % 5 == 4;
+    if (fake.drive.tx[i] == XU_DRIVE_STREAM_DRIVE_END_0 ||
+        fake.drive.tx[i] == XU_DRIVE_STREAM_DRIVE_END_1 ||
+        fake.drive.tx[i] == XU_DRIVE_STREAM_DRIVE_END_2) {
+      fake.drive.tx[i] = 0;
+    }
+  }
+  if (end_at) {
+    fake.drive.tx[end_at - 1] = XU_DRIVE_STREAM_DRIVE_END_1;
+    fake.drive.meta[end_at - 1] = 1;
+  }
+}
+
+/* Check the units against the drive's first payload bytes: data units, then
+ * the terminal unit with status end. */
+static void check_units(const uint8_t *got, uint32_t len, unsigned payload,
+                        uint8_t end) {
+  unsigned units = (payload + XU_STREAM_PAYLOAD_BYTES - 1) /
+                   XU_STREAM_PAYLOAD_BYTES,
+           metas = 0;
+  CHECK_EQ(len, (units + 1) * UNIT);
+  for (unsigned u = 0; u < units; u++) {
+    const uint8_t *unit = got + u * UNIT;
+    unsigned first = u * XU_STREAM_PAYLOAD_BYTES;
+    unsigned n = payload - first < XU_STREAM_PAYLOAD_BYTES
+                     ? payload - first
+                     : XU_STREAM_PAYLOAD_BYTES;
+    CHECK_EQ(unit[XU_STREAM_TAG_OFFSET], n);
+    CHECK_EQ(unit[XU_STREAM_SEQ_OFFSET], u);
+    CHECK(!memcmp(unit, fake.drive.tx + first, n));
+    for (unsigned i = 0; i < XU_STREAM_PAYLOAD_BYTES + 1; i++) {
+      uint8_t bit = (unit[XU_STREAM_BITMAP_OFFSET + i / 8] >> (i % 8)) & 1;
+      CHECK_EQ(bit, i < n ? fake.drive.meta[first + i] : 0);
+      metas += bit;
+      if (i >= n && i < XU_STREAM_PAYLOAD_BYTES) {
+        CHECK_EQ(unit[i], 0);
+      }
+    }
+  }
+  const uint8_t *last = got + units * UNIT;
+  CHECK_EQ(last[XU_STREAM_END_UNIT_STATUS_OFFSET], end);
+  CHECK_EQ(xu_get32(last + XU_STREAM_END_UNIT_PAYLOAD_COUNT_OFFSET), payload);
+  CHECK_EQ(xu_get32(last + XU_STREAM_END_UNIT_META_COUNT_OFFSET), metas);
+  CHECK_EQ(xu_get32(last + XU_STREAM_END_UNIT_UNITS_OFFSET), units);
+  CHECK_EQ(last[XU_STREAM_SEQ_OFFSET], units);
+  CHECK_EQ(last[XU_STREAM_TAG_OFFSET], XU_STREAM_TAG_END);
+}
+
+static void stream(uint32_t in_len, uint32_t polls) {
+  command(XU_OPS_SRQ_STREAM, CLK2, 0, 0, 0, in_len, TIMEOUT_MS);
+  CHECK(run(polls));
+}
+
+static void test_stream_done(void) {
+  static const unsigned ends[] = {101, 55, 32, 1};
+  uint8_t got[1024];
+  for (unsigned k = 0; k < sizeof(ends) / sizeof(ends[0]); k++) {
+    setup(HARNESS_FULL);
+    stream_code(200, ends[k]);
+    stream(1024, 10);
+    CHECK_EQ(op_status(), XU_STATUS_OK);
+    CHECK_EQ(detail(), XU_STREAM_END_DONE);
+    uint32_t n = received(got);
+    CHECK_EQ(count(), n);
+    check_units(got, n, ends[k], XU_STREAM_END_DONE);
+    CHECK_EQ(fake.outputs, 0);
+  }
+}
+
+static void test_stream_stop(void) {
+  uint8_t got[1024];
+  setup(HARNESS_FULL);
+  stream_code(150, 0);
+  command(XU_OPS_SRQ_STREAM, CLK2, 0, 0, 0, 1024, TIMEOUT_MS);
+  CHECK_EQ(run(XU_BUDGETS_ATN_HOLD_MIN_US / 4 - 10), 0);
+  CHECK_EQ(fake.outputs, ATN);
+  CHECK(run(500));
+  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(op_status(), XU_STATUS_STREAM_END);
+  CHECK_EQ(detail(), XU_STREAM_END_TIMEOUT);
+  check_units(got, received(got), 150, XU_STREAM_END_TIMEOUT);
+  setup(HARNESS_FULL);
+  stream_code(10, 0);
+  fake.lines = SRQ;
+  command(XU_OPS_SRQ_STREAM, CLK2, 0, 0, 0, 1024, TIMEOUT_MS);
+  CHECK_EQ(run(XU_BUDGETS_ATN_HOLD_MAX_US / 4 - 10), 0);
+  CHECK(run(500));
+  CHECK_EQ(op_status(), XU_STATUS_STREAM_END);
+}
+
+static void test_stream_errors(void) {
+  uint8_t got[1024];
+  setup(HARNESS_FULL);
+  stream_code(200, 0);
+  fake.drive.framing_at = 60;
+  stream(1024, 10000);
+  CHECK_EQ(detail(), XU_STREAM_END_FRAMING);
+  check_units(got, received(got), 59, XU_STREAM_END_FRAMING);
+  setup(HARNESS_FULL);
+  stream_code(200, 0);
+  fake.drive.framing_at = 56;
+  stream(1024, 10000);
+  check_units(got, received(got), 55, XU_STREAM_END_FRAMING);
+  setup(HARNESS_FULL);
+  stream_code(200, 120);
+  stream(2 * UNIT, 10000);
+  CHECK_EQ(op_status(), XU_STATUS_STREAM_END);
+  CHECK_EQ(detail(), XU_STREAM_END_TRUNCATED);
+  check_units(got, received(got), 55, XU_STREAM_END_TRUNCATED);
+  CHECK_EQ(count(), 2 * UNIT);
+  setup(HARNESS_FULL);
+  stream_code(200, 0);
+  fake.host_reads = 0;
+  command(XU_OPS_SRQ_STREAM, CLK2, 0, 0, 0, 1024, TIMEOUT_MS);
+  CHECK_EQ(run(100), 0);
+  fake.host_reads = 1;
+  fake.busy = 0;
+  CHECK(run(10000));
+  CHECK_EQ(detail(), XU_STREAM_END_OVERRUN);
+  check_units(got, received(got), 55, XU_STREAM_END_OVERRUN);
+  setup(HARNESS_FULL);
+  stream(1024, POLLS);
+  CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
+  CHECK_EQ(count(), 0);
+  CHECK_EQ(flags(), RETRACTED);
+  CHECK_EQ(received(got), 0);
+}
+
 void test_fast(void) {
   test_open_close();
   test_open_needs_clk_alone();
@@ -287,4 +425,7 @@ void test_fast(void) {
   test_srq_read();
   test_srq_sync_lost();
   test_srq_write();
+  test_stream_done();
+  test_stream_stop();
+  test_stream_errors();
 }

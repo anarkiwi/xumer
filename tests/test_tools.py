@@ -359,3 +359,38 @@ def test_cyclecheck_srq_catches_changes():
         "4028:\tb2 e0       \tldi\tr27, 0x02", "4028:\tb2 e0       \tldi\tr27, 0x03"
     )
     assert failing(check_srq(boundary)) == {"bit period", "byte period"}
+
+
+STREAM = (DATA / "timed_stream.dis").read_text()
+STREAM_NM = (DATA / "timed_stream.nm").read_text()
+
+
+def stream_changed(old, new):
+    assert STREAM.count(old) == 1
+    return STREAM.replace(old, new)
+
+
+def test_cyclecheck_stream_passes():
+    lines, failures = check_timed(STREAM, STREAM_NM)
+    assert not failures
+    assert "srq_stream | detection -> framing check | = 256 | [256] | ok" in lines
+    assert "srq_stream | detection -> first fall poll | = 306 | [306] | ok" in lines
+    assert "srq_stream | fall polls x period | 320000 to +1 % | 320004 | ok" in lines
+
+
+def test_cyclecheck_stream_catches_changes():
+    frame = stream_changed(
+        "47b4:\tb2 e0       \tldi\tr27, 0x02", "47b4:\tb2 e0       \tldi\tr27, 0x03"
+    )
+    assert failing(check_timed(frame, STREAM_NM)) == {
+        "detection -> framing check",
+        "detection -> first fall poll",
+    }
+    bank = stream_changed(
+        "47e6:\tb8 e0       \tldi\tr27, 0x08", "47e6:\tb8 e0       \tldi\tr27, 0x09"
+    )
+    assert failing(check_timed(bank, STREAM_NM)) == {"detection -> first fall poll"}
+    gap = stream_changed(
+        "4826:\t90 ed       \tldi\tr25, 0xD0", "4826:\t90 ed       \tldi\tr25, 0xD3"
+    )
+    assert failing(check_timed(gap, STREAM_NM)) == {"fall polls x period"}
