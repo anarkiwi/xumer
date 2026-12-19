@@ -200,7 +200,16 @@ Raw ops are refused by the host library unless the adapter was opened with
 
 ## Held lines between commands
 
-Only lines_set leaves an adapter output asserted after a command. Every
-other command starts by releasing raw assertions, so it never inherits a
-leftover raw line. abort, reboot, enter_dfu and a watchdog reset release
-everything.
+Two things leave an adapter output asserted after a command:
+
+1. lines_set, until the next command, abort, reboot, enter_dfu or a
+   watchdog reset.
+2. The IEC role. After a successful iec op the adapter keeps CLK asserted
+   as talker (after LISTEN) or DATA asserted as listener (after TALK), so
+   that the next iec op continues the transaction; releasing it would let
+   the drive time out and take EOI. Only an iec op continues from it. Any
+   other command, any error status, abort, reboot, enter_dfu and a
+   watchdog reset release it first.
+
+Every other command starts by releasing both, so it never inherits a
+leftover line.
