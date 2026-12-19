@@ -48,6 +48,7 @@ class Stage3(Stage2):
     """Stage 3: XB, SRQ and the capture stream on the drives that serve them."""
 
     number = 3
+    first_bus_step = "3.0c drives"
 
     def __init__(self, config, backend, clock, *, report=None, progress=True):
         super().__init__(config, backend, clock, report=report, progress=progress)

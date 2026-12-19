@@ -12,12 +12,12 @@ from tests.helpers import BUILD_A, BUILD_B, drive_board, full_data, write_hex
 from xumer import cli
 from xumer.constants import Lines
 from xumer.dos import D64Result
-from xumer.errors import DriveError
+from xumer.errors import DriveError, XumerTimeout
 from xumer.fake import FakeBackend
 from xumer.fakedrive import FakeDrive, rom_entries, synthetic_disk, synthetic_rom
 from xumer.session import RecordingBackend, ReplayBackend
 from xumer.stage2 import Stage2, Stage2Config
-from xumer.verify import passed_stage1
+from xumer.verify import StepFailed, passed_record, passed_stage1
 
 STEPS = [
     "2.0 stage 1 record",
@@ -184,22 +184,6 @@ def test_stage2_takes_one_wired_or_release_from_three_drives(clock, full_hex, tm
     assert sniff["edges"] == 2 and sniff["first_lines"] == "CLK|DATA"
 
 
-def test_stage2_names_the_lines_a_reset_waited_on(clock, board, full_hex, tmp_path):
-    stage1_record(tmp_path / "art", BUILD_A)
-    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
-    find = stage.find_drives
-
-    def find_then_hang():
-        values = find()
-        board.iec.held = Lines.DATA
-        return values
-
-    stage.find_drives = find_then_hang
-    assert not stage.run()
-    assert lines[-1]["step"] == "2.3 status"
-    assert lines[-1]["values"]["error"] == "op 0x02: timeout: DATA held"
-
-
 def test_cli_verify_stage2_and_active_trace(clock, board, full_hex, tmp_path, monkeypatch):
     monkeypatch.setattr("xumer.dos.drive_roms", rom_entries)
     stage1_record(tmp_path / "art", BUILD_A)
@@ -346,3 +330,89 @@ def test_stage2_header_padded_with_spaces(clock, full_hex, tmp_path):
     assert stage.run(), lines[-1]
     found = next(line for line in lines if line["step"] == "2.5 sector")["values"]["8"]
     assert found["name"] == found["listing_name"] == disk.name.hex()
+
+
+def failing_after(stage, board, name, **lines):
+    """Make step `name` hang or hold the given lines, then fail."""
+    real = getattr(stage, name)
+
+    def broken():
+        real()
+        for attr, value in lines.items():
+            setattr(board.iec, attr, value)
+        raise StepFailed("broken on purpose")
+
+    setattr(stage, name, broken)
+
+
+def test_stage2_recovers_a_hung_drive(clock, board, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board.iec.hung = Lines.CLK | Lines.DATA
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    assert stage.run(), lines[-1]
+    assert lines[2]["step"] == "recovery before 2.1 bus reset"
+    assert lines[2]["result"] == "recovered"
+    assert lines[2]["values"] == {
+        "held": "CLK|DATA",
+        "reset": {"settle_s": pytest.approx(1.2), "lines": "none"},
+    }
+    path = stage.write("T")
+    assert passed_record(tmp_path / "art", 2, BUILD_A, "2.12 read_d64") == path
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    failing_after(stage, board, "find_drives", hung=Lines.ATN)
+    assert not stage.run()
+    assert [line["step"] for line in lines[-2:]] == ["2.2 drives", "recovery after 2.2 drives"]
+    assert lines[-1]["result"] == "recovered" and lines[-1]["values"]["held"] == "ATN"
+    assert not board.iec.hung
+
+
+def test_stage2_records_a_hold_the_reset_cannot_clear(clock, board, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    find = stage.find_drives
+
+    def find_then_hold():
+        values = find()
+        board.iec.held = Lines.DATA
+        return values
+
+    stage.find_drives = find_then_hold
+    assert not stage.run()
+    assert lines[-2]["step"] == "2.3 status"
+    assert lines[-2]["values"]["error"] == "op 0x02: timeout: DATA held"
+    assert lines[-1] == {
+        **lines[-1],
+        "step": "recovery after 2.3 status",
+        "result": "held",
+        "values": {"held": "DATA", "reset": "op 0x02: timeout: DATA held"},
+    }
+
+
+def test_stage2_recovery_releases_its_own_outputs_first(clock, board, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    real = stage.find_drives
+
+    def talking():
+        real()
+        stage.adapter.set_lines(Lines.CLK)
+        raise StepFailed("broken on purpose")
+
+    stage.find_drives = talking
+    assert not stage.run()
+    assert lines[-1]["step"] == "2.2 drives"
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    find = stage.find_drives
+
+    def unreachable():
+        raise XumerTimeout("gone")
+
+    def lost():
+        find()
+        stage.adapter.abort = unreachable
+        raise StepFailed("broken on purpose")
+
+    stage.find_drives = lost
+    assert not stage.run()
+    assert lines[-1]["step"] == "recovery after 2.2 drives"
+    assert lines[-1]["result"] == "error" and lines[-1]["values"]["error"] == "gone"

@@ -113,11 +113,15 @@ class Sysfs:
         pathlib.Path(control).write_text("1\n" if disabled else "0\n", encoding="ascii")
 
 
+RECOVERED = "recovered"
+
+
 class Stage:
     """A checklist stage: its steps, its record and the shared device steps."""
 
     number = None
     kind = None
+    first_bus_step = None
 
     def __init__(self, config, backend, clock, *, report=None, progress=True):
         self.config = config
@@ -198,10 +202,13 @@ class Stage:
     def run(self):
         """Run every step until one fails; True when all passed or were skipped."""
         for name, func in self.steps():
+            if name == self.first_bus_step:
+                self.recover(f"before {name}")
             try:
                 values = func()
             except XumerError as err:
                 self.record(name, "fail", {"error": str(err), "type": type(err).__name__})
+                self.recover(f"after {name}")
                 return False
             if isinstance(values, Skipped):
                 self.record(name, "skipped", {"reason": values.reason})
@@ -210,6 +217,10 @@ class Stage:
             else:
                 self.record(name, "pass", values)
         return True
+
+    def recover(self, when):
+        """Reset hung drives (docs/spec/verification.md); stages without drives have none."""
+        del when
 
     def write(self, stamp):
         """Write the JSON lines record; returns its path."""
@@ -443,7 +454,7 @@ def passed_record(artifacts, number, build_id, last):
     for path in sorted(pathlib.Path(artifacts).glob(pattern)):
         lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         steps = {line["step"]: line["result"] for line in lines if line["build_id"] == build_id}
-        if steps.get(last) == "pass" and set(steps.values()) <= {"pass", "skipped"}:
+        if steps.get(last) == "pass" and set(steps.values()) <= {"pass", "skipped", RECOVERED}:
             return path
     return None
 
