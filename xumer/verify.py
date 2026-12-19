@@ -183,6 +183,20 @@ class Stage:
         """(name, function) in checklist order."""
         raise NotImplementedError
 
+    def prerequisite(self):
+        """A passing record of the stage before, for the same build id."""
+        before = self.number - 1
+        found = (passed_stage0 if before == 0 else passed_stage1)(
+            self.config.artifacts, self.target.build_id
+        )
+        if found is None:
+            image = "minimal" if before == 0 else "full"
+            raise StepFailed(
+                f"no passing stage {before} record for build {self.target.build_id} in "
+                f"{self.config.artifacts}: run --stage {before} with this commit's {image} image"
+            )
+        return {f"stage{before}": str(found)}
+
     def run(self):
         """Run every step until one fails; True when all passed or were skipped."""
         for name, func in self.steps():
@@ -415,15 +429,20 @@ class Stage1Config:
     sniff_s: float = SNIFF_IDLE_S
 
 
-def passed_stage0(artifacts, build_id):
-    """Path of a stage 0 record for build_id in which every step passed, or None."""
-    for path in sorted(pathlib.Path(artifacts).glob(f"stage0-{build_id[:12]}-*.jsonl")):
+def passed_record(artifacts, number, build_id, last):
+    """Path of a stage record for build_id with no failed step and step `last` passed, or None."""
+    pattern = f"stage{number}-{build_id[:12]}-*.jsonl"
+    for path in sorted(pathlib.Path(artifacts).glob(pattern)):
         lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         steps = {line["step"]: line["result"] for line in lines if line["build_id"] == build_id}
-        if steps and all(result == "pass" for result in steps.values()):
-            if steps.get("0.6 guarded boot") == "pass":
-                return path
+        if steps.get(last) == "pass" and set(steps.values()) <= {"pass", "skipped"}:
+            return path
     return None
+
+
+def passed_stage0(artifacts, build_id):
+    """Path of a stage 0 record for build_id in which every step passed, or None."""
+    return passed_record(artifacts, 0, build_id, "0.6 guarded boot")
 
 
 class Stage1(Stage):
@@ -439,16 +458,6 @@ class Stage1(Stage):
     def open(self):
         """The adapter, opened for raw line access."""
         return Adapter.open(self.config.serial, backend=self.backend, raw=True, clock=self.clock)
-
-    def prerequisite(self):
-        """A passing stage 0 record for the same build id."""
-        path = passed_stage0(self.config.artifacts, self.target.build_id)
-        if path is None:
-            raise StepFailed(
-                f"no passing stage 0 record for build {self.target.build_id} in "
-                f"{self.config.artifacts}: run --stage 0 with this commit's minimal image"
-            )
-        return {"stage0": str(path)}
 
     def flash_full(self):
         """1.1: flash the full hex; identify shows image kind full and the build's caps."""
@@ -620,3 +629,8 @@ class Stage1(Stage):
             ("1.8 reboot and boot-loop", self.reboots),
         ]
         return out
+
+
+def passed_stage1(artifacts, build_id):
+    """Path of a stage 1 record for build_id with no failed step, or None."""
+    return passed_record(artifacts, 1, build_id, "1.8 reboot and boot-loop")

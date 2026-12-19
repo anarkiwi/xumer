@@ -1,0 +1,370 @@
+"""`xumer verify --stage 2`: standard IEC with powered drives (docs/spec/verification.md)."""
+
+import dataclasses
+import hashlib
+import json
+import pathlib
+import sys
+
+import numpy as np
+import tqdm
+
+from xumer import iectiming
+from xumer.adapter import Adapter, unpowered
+from xumer.constants import IEC, ImageKind, Lines, line_names
+from xumer.errors import SafetyRefused
+from xumer.selftest import UNPOWERED_REASON, Selftest
+from xumer.verify import LONG_WAIT_S, Skipped, Stage, StepFailed
+
+DRIVE_RANGE = range(8, 31)
+STAGE2_SNIFF_S = 5.0
+FILE_SLACK = 254
+RAM_PROBE = 0x0600
+RAM_PROBE_BYTES = 16
+VECTORS = 0xFFFA
+VECTOR_BYTES = 6
+POWER_ON = 73
+RTS = b"\x60"
+HEADER_SECTORS = {"1581": ((40, 0), 0x04, 0x16)}
+HEADER_DEFAULT = ((18, 0), 0x90, 0xA2)
+IO_PROBE = {"1541": 0x1800, "1571": 0x1800, "1581": 0x4000, None: 0x1800}
+REFUSED_COMMANDS = (
+    b"N0:XUMER,X1",
+    b"S0:XUMER",
+    b"R0:A=B",
+    b"C0:A=B",
+    b"V0",
+    b"B-W 2 0 18 0",
+    b"B-A 0 18 0",
+    b"B-F 0 18 0",
+    b"U2 2 0 18 0",
+    b"UB 2 0 18 0",
+    b"&XUMER",
+    b"M-W\x00\x00\x01\x00",
+)
+REFUSED_OPENS = ((2, b"XUMER,S,W"), (2, b"XUMER,S,A"), (2, b"XUMER,S,M"), (2, b"@0:XUMER"))
+
+
+class CountingHandle:
+    """A handle that counts the bulk OUT transfers of the handle it wraps."""
+
+    def __init__(self, inner, counter):
+        self._inner = inner
+        self._counter = counter
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def bulk_out(self, endpoint, data, timeout):
+        """Count, then send."""
+        self._counter["bulk_out"] += 1
+        return self._inner.bulk_out(endpoint, data, timeout)
+
+
+class CountingBackend:
+    """A backend whose handles count bulk OUT transfers (step 2.8)."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.counter = {"bulk_out": 0}
+
+    def devices(self):
+        """The wrapped backend's devices."""
+        return self._inner.devices()
+
+    def open(self, info):
+        """A counting handle on the wrapped backend's."""
+        return CountingHandle(self._inner.open(info), self.counter)
+
+    def close(self):
+        """Nothing of its own to close: the caller owns the wrapped backend."""
+
+
+@dataclasses.dataclass
+class Stage2Config:
+    """What stage 2 needs on the hardware host."""
+
+    hex: pathlib.Path
+    artifacts: pathlib.Path = pathlib.Path("artifacts")
+    serial: str | None = None
+    drives: list | None = None
+    no_reset: bool = False
+    sniff_s: float = STAGE2_SNIFF_S
+    roms: dict | None = None
+
+
+class Stage2(Stage):  # pylint: disable=too-many-public-methods
+    """Stage 2: standard IEC with powered drives on the bus."""
+
+    number = 2
+    kind = ImageKind.full
+
+    def __init__(self, config, backend, clock, *, report=None, progress=True):
+        super().__init__(config, backend, clock, report=report, progress=progress)
+        self.counting = CountingBackend(backend)
+        self.adapter = None
+        self.found = []
+
+    def _meter(self, desc, unit="B"):
+        meter = tqdm.tqdm(
+            desc=desc, unit=unit, unit_scale=True, file=sys.stderr, disable=not self.progress
+        )
+        last = [0]
+
+        def update(done, total):
+            if total is not None and meter.total != total:
+                meter.total = total
+            meter.update(max(done - last[0], 0))
+            last[0] = done
+
+        return meter, update
+
+    def devices(self):
+        """Device numbers of the drives found in 2.2."""
+        return [info.device for info in self.found]
+
+    def powered(self):
+        """The running image is the hex's, and the bus reads powered."""
+        self.adapter = Adapter.open(
+            self.config.serial, backend=self.counting, raw=True, clock=self.clock
+        )
+        if self.config.roms is not None:
+            self.adapter.dos.roms = self.config.roms
+        self.check_identity(self.adapter.identity)
+        self.adapter.abort()
+        bus = self.adapter.lines()
+        if unpowered(bus):
+            raise StepFailed(f"{UNPOWERED_REASON}: stage 2 needs powered drives")
+        return {"lines": line_names(bus), "build_id": self.adapter.identity.build_id}
+
+    def bus_reset(self):
+        """2.1: reset settles; a sniff just after a no-settle reset shows the drives boot."""
+        result = self.adapter.reset_bus(settle=float(IEC["reset_settle_default_s"]))
+        self.adapter.reset_bus(settle=None)
+        trace = self.adapter.sniff(self.config.sniff_s)
+        _, lines, _ = trace.edges
+        summary = trace.summary()
+        if lines.size < 2 or lines[-1] & (Lines.CLK | Lines.DATA):
+            raise StepFailed(f"no boot release after reset: {summary}")
+        self.adapter.wait_lines(Lines.CLK | Lines.DATA, Lines(0), timeout=LONG_WAIT_S)
+        return {"settle_s": result.settle_s, "sniff": summary}
+
+    def find_drives(self):
+        """2.2: drives() finds every drive; each ROM matches DRIVE_ROMS."""
+        devices = self.config.drives or list(DRIVE_RANGE)
+        meter, update = self._meter("drive ROMs")
+        with meter:
+            self.found = self.adapter.dos.drives(devices, progress=update)
+        missing = sorted(set(self.config.drives or []) - set(self.devices()))
+        unknown = [info.device for info in self.found if info.rom is None]
+        values = {
+            str(info.device): {"rom": info.rom, "sha256": info.sha256, "model": info.model}
+            for info in self.found
+        }
+        if not self.found or missing or unknown:
+            raise StepFailed(f"missing {missing}, unmatched ROM {unknown}: {values}")
+        return values
+
+    def power_on_status(self):
+        """2.3: after reset, each status is the 73 power-up message."""
+        self.adapter.reset_bus(settle=float(IEC["reset_settle_default_s"]))
+        values = {}
+        for dev in self.devices():
+            status = self.adapter.dos.status(dev)
+            values[str(dev)] = str(status)
+            if status.code != POWER_ON:
+                raise StepFailed(f"device {dev}: {status}")
+        return values
+
+    def directory_and_file(self):
+        """2.4: the directory parses; the first PRG reads to blocks x 254 +- 254, twice the same."""
+        values = {}
+        for dev in self.devices():
+            listing = self.adapter.dos.directory(dev)
+            first = next((entry for entry in listing.entries if entry.type == "PRG"), None)
+            if first is None:
+                raise StepFailed(f"device {dev}: no PRG in the directory")
+            reads = []
+            for _ in range(2):
+                meter, update = self._meter(f"{dev}: {first.name.decode('ascii', 'replace')}")
+                with meter:
+                    reads.append(self.adapter.dos.read_file(dev, first.name, progress=update))
+            size = len(reads[0])
+            if abs(size - first.blocks * FILE_SLACK) > FILE_SLACK or reads[0] != reads[1]:
+                raise StepFailed(f"device {dev}: {size} bytes for {first.blocks} blocks")
+            values[str(dev)] = {
+                "header": listing.header.decode("ascii", "replace"),
+                "id": listing.id.decode("ascii", "replace"),
+                "file": first.name.decode("ascii", "replace"),
+                "blocks": first.blocks,
+                "bytes": size,
+            }
+        return values
+
+    def header_sector(self):
+        """2.5: the header sector matches the directory's name and id."""
+        values = {}
+        for info in self.found:
+            listing = self.adapter.dos.directory(info.device)
+            (track, sector), name_at, id_at = HEADER_SECTORS.get(info.model, HEADER_DEFAULT)
+            data = self.adapter.dos.read_sector(info.device, track, sector)
+            name = data[name_at : name_at + 16].rstrip(b"\xa0")
+            disk_id = data[id_at : id_at + 2]
+            if name != listing.header or disk_id != listing.id:
+                raise StepFailed(f"device {info.device}: {name!r} {disk_id!r} vs {listing}")
+            values[str(info.device)] = {"sector": [track, sector], "name": name.decode("ascii")}
+        return values
+
+    def memory(self):
+        """2.6: vectors match the ROM read in 2.2; a RAM round trip; I/O refused."""
+        dos = self.adapter.dos
+        values = {}
+        for info in self.found:
+            dev = info.device
+            vectors = dos.read_memory(dev, VECTORS, VECTOR_BYTES)
+            page = dos.pages.get(dev, b"")
+            if vectors != page[-VECTOR_BYTES:]:
+                raise StepFailed(f"device {dev}: vectors {vectors.hex()} differ from the ROM")
+            before = dos.read_memory(dev, RAM_PROBE, RAM_PROBE_BYTES)
+            pattern = bytes((i * 37 + dev) & 0xFF for i in range(RAM_PROBE_BYTES))
+            dos.write_memory(dev, RAM_PROBE, pattern)
+            back = dos.read_memory(dev, RAM_PROBE, RAM_PROBE_BYTES)
+            dos.write_memory(dev, RAM_PROBE, before)
+            restored = dos.read_memory(dev, RAM_PROBE, RAM_PROBE_BYTES)
+            if back != pattern or restored != before:
+                raise StepFailed(f"device {dev}: RAM round trip {back.hex()} {restored.hex()}")
+            probe = IO_PROBE.get(info.model, IO_PROBE[None])
+            try:
+                dos.read_memory(dev, probe, 1)
+            except SafetyRefused:
+                pass
+            else:
+                raise StepFailed(f"device {dev}: I/O read at 0x{probe:04x} was not refused")
+            values[str(dev)] = {"vectors": vectors.hex(), "ram": f"0x{RAM_PROBE:04x}"}
+        return values
+
+    def execute(self):
+        """2.7: upload_and_run of a single RTS returns, and status still reads."""
+        dos = self.adapter.dos
+        values = {}
+        for dev in self.devices():
+            before = dos.read_memory(dev, RAM_PROBE, 1)
+            dos.upload_and_run(dev, RAM_PROBE, RTS)
+            status = dos.status(dev)
+            dos.write_memory(dev, RAM_PROBE, before)
+            values[str(dev)] = str(status)
+        return values
+
+    def safety(self):
+        """2.8: every refused operation raises SafetyRefused and sends no bulk command."""
+        dev = self.devices()[0]
+        dos, iec = self.adapter.dos, self.adapter.iec
+        cases = [(f"command {cmd[:3]!r}", dos.command, (dev, cmd)) for cmd in REFUSED_COMMANDS]
+        cases += [(f"open {sa} {name!r}", iec.open, (dev, sa, name)) for sa, name in REFUSED_OPENS]
+        cases += [
+            ("open sa 1", iec.open, (dev, 1, b"XUMER")),
+            ("listen sa 1", iec.listen, (dev, 1)),
+            ("atn open sa 1", iec.atn, (bytes([IEC["listen"] + dev, IEC["open"] + 1]),)),
+            ("job queue write", dos.write_memory, (dev, 0x0000, b"\x00")),
+        ]
+        refused = []
+        for name, func, args in cases:
+            before = self.counting.counter["bulk_out"]
+            try:
+                func(*args)
+            except SafetyRefused:
+                pass
+            else:
+                raise StepFailed(f"{name} was not refused")
+            if self.counting.counter["bulk_out"] != before:
+                raise StepFailed(f"{name}: a bulk command was sent before the refusal")
+            refused.append(name)
+        return {"refused": refused}
+
+    def write_protect(self):
+        """2.9: write_protected() for each drive, with the register and bit read."""
+        values = {}
+        for dev in self.devices():
+            addr, bit = self.adapter.dos.write_protect_register(dev)
+            values[str(dev)] = {
+                "protected": self.adapter.dos.write_protected(dev),
+                "register": f"0x{addr:04x}",
+                "bit": bit,
+            }
+        return values
+
+    def timing(self):
+        """2.10: an active trace of a status read is within the adapter obligations."""
+        values = {}
+        for dev in self.devices():
+            with self.adapter.traced() as log:
+                self.adapter.dos.status(dev)
+            analysis = iectiming.analyse(log.ops, ["talk", "read", "untalk"])
+            values[str(dev)] = analysis.report()
+            if not analysis.ok or not analysis.bytes:
+                raise StepFailed(f"device {dev}: {json.dumps(values[str(dev)])[:400]}")
+        return values
+
+    def loopback(self):
+        """2.11: selftest on the powered bus; release_time of every line within R."""
+        test = Selftest(
+            self.adapter,
+            self.clock,
+            no_reset=self.config.no_reset,
+            require_powered=True,
+            progress=self.progress,
+        )
+        ok = test.run()
+        values = {check.name: {"result": check.result, **check.values} for check in test.checks}
+        if not ok:
+            failed = {check.name: check.values for check in test.checks if check.result == "fail"}
+            raise StepFailed(f"selftest failed: {json.dumps(failed, default=str)[:400]}")
+        return values
+
+    def d64(self):
+        """2.12: a 1541 or 1571 disk read twice is identical, error info consistent."""
+        info = next((i for i in self.found if i.model in ("1541", "1571")), None)
+        if info is None:
+            return Skipped("no 1541 or 1571 on the bus")
+        reads = []
+        for _ in range(2):
+            meter, update = self._meter(f"{info.device}: d64", "sector")
+            with meter:
+                reads.append(self.adapter.dos.read_d64(info.device, progress=update))
+        first, second = reads[0], reads[1]
+        if first.data != second.data or not np.array_equal(first.errors, second.errors):
+            raise StepFailed(f"device {info.device}: the two reads differ")
+        return {
+            "device": info.device,
+            "bytes": len(first.data),
+            "sha256": hashlib.sha256(first.data).hexdigest(),
+            "error_sectors": first.error_sectors,
+        }
+
+    def steps(self):
+        """(name, function) in checklist order."""
+        return [
+            ("2.0 stage 1 record", self.prerequisite),
+            ("2.0a bus powered", self.powered),
+            ("2.1 bus reset", self.bus_reset),
+            ("2.2 drives", self.find_drives),
+            ("2.3 status", self.power_on_status),
+            ("2.4 directory and file", self.directory_and_file),
+            ("2.5 sector", self.header_sector),
+            ("2.6 memory", self.memory),
+            ("2.7 execute", self.execute),
+            ("2.8 safety", self.safety),
+            ("2.9 write protect", self.write_protect),
+            ("2.10 IEC timing", self.timing),
+            ("2.11 loopback and release times", self.loopback),
+            ("2.12 read_d64", self.d64),
+        ]
+
+    def run(self):
+        """Every step until one fails, on one adapter session; it is closed at the end."""
+        try:
+            return super().run()
+        finally:
+            if self.adapter is not None:
+                self.adapter.close()
+                self.adapter = None

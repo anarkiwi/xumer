@@ -27,8 +27,11 @@ the `xt_<section>_<point>` labels of the timed sections in `timed.S` and
 checks them against the toml: the sniff loop's sample period, its period
 after an event or a timer overflow, the timestamp offset, the 4-clock phase
 the sync prologue sets up and the line table's alignment; and for
-release_time the first poll, the poll period and the counted bound. The
-report lists every constraint with its measured value.
+release_time the first poll, the poll period and the counted bound; and for
+the IEC wait loop its sample period, the sample to timestamp and sample to
+act-write offsets against `ready_to_clk`, `eoi_talker_resume` and
+`listener_frame_ack`, and its longest path. The report lists every
+constraint with its measured value.
 
 The full image links `.sniff_table` at the start of RAM (0x100, 256-byte
 aligned) and `.data` after it.
@@ -43,8 +46,8 @@ writes the build id and dirty flag at build time.
 | `firmware/src/main.c` | AVR glue: clock, watchdog, LUFA callbacks, management requests, DFU jump |
 | `firmware/src/usb_poll.c` | LUFA's USB general events, polled with interrupts off |
 | `firmware/src/hw_avr.c` | the hardware layer: IEC pins, Timer 1, bulk endpoints |
-| `firmware/src/timed.S` | timed sections: the sniff loop and release_time's poll |
-| `firmware/src/{bus,command,control,descriptors,engine,guards,identify}.c` | portable logic, unit-tested on the host against `firmware/test/fake_hw.c` |
+| `firmware/src/timed.S` | timed sections: the sniff loop, release_time's poll, and the IEC wait loop (sample, timestamp, act on match) |
+| `firmware/src/{bus,command,control,descriptors,engine,guards,iec,identify}.c` | portable logic, unit-tested on the host against `firmware/test/fake_hw.c` (which simulates one IEC device) |
 
 ## Tests and lint
 
@@ -77,6 +80,8 @@ xumer lines                  # --watch, --set LINE, --release LINE
 xumer reset                  # bus reset; --adapter for abort, --adapter --reboot
 xumer sniff 10 --out t.npz   # same as: xumer trace --sniff 10
 xumer verify --stage 1 --hex artifacts/firmware/full.hex
+xumer trace --active -- status 8   # one traced op: status DEV, dir DEV or reset
+xumer verify --stage 2 --hex artifacts/firmware/full.hex --drives 8,9,10
 ```
 
 `xumer verify` writes a JSON lines record and a recorded USB session to
@@ -84,6 +89,12 @@ xumer verify --stage 1 --hex artifacts/firmware/full.hex
 `--artifacts`: run stage 0 with the minimal image built from the same commit
 first. Run stage 1 with no drive connected, as step 1.1a requires; without a
 powered drive the steps that need pull-ups are recorded as skipped.
+Stage 2 needs a passing stage 1 record of the same build id, the full image
+of that build running, and powered drives with readable DOS disks;
+`--drives` lists their device numbers (without it, devices 8-30 are
+searched). It refuses an unpowered bus. Its session file replays in tests
+(`ReplayBackend`); replay does not reproduce timing, so the selftest clock
+check in step 2.11 cannot pass on replay.
 
 ### Where to run `xumer verify`
 

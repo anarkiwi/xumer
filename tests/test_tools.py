@@ -87,7 +87,8 @@ def check_timed(disassembly=TIMED, nm=TIMED_NM, **consts):
     found = cyclecheck.symbols(nm)
     addresses = {name: address for address, name in found}
     values = {name: address for address, name in found if cyclecheck.CONSTANT.match(name)}
-    values["xu_sniff_table"] = addresses["xu_sniff_table"] & 0xFFFF
+    if "xu_sniff_table" in addresses:
+        values["xu_sniff_table"] = addresses["xu_sniff_table"] & 0xFFFF
     values.update(consts)
     sections = cyclecheck.timed_sections(addresses)
     code = cyclecheck.parse_disassembly(disassembly)
@@ -210,3 +211,31 @@ def test_portcheck_main(tmp_path, capsys):
     assert portcheck.main(["x.elf", "--objdump", objdump, "--nm", nm, "--full"]) == 0
     assert portcheck.main(["x.elf", "--objdump", objdump, "--nm", nm]) == 1
     assert "the minimal image touches no IEC pin" in capsys.readouterr().err
+
+
+IECWAIT = (DATA / "timed_iecwait.dis").read_text()
+IECWAIT_NM = (DATA / "timed_iecwait.nm").read_text()
+
+
+def check_iecwait(disassembly=IECWAIT, **consts):
+    return check_timed(disassembly, IECWAIT_NM, **consts)
+
+
+def test_cyclecheck_iecwait_passes():
+    lines, failures = check_iecwait()
+    assert not failures
+    assert "iecwait | sample period | <= 16 | [16] | ok" in lines
+    assert "iecwait | sample -> act write | = 17 | [17] | ok" in lines
+    assert "iecwait | 8th bit -> frame ack | <= 320 | 17 | ok" in lines
+
+
+def test_cyclecheck_iecwait_catches_changes():
+    def changed(old, new):
+        assert IECWAIT.count(old) == 1
+        return IECWAIT.replace(old, new)
+
+    slow = changed("3774:\t26 7a       \tandi\tr18, 0xA6", "3774:\t26 7a       \tlpm")
+    assert failing(check_iecwait(slow)) >= {"sample period", "sample -> act write"}
+    assert failing(check_iecwait(xc_iecwait_act_clocks=16)) == {"sample -> act write"}
+    assert failing(check_iecwait(xc_iecwait_stamp_offset=9)) == {"sample -> timestamp read"}
+    assert "limit under half a wrap" in failing(check_iecwait(xc_iecwait_limit_max=0x9000))

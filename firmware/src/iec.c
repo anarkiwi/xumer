@@ -135,17 +135,37 @@ static void trace_data(xu_engine_t *e, uint8_t byte, uint32_t bits) {
   trace_put(e, KIND(DATA) | byte | bits);
 }
 
-/* Drive the outputs and trace the write; returns its fine time. */
+/* Drive the outputs and trace the write; returns its fine time. Lines it
+ * releases are not read as released before they have had rise_clocks. */
 static uint32_t out(xu_engine_t *e, uint8_t outputs) {
   uint8_t was = e->outputs;
   xu_engine_outputs(e, outputs);
   uint32_t t = xu_hw_fine_now();
   trace_edge(e, t, (uint8_t)(e->trace.lines | (outputs & ~was)), outputs);
+  if (was & ~outputs) {
+    e->iec.rising = (uint8_t)(e->iec.rising | (was & ~outputs));
+    e->iec.t_rise = t + XU_BUDGETS_RISE_CLOCKS;
+  }
   return t;
 }
 
 static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
+                    uint32_t clocks);
+
+static void settle(xu_engine_t *e, uint8_t mask) {
+  if (!(e->iec.rising & mask)) {
+    return;
+  }
+  e->iec.rising = 0;
+  int32_t left = (int32_t)(e->iec.t_rise - xu_hw_fine_now());
+  if (left > 0) {
+    wait(e, 0, 0, NONE, (uint32_t)left);
+  }
+}
+
+static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
                     uint32_t clocks) {
+  settle(e, mask);
   xu_wait_t w;
   w.mask = mask;
   w.value = value;

@@ -67,3 +67,31 @@ class DfuError(XumerError):
     def __init__(self, message, status=None):
         super().__init__(message)
         self.status = status
+
+
+class DriveError(XumerError):
+    """A DOS status of 20 or more where the operation needed success."""
+
+    def __init__(self, code, text, track=0, sector=0):
+        super().__init__(f"{code:02d}, {text},{track:02d},{sector:02d}")
+        self.code = code
+        self.text = text
+        self.track = track
+        self.sector = sector
+
+
+class DeviceNotPresent(XumerError):
+    """No device answered: status no_device."""
+
+
+class TransferError(XumerError):
+    """A transfer failed on the bus: frame, sync_lost, out_underrun or stream_end."""
+
+    def __init__(self, message, partial=b"", status=None):
+        super().__init__(message)
+        self.partial = partial
+        self.status = status
+
+
+class SafetyRefused(XumerError, PermissionError):
+    """A disk-changing operation without allow_disk_write=True and confirm=True."""

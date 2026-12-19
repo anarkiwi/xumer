@@ -1,0 +1,223 @@
+"""Dos helpers against fake drives with synthetic disks and ROMs."""
+
+import hashlib
+
+import numpy as np
+import pytest
+
+from tests.helpers import drive_board
+from xumer import dos as doslib
+from xumer import safety
+from xumer.adapter import Adapter
+from xumer.errors import DriveError, NotSupported, SafetyRefused
+from xumer.fake import FakeBackend
+from xumer.fakedrive import FakeDrive, rom_entries, synthetic_disk, synthetic_rom
+
+
+def opened(clock, board, roms=None):
+    adapter = Adapter.open(backend=FakeBackend(clock, [board]), clock=clock)
+    adapter.dos.roms = rom_entries() if roms is None else roms
+    return adapter
+
+
+@pytest.fixture(name="board")
+def fixture_board(clock):
+    return drive_board(clock)
+
+
+def test_drives_identify_by_rom_and_cache(clock, board):
+    with opened(clock, board) as adapter:
+        seen = []
+        found = adapter.dos.drives(range(7, 12), progress=lambda done, total: seen.append(done))
+        assert [(i.device, i.rom, i.model) for i in found] == [
+            (8, "dos1571", "1571"),
+            (9, "dos1581", "1581"),
+            (10, "dos1541", "1541"),
+        ]
+        assert found[2].sha256 == hashlib.sha256(synthetic_rom("1541").tobytes()).hexdigest()
+        assert found[0].status.code == 73 and seen
+        reads = board.iec.devices[8].reads
+        again = adapter.dos.drives([8])
+        assert again[0].rom == "dos1571" and again[0].status.code == 0
+        assert board.iec.devices[8].reads - reads == 2
+
+
+def test_unknown_rom_falls_back_to_the_status_text(clock, board):
+    other = {"dos1541": rom_entries(seed=5)["dos1541"]}
+    with opened(clock, board, other) as adapter:
+        found = adapter.dos.drives([10, 9])
+        assert [(i.rom, i.model) for i in found] == [(None, "1541"), (None, "1581")]
+        assert found[0].sha256 is not None
+        plain = adapter.dos.drives([8], hash_rom=False)
+        assert plain[0].sha256 is None and plain[0].model == "1571"
+
+
+def test_status_parse():
+    status = doslib.parse_status(b"62, FILE NOT FOUND,00,00\r")
+    assert (status.code, status.text, status.ok) == (62, "FILE NOT FOUND", False)
+    assert str(status) == "62, FILE NOT FOUND,00,00"
+    assert doslib.parse_status(b"00,OK,00,00").ok
+    with pytest.raises(DriveError):
+        doslib.parse_status(b"garbage")
+    assert isinstance(status.error(), DriveError) and status.error().code == 62
+
+
+def test_directory_and_files(clock, board):
+    with opened(clock, board) as adapter:
+        listing = adapter.dos.directory(10)
+        assert listing.header == b"XUMER 1541" and listing.id == b"X1"
+        assert [(e.name, e.blocks, e.type) for e in listing.entries] == [
+            (b"HELLO", 3, "PRG"),
+            (b"DATA", 12, "PRG"),
+            (b"TINY", 1, "PRG"),
+        ]
+        assert listing.blocks_free == 664 - 16
+        drive = board.iec.devices[10]
+        assert adapter.dos.read_file(10, "DATA") == drive.disk.files["DATA"]
+        with pytest.raises(DriveError, match="FILE NOT FOUND"):
+            adapter.dos.read_file(10, "NOPE")
+
+
+def test_directory_parser_flags():
+    def line(number, text):
+        return b"\x01\x01" + number.to_bytes(2, "little") + text + b"\x00"
+
+    program = (
+        b"\x01\x08"
+        + line(0, b'\x12"NAME" ID 2A')
+        + line(5, b' "OPEN"  *SEQ ')
+        + line(2, b' "LOCK"   PRG<')
+        + line(100, b"BLOCKS FREE.")
+        + b"\x00\x00"
+    )
+    listing = doslib.parse_directory(program)
+    assert [(e.name, e.type, e.closed, e.locked) for e in listing.entries] == [
+        (b"OPEN", "SEQ", False, False),
+        (b"LOCK", "PRG", True, True),
+    ]
+    assert listing.blocks_free == 100
+    with pytest.raises(DriveError):
+        doslib.parse_directory(b"\x01\x08\x00\x00")
+
+
+def test_read_sector_and_errors(clock, board):
+    with opened(clock, board) as adapter:
+        header = adapter.dos.read_sector(9, 40, 0)
+        assert header[4:14] == b"XUMER 1581"
+        board.iec.devices[8].errors[(18, 1)] = 23
+        with pytest.raises(DriveError) as err:
+            adapter.dos.read_sector(8, 18, 1)
+        assert (err.value.code, err.value.track, err.value.sector) == (23, 18, 1)
+        with pytest.raises(DriveError, match="ILLEGAL"):
+            adapter.dos.read_sector(8, 36, 0)
+
+
+def test_read_d64(clock, board):
+    board.iec.devices[10].errors[(1, 3)] = 21
+    with opened(clock, board) as adapter:
+        adapter.dos.drives(hash_rom=False, devices=[9, 10])
+        ticks = []
+        result = adapter.dos.read_d64(10, progress=lambda done, total: ticks.append((done, total)))
+        assert result.data == board.iec.devices[10].disk.image()
+        assert result.errors[3] == 3 and (result.errors == 1).sum() == 682
+        assert result.error_sectors == [(1, 3, 21)]
+        assert ticks[-1] == (683, 683)
+        assert adapter.dos.read_d64(10, error_info=False).errors is None
+        with pytest.raises(NotSupported):
+            adapter.dos.read_d64(9)
+        board.iec.devices[10].errors[(2, 0)] = 66
+        with pytest.raises(DriveError):
+            adapter.dos.read_d64(10)
+
+
+def test_memory_rules(clock, board):
+    with opened(clock, board) as adapter:
+        dos = adapter.dos
+        for dev in (8, 9, 10):
+            with pytest.raises(SafetyRefused):
+                dos.read_memory(dev, 0x1C00, 1)
+        dos.drives([8, 9, 10], hash_rom=False)
+        assert dos.read_memory(9, 0x1800, 2) == b"\x00\x00"
+        with pytest.raises(SafetyRefused):
+            dos.read_memory(9, 0x4000, 1)
+        with pytest.raises(SafetyRefused):
+            dos.read_memory(10, 0x2800, 1)
+        assert dos.read_memory(10, 0x2000, 1) == b"\x00"
+        assert dos.read_memory(10, 0x1C00, 1, allow_io=True) == b"\x10"
+        rom = synthetic_rom("1541")
+        assert dos.read_memory(10, 0xFF00, 0x100) == rom[-0x100:].tobytes()
+        with pytest.raises(ValueError):
+            dos.read_memory(10, 0xFFFF, 2)
+        with pytest.raises(ValueError):
+            dos.write_memory(10, 0xFFFF, b"ab")
+        dos.write_memory(9, 0x1F00, bytes(range(40)))
+        assert dos.read_memory(9, 0x1F00, 40) == bytes(range(40))
+        with pytest.raises(SafetyRefused):
+            dos.write_memory(10, 0x1F00, b"x")
+        dos.write_memory(10, 0x1C00, b"\x10", allow_io=True)
+        with pytest.raises(SafetyRefused):
+            dos.write_memory(10, 0x0002, b"\x80")
+        dos.write_memory(10, 0x0002, b"\x80", allow_disk_write=True, confirm=True)
+        assert board.iec.devices[10].memory[2] == 0x80
+
+
+def test_write_protect_and_disk_commands(clock):
+    board = drive_board(clock, {8: "1541", 9: "1581"})
+    board.iec.devices[9] = FakeDrive("1581", write_protected=True)
+    with opened(clock, board) as adapter:
+        dos = adapter.dos
+        with pytest.raises(NotSupported):
+            dos.write_protect_register(8)
+        dos.drives([8, 9], hash_rom=False)
+        assert dos.write_protect_register(9) == (0x4001, 6)
+        assert not dos.write_protected(8) and dos.write_protected(9)
+        with pytest.raises(SafetyRefused):
+            dos.command(8, "N0:NEW,ID")
+        assert dos.command(8, "N0:NEW,ID", allow_disk_write=True, confirm=True).ok
+        with pytest.raises(DriveError, match="WRITE PROTECT"):
+            dos.command(9, "S0:X", allow_disk_write=True, confirm=True)
+        with pytest.raises(DriveError, match="WRITE PROTECT"):
+            dos.write_memory(9, 0x0000, b"\x80", allow_disk_write=True, confirm=True)
+        with pytest.raises(DriveError, match="SYNTAX"):
+            dos.command(8, "QX")
+        assert dos.command(8, b"I").ok
+        with pytest.raises(DriveError, match="73"):
+            dos.command(8, "UJ")
+    assert b"N0:NEW,ID" in board.iec.devices[8].commands
+    assert b"S0:X" not in board.iec.devices[9].commands
+
+
+def test_execute_and_upload(clock, board):
+    with opened(clock, board) as adapter:
+        adapter.dos.upload_and_run(8, 0x0600, b"\xea\x60", entry=0x0601)
+        adapter.dos.execute(8, 0x0600)
+    drive = board.iec.devices[8]
+    assert drive.executed == [0x0601, 0x0600]
+    assert bytes(drive.memory[0x600:0x602]) == b"\xea\x60"
+
+
+def test_io_rules_and_safety_tables():
+    assert doslib.io_refused("1541", 0x1800, 16)
+    assert not doslib.io_refused("1541", 0x0000, 0x800)
+    assert not doslib.io_refused("1571", 0x8000, 0x10)
+    assert doslib.io_refused(None, 0x2000, 1)
+    assert safety.disk_command(b"M-W\x05\x00\x01\x00") == "M-W into the job queue"
+    assert safety.disk_command(b"M-W\x00\x06\x01\x00") is None
+    assert safety.disk_command(b"M-W") is None
+    assert safety.disk_command("b-w 2 0 1 0") == "DOS command B-W"
+    assert safety.write_open(b"FILE,S,R", 2) is None
+    assert safety.write_open(b"FILE", 15) is None
+    assert not safety.check(None, False, False)
+    assert safety.check("x", True, True)
+    with pytest.raises(SafetyRefused):
+        safety.check("x", True, False)
+
+
+def test_synthetic_disk_layout():
+    disk = synthetic_disk("1541", files=(("A", 252), ("B", 253)))
+    assert len(disk.image()) == 683 * 256
+    assert disk.sector(36, 0) is None and disk.sector(18, 19) is None
+    first = disk.sector(17, 0)
+    assert first[:2] == bytes([0, 256 - 1])
+    image = np.frombuffer(disk.image(), np.uint8)
+    assert image.size == disk.model.total() * 256

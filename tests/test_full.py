@@ -29,6 +29,8 @@ def test_identity_and_caps(clock, full):
             | Caps.echo
             | Caps.bus_reset
             | Caps.raw
+            | Caps.iec
+            | Caps.trace_active
             | Caps.trace_sniff
             | Caps.release_time
         )
@@ -95,7 +97,7 @@ def test_bad_request_releases(clock, full):
         assert adapter.line_state().outputs == 0
         with pytest.raises(ProtocolError, match="bad_request"):
             adapter.run(Op.lines_set, params=b"\x20\x20")
-        _, status = adapter.command(Op.iec_unlisten, in_len=4)
+        _, status = adapter.command(Op.fast_close, in_len=4)
         assert status.code == Status.not_supported
         with pytest.raises(NotSupported):
             adapter.checked(status)

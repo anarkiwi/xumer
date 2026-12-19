@@ -58,6 +58,8 @@ typedef struct {
   uint32_t t_seen;
   uint32_t t_frame;
   uint32_t t_mark;
+  uint32_t t_rise;
+  uint8_t rising;
 } xu_iec_t;
 
 typedef enum {

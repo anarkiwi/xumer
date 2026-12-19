@@ -22,6 +22,49 @@ LINE_MASK = 0x1F
 LINES_SHIFT = 16
 OUTPUTS_SHIFT = 21
 DRIVER_UNKNOWN = TRACE["driver_unknown"]
+DRIVER_ADAPTER = TRACE["driver_adapter"]
+DATA_FROM_BUS = 1 << 8
+DATA_EOI = 1 << 9
+DATA_ATN = 1 << 10
+LINE_COUNT = 5
+ATN_BIT = int(Lines.ATN)
+
+
+def attribute(lines, outputs, device):
+    """Driver of each edge, and whether it was inferred (docs/spec/trace.md#driver-attribution).
+
+    An assertion is the adapter's when its output for the line was asserted;
+    otherwise, outside ATN, the addressed device's (inferred) when device >= 0.
+    A release takes the driver of the assertion it ends.
+    """
+    count = lines.size
+    driver = np.full(count, DRIVER_UNKNOWN, dtype=np.int8)
+    inferred = np.zeros(count, dtype=np.bool_)
+    owner = np.full(LINE_COUNT, DRIVER_UNKNOWN, dtype=np.int16)
+    guessed = np.zeros(LINE_COUNT, dtype=np.bool_)
+    before = 0
+    for i in range(count):
+        now = int(lines[i])
+        changed = now ^ before
+        first = True
+        for bit in range(LINE_COUNT):
+            mask = 1 << bit
+            if not changed & mask:
+                continue
+            if now & mask:
+                if int(outputs[i]) & mask:
+                    owner[bit], guessed[bit] = DRIVER_ADAPTER, False
+                elif device >= 0 and not now & ATN_BIT:
+                    owner[bit], guessed[bit] = device, True
+                else:
+                    owner[bit], guessed[bit] = DRIVER_UNKNOWN, False
+            if first:
+                driver[i], inferred[i] = owner[bit], guessed[bit]
+                first = False
+            if not now & mask:
+                owner[bit], guessed[bit] = DRIVER_UNKNOWN, False
+        before = now
+    return driver, inferred
 
 
 def as_records(data):
@@ -46,6 +89,7 @@ class Trace:
     records: np.ndarray
     arrivals: np.ndarray = dataclasses.field(default_factory=lambda: np.zeros((0, 2)))
     status: CommandStatus | None = None
+    active: bool = False
 
     @property
     def kinds(self):
@@ -56,6 +100,11 @@ class Trace:
     def time_counts(self):
         """Counts of the TIME records, in order."""
         return (self.records[self.kinds == KIND_TIME] & FIELD_MASK).astype(np.int64)
+
+    @property
+    def edge_index(self):
+        """Record index of each EDGE record."""
+        return np.flatnonzero(self.kinds == KIND_EDGE)
 
     @property
     def edges(self):
@@ -89,18 +138,50 @@ class Trace:
         counts = self.time_counts
         return float(counts[-1]) * WRAP_TICKS * TICK_S if counts.size else 0.0
 
-    def events(self):
-        """EDGE events as a structured array (time_s, lines, outputs, driver)."""
+    def events(self, device=None):
+        """EDGE events as a structured array (time_s, lines, outputs, driver, inferred).
+
+        device is the device a traced transaction addressed, for attribution.
+        """
         ticks, lines, outputs = self.edges
         out = np.zeros(
             ticks.size,
-            dtype=[("time_s", "f8"), ("lines", "u1"), ("outputs", "u1"), ("driver", "i1")],
+            dtype=[
+                ("time_s", "f8"),
+                ("lines", "u1"),
+                ("outputs", "u1"),
+                ("driver", "i1"),
+                ("inferred", "?"),
+            ],
         )
         out["time_s"] = ticks * TICK_S
         out["lines"] = lines
         out["outputs"] = outputs
         out["driver"] = DRIVER_UNKNOWN
+        if self.active:
+            dev = DRIVER_UNKNOWN if device is None else int(device)
+            out["driver"], out["inferred"] = attribute(lines, outputs, dev)
         return out
+
+    @property
+    def data(self):
+        """(record index, byte, from bus, EOI, under ATN) arrays of the DATA records."""
+        index = np.flatnonzero(self.kinds == KIND_DATA)
+        fields = self.records[index]
+        return (
+            index,
+            (fields & 0xFF).astype(np.uint8),
+            (fields & DATA_FROM_BUS) != 0,
+            (fields & DATA_EOI) != 0,
+            (fields & DATA_ATN) != 0,
+        )
+
+    def data_bytes(self, from_bus=None):
+        """The bytes of the DATA records, optionally only one direction's."""
+        _, values, bus, _, _ = self.data
+        if from_bus is not None:
+            values = values[bus == from_bus]
+        return values.tobytes()
 
     def clock_error_ppm(self):
         """Device clock rate against the host's from IN arrivals, in ppm; None if too few.
@@ -128,6 +209,7 @@ class Trace:
             "records": int(self.records.size),
             "time_records": int(self.time_counts.size),
             "edges": int(ticks.size),
+            "data": int(self.data[0].size),
             "first_lines": None if first is None else line_names(first),
             "end": self.end_name,
             "seconds": round(self.seconds, 6),
@@ -139,7 +221,7 @@ class Trace:
         np.savez(path, records=self.records, events=self.events(), arrivals=self.arrivals)
 
 
-def parse(data, arrivals=None, status=None):
+def parse(data, arrivals=None, status=None, active=False):
     """A Trace from IN bytes."""
     arr = np.zeros((0, 2)) if arrivals is None else np.asarray(arrivals, dtype=np.float64)
-    return Trace(as_records(data), arr.reshape(-1, 2), status)
+    return Trace(as_records(data), arr.reshape(-1, 2), status, active)
