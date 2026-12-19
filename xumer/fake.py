@@ -121,11 +121,13 @@ class FakeIec:
     """The IEC bus as the adapter's inputs see it.
 
     Unpowered (no drive), the lines in unpowered_lines read asserted whatever
-    the adapter does. held lines are asserted by other devices.
+    the adapter does. held lines are asserted by other devices; hung lines
+    too, until a bus reset clears them.
     """
 
     powered: bool = False
     held: Lines = Lines(0)
+    hung: Lines = Lines(0)
     unpowered_lines: Lines = UNPOWERED
     boot_s: float = 1.2
     boot_lines: Lines = Lines.CLK | Lines.DATA
@@ -140,7 +142,7 @@ class FakeIec:
 
         Drives answer ATN with DATA; crosstalk lines follow any asserted output.
         """
-        lines = Lines(outputs) | self.held
+        lines = Lines(outputs) | self.held | self.hung
         if not self.powered:
             lines |= self.unpowered_lines
         elif (self.drives or self.devices) and outputs & Lines.ATN:
@@ -556,6 +558,7 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         boot_ms = int(round(iec.boot_s * 1000))
         for drive in iec.devices.values():
             drive.reset()
+        iec.hung = Lines(0)
         self._bus = None
         if settle_ms == 0:
             self._booting = True

@@ -62,7 +62,7 @@ the value is stated.
 table's typical value where it gives one (what the C64 does, which drives
 are built for) and twice the minimum where it gives only a minimum; waits
 on another device take the table's maximum. Notes 4 and 5 of the table
-override this where they ask for more. `reset_hold_ms` = 100 and
+override this where they ask for more. `reset_hold_ms` = 500 and
 `reset_settle_default_s` = 30 are derived in [IEC constants](#iec-constants).
 
 ### Host defaults (`[host.defaults]`)
@@ -131,14 +131,19 @@ drive Hz / period, before per-burst overhead:
 ## IEC constants
 
 `[iec]` values and their derivations are in [iec](iec.md#adapter-obligations).
-`reset_hold_ms` = 100: the drives' reset circuits are not described in the
-sources checked ([notes](notes.md#open-from-the-review)), so the hold is
-set by the other side of the trade: 100 ms is short next to the DOS boot
-that follows, which takes seconds, and long next to the reset pulse a
-6502 needs (2 clock cycles). `reset_settle_default_s` = 30: the longest stock DOS start-up,
+`reset_hold_ms` = 500, found on hardware: with a 1541 (JiffyDOS) on the bus
+beside a 1571 and a 1581, a 100 ms hold left the 1541 holding CLK and DATA
+after 2 of 6 resets, and a 500 ms hold released every time (7 of 7). The
+drives' reset circuits are not described in the sources checked
+([notes](notes.md#open-from-the-review)); 500 ms is still short next to the
+DOS boot that follows. `reset_settle_default_s` = 30: the longest stock DOS start-up,
 which nybulah derives from the ROMs as 28.64 s, rounded up (the
 1581's power-on test plus its boot-file search; nybulah `docs/hardware.md`,
 "Outer limit").
+
+| Bound | Value | Derivation |
+|---|---|---|
+| gap between bits of an ATN byte | at most `talker_bit_setup_us` after the bit's DATA write, by construction | the adapter holds CLK between two bits for the bit set-up delay only. The delay starts at the DATA write, which follows the previous bit's CLK assertion with no wait, poll or USB service between them. USB is polled between commands and steps, never inside a byte, and the firmware enables no interrupts, so nothing can lengthen the gap. A JiffyDOS drive looks for a longer pause before an ATN byte's last bit ([notes](notes.md) 119); the adapter never makes one. The cycle checker covers the assembly sections; this path is C, timed by the hardware timer as a minimum ([iec](iec.md#adapter-obligations)) |
 
 ## Loop tables
 

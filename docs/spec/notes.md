@@ -180,8 +180,7 @@ older protocol, with its reason.
 31. **Rise R.** The 1 µs bound is an acceptance limit; the drives'
     pull-up values and the bus capacitance are not in the public sources
     checked, so R is confirmed only by the stage 1 and 2 measurements.
-32. **Reset hold.** `reset_hold_ms` = 100 is not derived from a drive's
-    reset circuit, whose values are not in the sources checked.
+32. **Reset hold.** Resolved on hardware: 500 ms ([timing](timing.md#iec-constants)). A 100 ms hold intermittently left a 1541 holding CLK and DATA.
 33. **ATN quiet and the 1581.** The quiet bound assumes the drive's tail
     after its ATN check is a few bytes 40 cycles apart. The 1581's abort
     path includes a WD177x force-interrupt wait (`drive/mfm.inc` WDIDLE)
@@ -683,4 +682,27 @@ Raised while implementing fast_open, fast_close and XB.
      such gap is expected. The question for the spec: should timing.md
      bound the longest gap between bits of an ATN byte, so a JiffyDOS
      drive never takes the adapter for a JiffyDOS host?
-
+     **Resolved: bounded.** A row in
+     [timing](timing.md#iec-constants) gives the bound.
+120. **What the ATN bit-gap bound covers.** Between two bits the adapter
+     holds CLK for `talker_bit_setup_us`, timed from the DATA write. The
+     time from the previous CLK assertion to that DATA write is not in the
+     bound: a few instructions of C (the output write, the timer read, the
+     trace record), with no wait, poll, USB service or interrupt. The cycle
+     checker works on the assembly sections only, so the bound holds by
+     construction rather than by the checker. A checker rule for it would
+     mean reading compiled C, which the checker does not do.
+121. **Recovery records.** Stages 2 and 3 recover hung drives as follows:
+     - The runner calls the stage's recovery before its first bus step
+       (2.1, 3.0c) and after any failed step. It aborts any running
+       command, releases the adapter's own outputs with `lines_set` if
+       any are asserted, and reads the lines.
+     - With CLK, DATA or ATN held on a powered bus, it resets with the
+       default hold and settle and adds a line
+       `recovery before|after <step>`:
+       - `recovered` with the held lines and the reset's settle time and
+         lines;
+       - `held` with the reset's error when the lines stay held;
+       - `error` when the adapter cannot be reached.
+     - `recovered` counts as passing when a later stage looks for this
+       stage's record; `held` and `error` do not.

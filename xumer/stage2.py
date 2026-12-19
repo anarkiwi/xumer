@@ -14,11 +14,12 @@ from xumer import iectiming, safety
 from xumer.adapter import Adapter, unpowered
 from xumer.constants import IEC, ImageKind, Lines, line_names
 from xumer.dos import D64_ERROR_BASE, D64_NO_ERROR, LOAD_SA, SECTOR_BYTES, d64_locations
-from xumer.errors import DriveError, SafetyRefused, TransferError
+from xumer.errors import DriveError, SafetyRefused, TransferError, XumerError
 from xumer.selftest import UNPOWERED_REASON, Selftest
-from xumer.verify import LONG_WAIT_S, Skipped, Stage, StepFailed
+from xumer.verify import LONG_WAIT_S, RECOVERED, Skipped, Stage, StepFailed
 
 DRIVE_RANGE = range(8, 31)
+HUNG = Lines.CLK | Lines.DATA | Lines.ATN
 DOS_SPECIAL = re.compile(rb"[,:*?=]")
 STAGE2_SNIFF_S = 10.0
 RAM_PROBE = 0x0600
@@ -101,6 +102,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
 
     number = 2
     kind = ImageKind.full
+    first_bus_step = "2.1 bus reset"
 
     def __init__(self, config, backend, clock, *, report=None, progress=True):
         super().__init__(config, backend, clock, report=report, progress=progress)
@@ -121,6 +123,31 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             last[0] = done
 
         return meter, update
+
+    def recover(self, when):
+        """With the adapter's outputs released, reset the bus if a drive holds CLK, DATA or ATN."""
+        if self.adapter is None:
+            return
+        step = f"recovery {when}"
+        try:
+            self.adapter.abort()
+            state = self.adapter.line_state()
+            if state.outputs:
+                self.adapter.set_lines(release=state.outputs)
+                state = self.adapter.line_state()
+            held = state.bus & HUNG
+            if not held or unpowered(state.bus):
+                return
+            values = {"held": line_names(held)}
+            try:
+                result = self.adapter.reset_bus(settle=float(IEC["reset_settle_default_s"]))
+            except XumerError as err:
+                self.record(step, "held", {**values, "reset": str(err)})
+                return
+            values["reset"] = {"settle_s": result.settle_s, "lines": line_names(result.lines)}
+            self.record(step, RECOVERED, values)
+        except XumerError as err:
+            self.record(step, "error", {"error": str(err), "type": type(err).__name__})
 
     def devices(self):
         """Device numbers of the drives found in 2.2."""

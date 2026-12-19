@@ -9,7 +9,7 @@ import pytest
 from tests.helpers import BUILD_A, FULL_CAPS, image_data, write_hex
 from xumer import capture, cli, hexfile, stream
 from xumer.adapter import Adapter
-from xumer.constants import Caps
+from xumer.constants import Caps, Lines
 from xumer.drivecode import DriveCode, DriveCodeError
 from xumer.errors import ProtocolError
 from xumer.fake import FakeBackend, FakeBoard
@@ -352,3 +352,14 @@ def test_decode_1581():
         capture.decode_1581(stream.parse(stream.encode(payload[drop], meta[drop], "done")))
     with pytest.raises(ProtocolError):
         capture.decode_1581(stream.parse(stream.encode(payload[1:], meta[1:], "done")))
+
+
+def test_stage3_recovers_a_hung_drive_before_its_first_bus_step(clock, setup, tmp_path):
+    board, hub, hex_path, code_dir = setup
+    hub.overrun_streams = {3}
+    board.iec.hung = Lines.DATA
+    stage, lines = make(clock, board, hex_path, code_dir, tmp_path)
+    assert stage.run(), lines[-1]
+    recovery = lines[3]
+    assert recovery["step"] == "recovery before 3.0c drives"
+    assert recovery["result"] == "recovered" and recovery["values"]["held"] == "DATA"

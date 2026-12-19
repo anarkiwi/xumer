@@ -20,7 +20,11 @@
 manual step. Each run writes a JSON lines record (step, result, measured
 values, firmware build id) to a gitignored `artifacts/` directory and a
 recorded USB session for replay tests. A stage requires a passing record of
-the stage before it for the same build id. Restore at any point:
+the stage before it for the same build id. A stage recovers hung drives on
+its own: before its first bus step, and after any step that fails, it reads
+the lines, and if CLK, DATA or ATN is held while the adapter's outputs are
+released it resets the bus and records the held lines and the reset's
+result. The step's own result stands. Restore at any point:
 [hardware](hardware.md#restore-to-the-previous-firmware).
 
 ### Stage 0: DFU round trip with the minimal image

@@ -18,6 +18,7 @@ from xumer.constants import (
     COMMAND_TIMEOUT_S,
     CONTROL_TIMEOUT_S,
     HOST,
+    IEC,
     DFU_PID,
     DFU_VID,
     EP_IN,
@@ -595,7 +596,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
         _, status = self.run(Op.release_time, params=params, timeout=timeout)
         return status.detail / CLOCKS_PER_US
 
-    def reset_bus(self, *, hold_ms=100, settle=30.0, timeout=None):
+    def reset_bus(self, *, hold_ms=IEC["reset_hold_ms"], settle=30.0, timeout=None):
         """bus_reset: RESET for hold_ms, then (settle not None) wait for CLK and DATA."""
         self.need(Caps.bus_reset)
         settle_ms = 0 if settle is None else int(round(settle * 1000))
