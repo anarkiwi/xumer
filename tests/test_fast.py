@@ -1,4 +1,4 @@
-"""The XB transport against FakeAdapter's drive-code model."""
+"""The XB and SRQ transports against FakeAdapter's drive-code model."""
 
 import pytest
 
@@ -25,8 +25,8 @@ class Counter:
 
 
 def full_board(clock):
-    """A powered board whose full image has the xb capability."""
-    data = image_data(kind=1, caps=FULL_CAPS | int(Caps.xb))
+    """A powered board whose full image has the xb and srq capabilities."""
+    data = image_data(kind=1, caps=FULL_CAPS | int(Caps.xb | Caps.srq))
     board = FakeBoard(clock, image=hexfile.parse(hexfile.dump(data)))
     board.iec.powered = True
     return board
@@ -160,3 +160,44 @@ def test_xb_lost_status_aborts(clock):
         assert caught.value.partial == TX[:40]
         with pytest.raises(XumerTimeout):
             xb.write(b"abc", timeout=0.5)
+
+
+def srq_board(clock, drive=None):
+    board = full_board(clock)
+    drive = FastDrive(tx=bytearray(TX)) if drive is None else drive
+    drive.attach(board, "srq")
+    return board, drive
+
+
+def test_srq_round_trip(clock):
+    board, drive = srq_board(clock)
+    with opened(clock, board) as adapter:
+        assert adapter.caps & Caps.srq and not adapter.caps & Caps.xb
+        with pytest.raises(ValueError):
+            adapter.srq(3)
+        srq = adapter.srq(2)
+        srq.open(timeout=1.0)
+        start = clock.now
+        got = srq.read(200, timeout=1.0)
+        assert drive.flags == FLAG_CLK2
+        elapsed = clock.now - start
+        srq.write(b"hello", timeout=1.0)
+        srq.close(timeout=1.0)
+        slow = adapter.srq()
+        slow.open(timeout=1.0)
+        start = clock.now
+        slow.read(200, timeout=1.0)
+        assert drive.flags == 0
+    assert got == TX[:200] and drive.rx == b"hello"
+    assert clock.now - start == pytest.approx(2 * elapsed)
+
+
+def test_srq_sync_lost(clock):
+    board, _ = srq_board(clock, FastDrive(tx=bytearray(TX), lose_after=70))
+    with opened(clock, board) as adapter:
+        srq = adapter.srq(2)
+        srq.open(timeout=1.0)
+        with pytest.raises(TransferError) as caught:
+            srq.read(100, timeout=1.0)
+    assert caught.value.status.code == Status.sync_lost
+    assert caught.value.partial == TX[:70]

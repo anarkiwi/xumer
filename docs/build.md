@@ -30,10 +30,13 @@ the sync prologue sets up and the line table's alignment; and for
 release_time the first poll, the poll period and the counted bound; and for
 the IEC wait loop its sample period, the sample to timestamp and sample to
 act-write offsets against `ready_to_clk`, `eoi_talker_resume` and
-`listener_frame_ack`, and its longest path. For the XB sections in
+`listener_frame_ack`, and its longest path. For the transport sections in
 `fast.S` it checks the go and SYNC wait (poll period, detection to the first
-write, the slice and grace counts loaded) and the burst offsets, byte loop
-period, bank hand-off and longest path against `[derived.xb.f16]`. Counted
+write, the slice and grace counts loaded); for XB the burst offsets, byte
+loop period, bank hand-off and longest path against `[derived.xb.f16]`; for
+SRQ reads the samples and first next-fall poll from each byte's detection,
+the next-fall poll period and count, and for SRQ writes the SRQ low time,
+bit and byte periods and DATA release, against `[derived.srq.*]`. Counted
 waits (`ldi rN, K; dec rN; brne .-4`) are followed as 3K clocks. The report
 lists every constraint with its measured value.
 
@@ -55,8 +58,8 @@ of traced ops with edge times in microseconds.
 | `firmware/src/usb_poll.c` | LUFA's USB general events, polled with interrupts off |
 | `firmware/src/hw_avr.c` | the hardware layer: IEC pins, Timer 1, bulk endpoints |
 | `firmware/src/timed.S` | timed sections: the sniff loop, release_time's poll, and the IEC wait loop (sample, timestamp, act on match) |
-| `firmware/src/fast.S` | timed sections of the fast transports: the go and SYNC wait with its slice, and the XB read and write bursts |
-| `firmware/src/{bus,command,control,descriptors,engine,fast,guards,iec,identify}.c` | portable logic, unit-tested on the host against `firmware/test/fake_hw.c` (which simulates one IEC device and XB drive code) |
+| `firmware/src/fast.S` | timed sections of the fast transports: the go and SYNC wait with its slice, the XB bursts, and the SRQ bursts at 1 and 2 MHz |
+| `firmware/src/{bus,command,control,descriptors,engine,fast,guards,iec,identify}.c` | portable logic, unit-tested on the host against `firmware/test/fake_hw.c` (which simulates one IEC device and XB and SRQ drive code) |
 
 ## Tests and lint
 

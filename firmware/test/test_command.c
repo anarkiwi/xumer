@@ -165,7 +165,7 @@ static void test_verdict(void) {
   c.op = 0x30;
   CHECK_EQ(xu_cmd_verdict(&c, 0x00, &ok, 1U << 6), 0x00);
   CHECK_EQ(xu_cmd_verdict(&c, 0x00, &ok, full), 0x00);
-  CHECK_EQ(xu_cmd_verdict(&c, 0x00, &ok, full & ~(1UL << 5)), 0x05);
+  CHECK_EQ(xu_cmd_verdict(&c, 0x00, &ok, full & ~(3UL << 5)), 0x05);
   CHECK(xu_version_matches((XU_PROTOCOL_MAJOR << 8) | XU_PROTOCOL_MINOR));
   CHECK(
       !xu_version_matches((XU_PROTOCOL_MAJOR << 8) | (XU_PROTOCOL_MINOR + 1)));

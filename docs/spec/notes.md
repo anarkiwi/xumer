@@ -589,3 +589,10 @@ Raised while implementing fast_open, fast_close and XB.
      `Outcome` (code, count, detail, flags, seconds); a bare `Status` is
      still accepted. A timed-transport capability is reported only when
      every op it serves has a model, fast_open and fast_close included.
+106. **SRQ read longest path.** Rule 6 bounds a timed section by
+     `control_service_max_ms` (400 000 clocks). The checker bounds an SRQ
+     read burst at 1 MHz with every next fall at its last allowed poll
+     (`next_polls`): a full slice, the grace polls and 63 such bytes come
+     to 398 545 clocks. The drive's own byte period (40 cycles) gives about
+     361 000. The margin under the bound is small: a longer slice or more
+     next-fall polls would break it.

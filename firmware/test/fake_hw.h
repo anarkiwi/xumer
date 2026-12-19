@@ -55,23 +55,26 @@ enum {
   FAKE_FAST_RELEASED,
 };
 
-#define FAKE_XB_BYTES 256
-#define FAKE_XB_BURSTS 16
+#define FAKE_DRIVE_BYTES 256
+#define FAKE_DRIVE_BURSTS 16
 
-/* Drive code answering XB go with SYNC: misses slices see no SYNC first, and
- * after stop_after bursts (0: never) it stops answering. */
+/* Drive code answering XB and SRQ go with SYNC: misses slices see no SYNC
+ * first, after stop_after bursts (0: never) it stops answering, and an SRQ
+ * read burst loses SYNC after lose_after bytes (0: never). */
 typedef struct {
   uint8_t present;
   uint8_t misses;
   uint8_t stop_after;
-  uint8_t tx[FAKE_XB_BYTES];
+  uint8_t lose_after;
+  uint8_t clk2;
+  uint8_t tx[FAKE_DRIVE_BYTES];
   unsigned tx_i;
-  uint8_t rx[FAKE_XB_BYTES];
+  uint8_t rx[FAKE_DRIVE_BYTES];
   unsigned n_rx;
-  uint8_t burst[FAKE_XB_BURSTS];
+  uint8_t burst[FAKE_DRIVE_BURSTS];
   unsigned bursts;
   unsigned slices;
-} fake_xb_t;
+} fake_drive_t;
 
 typedef struct {
   uint8_t lines;
@@ -97,7 +100,7 @@ typedef struct {
   uint8_t wait_lost;
   uint8_t out_pos;
   fake_dev_t dev;
-  fake_xb_t xb;
+  fake_drive_t drive;
 } fake_hw_t;
 
 extern fake_hw_t fake;
