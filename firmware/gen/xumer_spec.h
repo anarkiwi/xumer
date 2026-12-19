@@ -312,26 +312,6 @@
 #define XU_DERIVED_SRQ_F8_BYTE_PERIOD_CLOCKS 400
 #define XU_DERIVED_SRQ_F8_FIRST_CLOCKS 2
 #define XU_DERIVED_SRQ_F8_STREAM_FIRST_FALL_POLL_MAX_CLOCKS 306
-#define XU_DRIVE_ROMS_SOURCE "SHA-256 of the VICE drive DOS ROM images (svn-mirror r46192, data/DRIVES), read as the top size bytes ending at 0xFFFF"
-#define XU_DRIVE_ROMS_SOURCE_CHARS 'S', 'H', 'A', '-', '2', '5', '6', ' ', 'o', 'f', ' ', 't', 'h', 'e', ' ', 'V', 'I', 'C', 'E', ' ', 'd', 'r', 'i', 'v', 'e', ' ', 'D', 'O', 'S', ' ', 'R', 'O', 'M', ' ', 'i', 'm', 'a', 'g', 'e', 's', ' ', '(', 's', 'v', 'n', '-', 'm', 'i', 'r', 'r', 'o', 'r', ' ', 'r', '4', '6', '1', '9', '2', ',', ' ', 'd', 'a', 't', 'a', '/', 'D', 'R', 'I', 'V', 'E', 'S', ')', ',', ' ', 'r', 'e', 'a', 'd', ' ', 'a', 's', ' ', 't', 'h', 'e', ' ', 't', 'o', 'p', ' ', 's', 'i', 'z', 'e', ' ', 'b', 'y', 't', 'e', 's', ' ', 'e', 'n', 'd', 'i', 'n', 'g', ' ', 'a', 't', ' ', '0', 'x', 'F', 'F', 'F', 'F'
-#define XU_DRIVE_ROMS_DOS1541_SIZE 16384
-#define XU_DRIVE_ROMS_DOS1541_BASE 49152
-#define XU_DRIVE_ROMS_DOS1541_SHA256 "d1d45afb46fd4e2b48d93ca367b889d75654a3b7acf73044e51f6d880c09369e"
-#define XU_DRIVE_ROMS_DOS1541_SHA256_CHARS 'd', '1', 'd', '4', '5', 'a', 'f', 'b', '4', '6', 'f', 'd', '4', 'e', '2', 'b', '4', '8', 'd', '9', '3', 'c', 'a', '3', '6', '7', 'b', '8', '8', '9', 'd', '7', '5', '6', '5', '4', 'a', '3', 'b', '7', 'a', 'c', 'f', '7', '3', '0', '4', '4', 'e', '5', '1', 'f', '6', 'd', '8', '8', '0', 'c', '0', '9', '3', '6', '9', 'e'
-#define XU_DRIVE_ROMS_DOS1541_MODEL "1541"
-#define XU_DRIVE_ROMS_DOS1541_MODEL_CHARS '1', '5', '4', '1'
-#define XU_DRIVE_ROMS_DOS1571_SIZE 32768
-#define XU_DRIVE_ROMS_DOS1571_BASE 32768
-#define XU_DRIVE_ROMS_DOS1571_SHA256 "1fd73459b54a72a737609a879c283645acc37835de2c121633153db9fac81d45"
-#define XU_DRIVE_ROMS_DOS1571_SHA256_CHARS '1', 'f', 'd', '7', '3', '4', '5', '9', 'b', '5', '4', 'a', '7', '2', 'a', '7', '3', '7', '6', '0', '9', 'a', '8', '7', '9', 'c', '2', '8', '3', '6', '4', '5', 'a', 'c', 'c', '3', '7', '8', '3', '5', 'd', 'e', '2', 'c', '1', '2', '1', '6', '3', '3', '1', '5', '3', 'd', 'b', '9', 'f', 'a', 'c', '8', '1', 'd', '4', '5'
-#define XU_DRIVE_ROMS_DOS1571_MODEL "1571"
-#define XU_DRIVE_ROMS_DOS1571_MODEL_CHARS '1', '5', '7', '1'
-#define XU_DRIVE_ROMS_DOS1581_SIZE 32768
-#define XU_DRIVE_ROMS_DOS1581_BASE 32768
-#define XU_DRIVE_ROMS_DOS1581_SHA256 "8f689277f36be357f5f105e6e606c35c42e73c581cdeec14b58f31850dfbcfcb"
-#define XU_DRIVE_ROMS_DOS1581_SHA256_CHARS '8', 'f', '6', '8', '9', '2', '7', '7', 'f', '3', '6', 'b', 'e', '3', '5', '7', 'f', '5', 'f', '1', '0', '5', 'e', '6', 'e', '6', '0', '6', 'c', '3', '5', 'c', '4', '2', 'e', '7', '3', 'c', '5', '8', '1', 'c', 'd', 'e', 'e', 'c', '1', '4', 'b', '5', '8', 'f', '3', '1', '8', '5', '0', 'd', 'f', 'b', 'c', 'f', 'c', 'b'
-#define XU_DRIVE_ROMS_DOS1581_MODEL "1581"
-#define XU_DRIVE_ROMS_DOS1581_MODEL_CHARS '1', '5', '8', '1'
 #define XU_PINS_CLK_OUT_PORT 'D'
 #define XU_PINS_CLK_OUT_BIT 0
 #define XU_PINS_CLK_IN_PORT 'D'
@@ -359,7 +339,7 @@
 #define XU_FIRMWARE_VERSION_PATCH 0
 
 #define XU_CAPS_MINIMAL_IMAGE_MASK 1ULL
-#define XU_SPEC_DIGEST_BYTES 0xb6, 0xa2, 0xeb, 0xed, 0xb4, 0xc0, 0x0f, 0x7f
+#define XU_SPEC_DIGEST_BYTES 0x3f, 0x48, 0xc0, 0x44, 0x2c, 0x25, 0x34, 0xb3
 
 #define XU_OPS_FOREACH(X) \
   X(XU_OPS_ECHO) \

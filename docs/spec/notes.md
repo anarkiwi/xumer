@@ -415,6 +415,8 @@ ambiguity and the reading implemented; the specification side decides.
     **Resolved: no dependency.** The ROM digests are facts in
     `[drive_roms]` of `spec/xumer.toml`, generated into `xumer/spec.py`
     ([host-api](host-api.md#dos-helpers), [cleanroom](../cleanroom.md)).
+    Superseded: the user is not concerned by the licence. xumer takes the
+    digests from `vagrant_moses.roms.DRIVE_ROMS` directly; no copy is kept.
 81. **1541-II.** verification.md expects a 1541-II on device 10, but
     `DRIVE_ROMS` has no 1541-II ROM (only dos1541, dos1571, dos1581). A
     1541-II whose ROM differs fails step 2.2. Its model then comes from the

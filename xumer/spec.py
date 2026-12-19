@@ -2,7 +2,7 @@
 
 # pylint: disable=line-too-long
 
-SPEC_DIGEST = bytes.fromhex("b6a2ebedb4c00f7f")
+SPEC_DIGEST = bytes.fromhex("3f48c0442c2534b3")
 
 SPEC = {
     "spec": {
@@ -376,27 +376,6 @@ SPEC = {
                 "stream_frame_check_clocks": [256, 306],
                 "stream_first_fall_poll_max_clocks": 306,
             },
-        },
-    },
-    "drive_roms": {
-        "source": "SHA-256 of the VICE drive DOS ROM images (svn-mirror r46192, data/DRIVES), read as the top size bytes ending at 0xFFFF",
-        "dos1541": {
-            "size": 16384,
-            "base": 49152,
-            "sha256": "d1d45afb46fd4e2b48d93ca367b889d75654a3b7acf73044e51f6d880c09369e",
-            "model": "1541",
-        },
-        "dos1571": {
-            "size": 32768,
-            "base": 32768,
-            "sha256": "1fd73459b54a72a737609a879c283645acc37835de2c121633153db9fac81d45",
-            "model": "1571",
-        },
-        "dos1581": {
-            "size": 32768,
-            "base": 32768,
-            "sha256": "8f689277f36be357f5f105e6e606c35c42e73c581cdeec14b58f31850dfbcfcb",
-            "model": "1581",
         },
     },
 }

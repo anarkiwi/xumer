@@ -111,9 +111,8 @@ wrote no other implementation code.
   behaviour stated in the files themselves. `nybulah/stream.py` is allowed
   for the meaning of the drive's metadata bytes only. Its USB framing is
   superseded by [transports](spec/transports.md#framing-on-usb);
-- vagrant-moses documentation, for facts only. xumer has no runtime or test
-  dependency on it: its wheel is GPL-2.0-or-later as a whole, because it
-  bundles libresidfp. The ROM digests xumer needs are in `[drive_roms]`;
+- vagrant-moses, for the drive ROM digests (`vagrant_moses.roms.DRIVE_ROMS`),
+  used directly rather than copied;
 - the USB 2.0 specification, the Commodore IEC bus as public facts
   (including the C64 Programmer's Reference Guide's serial bus timing
   table), the drives' public memory maps and service manuals,
