@@ -14,8 +14,15 @@ import tqdm
 from xumer import iectiming, safety
 from xumer.adapter import RESET_ATTEMPTS, Adapter, unpowered
 from xumer.constants import IEC, ImageKind, Lines, line_names
-from xumer.dos import LOAD_SA, SECTOR_BYTES, d64_locations
-from xumer.errors import DriveError, ResetFailed, SafetyRefused, TransferError, XumerError
+from xumer.dos import LOAD_SA, SECTOR_BYTES, TALKER_RELEASE_S, d64_locations
+from xumer.errors import (
+    DriveError,
+    ResetFailed,
+    SafetyRefused,
+    TransferError,
+    XumerError,
+    XumerTimeout,
+)
 from xumer.selftest import UNPOWERED_REASON, Selftest
 from xumer.verify import LONG_WAIT_S, NOTED, RECOVERED, RETRIED, Skipped, Stage, StepFailed
 
@@ -152,7 +159,10 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             self._attempt_failed(label, attempt, lines, "boot did not start")
 
     def recover(self, when):
-        """With the adapter's outputs released, reset the bus if a drive holds CLK, DATA or ATN."""
+        """With the adapter's outputs released, clear a drive holding CLK, DATA or ATN.
+
+        A held CLK gets ATN and UNTALK first; a reset by state if a line stays held.
+        """
         if self.adapter is None:
             return
         step = f"recovery {when}"
@@ -166,11 +176,15 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             if not held or unpowered(state.bus):
                 return
             values = {"held": line_names(held)}
+            if held & Lines.CLK and self.untalk_clears():
+                self.record(step, RECOVERED, {**values, "cleared_by": "UNTALK"})
+                return
             try:
                 result = self.settled_reset(step)
             except XumerError as err:
                 self.record(step, "held", {**values, "reset": str(err)})
                 return
+            values["cleared_by"] = "reset by state"
             values["reset"] = {
                 "settle_s": round(result.settle_s, 3),
                 "attempts": result.attempts,
@@ -179,6 +193,18 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             self.record(step, RECOVERED, values)
         except XumerError as err:
             self.record(step, "error", {"error": str(err), "type": type(err).__name__})
+
+    def untalk_clears(self):
+        """ATN and UNTALK for a drive left talking; whether CLK, DATA and ATN are then released."""
+        try:
+            self.adapter.iec.untalk()
+        except XumerError:
+            pass
+        try:
+            self.adapter.wait_lines(HUNG, Lines(0), timeout=TALKER_RELEASE_S)
+        except XumerTimeout:
+            return False
+        return True
 
     def event(self, kind, values):
         """An adapter event (a timeout, a recovery), recorded at once under the running step."""

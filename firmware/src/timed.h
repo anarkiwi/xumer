@@ -38,6 +38,28 @@
 #define XU_IECWAIT_STAMP_OFFSET 8
 #define XU_IECWAIT_ACT_CLOCKS 17
 
+/* The byte send (timed.S): the wait loop's state, then the byte and port D
+ * with CLK asserted and DATA released. */
+#define XU_IECSEND_BYTE 30
+#define XU_IECSEND_CLK 31
+/* Clocks of the byte's fixed schedule: the sample that saw DATA released to
+ * the first CLK assertion (which writes the first bit's DATA), each later
+ * bit's DATA write to its CLK release (the set-up), each CLK assertion to its
+ * release (the hold), each release to the next assertion, and an assertion to
+ * the next bit's DATA write; tools/cyclecheck.py checks them in the ELF. */
+#define XU_IECSEND_ACT_CLOCKS 17
+#define XU_IECSEND_PER_US (XU_BOARD_CPU_HZ / 1000000)
+#define XU_IECSEND_SETUP_CLOCKS (XU_IEC_TALKER_BIT_SETUP_US * XU_IECSEND_PER_US)
+#define XU_IECSEND_GAP_CLOCKS 10
+#define XU_IECSEND_HOLD_CLOCKS (XU_IECSEND_SETUP_CLOCKS + XU_IECSEND_GAP_CLOCKS)
+#define XU_IECSEND_VALID_CLOCKS                                                \
+  (XU_IEC_TALKER_DATA_VALID_US * XU_IECSEND_PER_US)
+#define XU_IECSEND_PERIOD_CLOCKS                                               \
+  (XU_IECSEND_HOLD_CLOCKS + XU_IECSEND_VALID_CLOCKS)
+/* The wait before the byte stays short enough that wait and byte together
+ * stay under half a wrap of fine time. */
+#define XU_IECSEND_LIMIT_MAX 0x3000
+
 #ifndef __ASSEMBLER__
 #include <stdint.h>
 
@@ -57,6 +79,16 @@ typedef struct {
 } xu_iecwait_t;
 
 uint8_t xu_iec_wait_loop(xu_iecwait_t *w);
+
+typedef struct {
+  xu_iecwait_t wait;
+  uint8_t byte;
+  uint8_t clk;
+} xu_iecsend_t;
+
+/* The IEC wait loop until DATA is released, then the byte's eight bits on the
+ * fixed schedule from that sample; returns 1 when it was sent. */
+uint8_t xu_iec_send_byte(xu_iecsend_t *s);
 
 uint16_t xu_release_atn(void);
 uint16_t xu_release_clk(void);

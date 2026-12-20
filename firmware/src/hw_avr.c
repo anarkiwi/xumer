@@ -31,6 +31,8 @@ _Static_assert(offsetof(xu_iecwait_t, sample) == XU_IECWAIT_SAMPLE, "layout");
 _Static_assert(offsetof(xu_iecwait_t, met) == XU_IECWAIT_MET, "layout");
 _Static_assert(offsetof(xu_iecwait_t, stamp) == XU_IECWAIT_STAMP, "layout");
 _Static_assert(offsetof(xu_iecwait_t, edges) == XU_IECWAIT_EDGES, "layout");
+_Static_assert(offsetof(xu_iecsend_t, byte) == XU_IECSEND_BYTE, "layout");
+_Static_assert(offsetof(xu_iecsend_t, clk) == XU_IECSEND_CLK, "layout");
 
 static xu_clock_t clock;
 
@@ -121,49 +123,93 @@ static uint8_t sample_bits(uint8_t lines) {
 }
 #endif
 
-void xu_hw_wait(xu_wait_t *w) {
 #if XU_IMAGE_HAS_LINES
-  xu_iecwait_t a;
+static void wait_load(xu_iecwait_t *a, const xu_wait_t *w) {
   uint8_t act = w->act == XU_WAIT_NO_ACT ? outputs_now : w->act;
-  a.mask = w->mask ? sample_bits(w->mask) : XU_IECWAIT_NONE;
-  a.value =
-      w->mask ? (uint8_t)(a.mask & ~sample_bits(w->value)) : XU_IECWAIT_NONE;
-  a.act = xu_portd_from_outputs(act);
-  a.room = XU_WAIT_EDGES;
-  a.limit = w->limit > XU_WAIT_LIMIT_MAX ? XU_WAIT_LIMIT_MAX : w->limit;
+  a->mask = w->mask ? sample_bits(w->mask) : XU_IECWAIT_NONE;
+  a->value =
+      w->mask ? (uint8_t)(a->mask & ~sample_bits(w->value)) : XU_IECWAIT_NONE;
+  a->act = xu_portd_from_outputs(act);
+  a->room = XU_WAIT_EDGES;
+  a->limit = w->limit > XU_WAIT_LIMIT_MAX ? XU_WAIT_LIMIT_MAX : w->limit;
   wdt_reset();
-  uint32_t base = xu_hw_fine_now() & 0xFFFF0000UL;
-  uint8_t met = xu_iec_wait_loop(&a);
+}
+
+/* The wait's results in fine time; base is the fine time's wrap before the
+ * section ran. */
+static void wait_store(xu_wait_t *w, const xu_iecwait_t *a, uint32_t base,
+                       uint8_t met) {
   uint32_t after = 0;
   if (TIFR1 & (1 << TOV1)) {
     TIFR1 = 1 << TOV1;
     fine.wraps++;
-    if (a.start < FINE_HALF) {
+    if (a->start < FINE_HALF) {
       base += 0x10000UL;
     } else {
       after = 0x10000UL;
     }
   }
-  w->count = (uint8_t)(XU_WAIT_EDGES - a.room);
+  w->count = (uint8_t)(XU_WAIT_EDGES - a->room);
   for (uint8_t i = 0; i < w->count; i++) {
-    uint16_t stamp = (uint16_t)(a.edges[i][0] | (a.edges[i][1] << 8));
+    uint16_t stamp = (uint16_t)(a->edges[i][0] | (a->edges[i][1] << 8));
     w->edge[i].t =
-        base + stamp - XU_IECWAIT_STAMP_OFFSET + (stamp < a.start ? after : 0);
-    w->edge[i].lines = xu_lines_from_pins(a.edges[i][2], a.edges[i][2]);
+        base + stamp - XU_IECWAIT_STAMP_OFFSET + (stamp < a->start ? after : 0);
+    w->edge[i].lines = xu_lines_from_pins(a->edges[i][2], a->edges[i][2]);
   }
   w->lost = 0;
   w->met = met;
-  w->lines = xu_lines_from_pins(a.sample, a.sample);
+  w->lines = xu_lines_from_pins(a->sample, a->sample);
   if (met) {
-    if (w->act != XU_WAIT_NO_ACT) {
-      outputs_now = w->act;
-    }
-    w->t = base + a.stamp - XU_IECWAIT_STAMP_OFFSET +
-           (a.stamp < a.start ? after : 0);
+    w->t = base + a->stamp - XU_IECWAIT_STAMP_OFFSET +
+           (a->stamp < a->start ? after : 0);
   } else {
     w->t = xu_hw_fine_now();
   }
+}
+#endif
+
+void xu_hw_wait(xu_wait_t *w) {
+#if XU_IMAGE_HAS_LINES
+  xu_iecwait_t a;
+  wait_load(&a, w);
+  uint32_t base = xu_hw_fine_now() & 0xFFFF0000UL;
+  uint8_t met = xu_iec_wait_loop(&a);
+  wait_store(w, &a, base, met);
+  if (met && w->act != XU_WAIT_NO_ACT) {
+    outputs_now = w->act;
+  }
 #else
+  w->met = 0;
+  w->count = 0;
+  w->lost = 0;
+  w->lines = 0;
+  w->t = 0;
+#endif
+}
+
+void xu_hw_send_byte(xu_wait_t *w, uint8_t byte, uint8_t outputs) {
+#if XU_IMAGE_HAS_LINES
+  uint8_t clk =
+      (uint8_t)((outputs & ~(XU_LINE(CLK) | XU_LINE(DATA))) | XU_LINE(CLK));
+  xu_iecsend_t s;
+  w->mask = XU_LINE(DATA);
+  w->value = 0;
+  w->act = XU_WAIT_NO_ACT;
+  if (w->limit > XU_IECSEND_LIMIT_MAX) {
+    w->limit = XU_IECSEND_LIMIT_MAX;
+  }
+  wait_load(&s.wait, w);
+  s.byte = byte;
+  s.clk = xu_portd_from_outputs(clk);
+  uint32_t base = xu_hw_fine_now() & 0xFFFF0000UL;
+  uint8_t met = xu_iec_send_byte(&s);
+  wait_store(w, &s.wait, base, met);
+  if (met) {
+    outputs_now = clk;
+  }
+#else
+  (void)byte;
+  (void)outputs;
   w->met = 0;
   w->count = 0;
   w->lost = 0;

@@ -348,10 +348,12 @@ def test_stage2_recovers_a_hung_drive(clock, board, full_hex, tmp_path):
     board.iec.hung = Lines.CLK | Lines.DATA
     stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
     assert stage.run(), lines[-1]
-    assert lines[2]["step"] == "recovery before 2.1 bus reset"
-    assert lines[2]["result"] == "recovered"
-    assert lines[2]["values"] == {
+    assert lines[2]["step"] == "2.1 bus reset: timeout"
+    assert lines[3]["step"] == "recovery before 2.1 bus reset"
+    assert lines[3]["result"] == "recovered"
+    assert lines[3]["values"] == {
         "held": "CLK|DATA",
+        "cleared_by": "reset by state",
         "reset": {"settle_s": 1.2, "attempts": 1, "lines": "none"},
     }
     path = stage.write("T")
@@ -362,6 +364,52 @@ def test_stage2_recovers_a_hung_drive(clock, board, full_hex, tmp_path):
     assert [line["step"] for line in lines[-2:]] == ["2.2 drives", "recovery after 2.2 drives"]
     assert lines[-1]["result"] == "recovered" and lines[-1]["values"]["held"] == "ATN"
     assert not board.iec.hung
+
+
+@pytest.mark.parametrize(
+    "lines, expected, cleared_by",
+    [
+        ({"talk_hold": Lines.CLK}, ["untalk"], "UNTALK"),
+        ({"hung": Lines.CLK}, ["untalk", "reset"], "reset by state"),
+        ({"hung": Lines.DATA}, ["reset"], "reset by state"),
+    ],
+)
+def test_stage2_recovery_untalks_a_held_clk_before_a_reset(
+    clock, board, full_hex, tmp_path, lines, expected, cleared_by
+):
+    stage1_record(tmp_path / "art", BUILD_A)
+    stage, records = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
+    real, calls = stage.find_drives, []
+
+    def broken():
+        real()
+        adapter = stage.adapter
+        for name, owner, attr in (
+            ("untalk", adapter.iec, "untalk"),
+            ("reset", adapter, "reset_bus"),
+        ):
+            setattr(owner, attr, spy(calls, name, getattr(owner, attr)))
+        for attr, value in lines.items():
+            setattr(board.iec, attr, value)
+        raise StepFailed("broken on purpose")
+
+    stage.find_drives = broken
+    assert not stage.run()
+    assert records[-1]["step"] == "recovery after 2.2 drives"
+    assert records[-1]["result"] == "recovered"
+    assert records[-1]["values"]["cleared_by"] == cleared_by
+    assert calls == expected
+    assert not board.iec.read(0) & (Lines.CLK | Lines.DATA)
+
+
+def spy(calls, name, real):
+    """real, recording name in calls on each call."""
+
+    def wrapped(*args, **kwargs):
+        calls.append(name)
+        return real(*args, **kwargs)
+
+    return wrapped
 
 
 def test_stage2_records_a_hold_the_reset_cannot_clear(clock, board, full_hex, tmp_path):

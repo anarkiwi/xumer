@@ -457,7 +457,99 @@ static void test_held_clk_read_bound(void) {
   CHECK_EQ(fake.outputs, 0);
 }
 
+static void check_holds(void) {
+  CHECK_EQ(fake.sends, fake.dev.n_rx);
+  CHECK_EQ(fake.dev.holds, 8 * fake.dev.n_rx);
+  CHECK(fake.dev.hold_min >= XU_IEC_TALKER_BIT_SETUP_US * XU_CLOCKS_PER_US);
+  CHECK(fake.dev.hold_max <= XU_IEC_TALKER_BIT_HOLD_MAX_US * XU_CLOCKS_PER_US);
+}
+
+/* Every bit of every byte the adapter sends, under ATN or not, holds CLK
+ * between the bit set-up and the JiffyDOS detection bound, as the listener
+ * sees it. */
+static void test_bit_hold(void) {
+  static const uint8_t bytes[] = {0x00, 0xFF, 0x55, 0xAA, 0x01, 0x80, 0x7E};
+  setup(HARNESS_FULL);
+  fake_device(DEV, (const uint8_t *)"X", 1);
+  iec(XU_OPS_IEC_LISTEN, DEV, 2);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  check_holds();
+  send(XU_OPS_IEC_WRITE, EOI_LAST, 0, 0, bytes, sizeof(bytes));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK(fake.dev.rx_eoi[fake.dev.n_rx - 1]);
+  iec(XU_OPS_IEC_UNLISTEN, 0, 0);
+  iec(XU_OPS_IEC_TALK, DEV, 15);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  unsigned atn = 0;
+  for (unsigned i = 0; i < fake.dev.n_rx; i++) {
+    atn += fake.dev.rx_atn[i];
+  }
+  CHECK_EQ(atn, 5);
+  CHECK_EQ(fake.dev.n_rx, 5 + sizeof(bytes));
+  check_holds();
+}
+
+/* The trace of a sent byte comes from the section's schedule: CLK held for
+ * the hold on each bit, DATA asserted for each 0 bit. */
+static void test_bit_trace(void) {
+  static const uint8_t byte = 0x35;
+  uint32_t r[512];
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  iec(XU_OPS_IEC_LISTEN, DEV, 2);
+  unsigned first = fake.in_count;
+  command(XU_OPS_IEC_WRITE, TRACE, 0, 0, 1, 2048, 1000);
+  fake_send(&byte, 1);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  unsigned n = records(first, r, 512);
+  uint32_t held[16];
+  uint8_t data[16];
+  unsigned pairs = 0;
+  uint32_t asserted = 0;
+  uint8_t outputs = 0;
+  for (unsigned i = 0; i < n && pairs < 16; i++) {
+    if (KIND_OF(r[i]) != XU_TRACE_KIND_EDGE) {
+      continue;
+    }
+    uint32_t t = r[i] & 0xFFFF;
+    uint8_t now_out = (uint8_t)((r[i] >> 21) & 0x1F);
+    if ((now_out & CLK) && !(outputs & CLK)) {
+      asserted = t;
+    } else if (!(now_out & CLK) && (outputs & CLK)) {
+      held[pairs] = (t - asserted) & 0xFFFF;
+      data[pairs++] = (now_out & DATA) != 0;
+    }
+    outputs = now_out;
+  }
+  CHECK(pairs >= 8);
+  for (unsigned bit = 0; bit < 8 && pairs >= 8; bit++) {
+    CHECK_EQ(held[pairs - 8 + bit], XU_IECSEND_HOLD_CLOCKS);
+    CHECK_EQ(!data[pairs - 8 + bit], (byte >> bit) & 1);
+  }
+  CHECK_EQ(fake.dev.rx[fake.dev.n_rx - 1], byte);
+}
+
+/* An EOI byte whose listener never acknowledges the EOI, or never releases
+ * DATA after it, ends the write with a frame error. */
+static void test_eoi_frame(void) {
+  for (int stuck = 0; stuck < 2; stuck++) {
+    setup(HARNESS_FULL);
+    fake_device(DEV, 0, 0);
+    iec(XU_OPS_IEC_LISTEN, DEV, 2);
+    fake.dev.no_eoi_ack = !stuck;
+    fake.dev.eoi_ack_stuck = (uint8_t)stuck;
+    send(XU_OPS_IEC_WRITE, EOI_LAST, 0, 0, (const uint8_t *)"A", 1);
+    CHECK_EQ(op_status(), XU_STATUS_FRAME);
+    CHECK_EQ(fake.outputs, 0);
+    CHECK_EQ(fake.sends, 2);
+  }
+}
+
 void test_iec(void) {
+  test_bit_hold();
+  test_bit_trace();
+  test_eoi_frame();
   test_held_clk_read_bound();
   test_silent_talker();
   test_other_device_absent();

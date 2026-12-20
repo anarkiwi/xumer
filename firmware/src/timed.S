@@ -1,7 +1,8 @@
 /* Timed sections (docs/spec/timing.md#cycle-checker): the sniff loop
  * (docs/spec/trace.md#sniff), release_time's poll
- * (docs/spec/iec.md#raw-line-access) and the wait loop of the IEC ops
- * (docs/spec/iec.md#adapter-obligations). tools/cyclecheck.py checks them in
+ * (docs/spec/iec.md#raw-line-access), the wait loop of the IEC ops
+ * (docs/spec/iec.md#adapter-obligations) and the byte send
+ * (docs/spec/iec.md#jiffydos-detection). tools/cyclecheck.py checks them in
  * the linked ELF. */
 #include <avr/io.h>
 
@@ -34,6 +35,16 @@
   .set xc_iecwait_act_clocks, XU_IECWAIT_ACT_CLOCKS
   .global xc_iecwait_limit_max
   .set xc_iecwait_limit_max, XU_IECWAIT_LIMIT_MAX
+  .global xc_iecsend_stamp_offset
+  .set xc_iecsend_stamp_offset, XU_IECWAIT_STAMP_OFFSET
+  .global xc_iecsend_act_clocks
+  .set xc_iecsend_act_clocks, XU_IECSEND_ACT_CLOCKS
+  .global xc_iecsend_hold_clocks
+  .set xc_iecsend_hold_clocks, XU_IECSEND_HOLD_CLOCKS
+  .global xc_iecsend_gap_clocks
+  .set xc_iecsend_gap_clocks, XU_IECSEND_GAP_CLOCKS
+  .global xc_iecsend_limit_max
+  .set xc_iecsend_limit_max, XU_IECSEND_LIMIT_MAX
 
   .section .text.timed, "ax", @progbits
 
@@ -351,6 +362,167 @@ xt_iecwait_act:
   clr r25
   .global xt_iecwait_exit
 xt_iecwait_exit:
+  ret
+
+/* Exactly n clocks (n >= 0) of counted waits and nops, using r18. */
+.macro DELAY n
+  .if (\n) >= 768
+  ldi r18, 0
+1:
+  dec r18
+  brne 1b
+  DELAY (\n) - 768
+  .elseif (\n) >= 3
+  ldi r18, (\n) / 3
+1:
+  dec r18
+  brne 1b
+  DELAY (\n) % 3
+  .elseif (\n) >= 1
+  nop
+  DELAY (\n) - 1
+  .endif
+.endm
+
+#define SEND_DATA (1 << XU_PINS_DATA_OUT_BIT)
+#define SEND_CLK (1 << XU_PINS_CLK_OUT_BIT)
+/* Clocks of the act path before its delay to the first release, and of the
+ * delay instructions around each out. */
+#define SEND_FIRST_FIXED 22
+  .set xs_iecsend_first_delay, XU_IECSEND_HOLD_CLOCKS - SEND_FIRST_FIXED
+  .set xs_iecsend_setup_delay, XU_IECSEND_SETUP_CLOCKS - 1
+  .set xs_iecsend_valid_delay, XU_IECSEND_VALID_CLOCKS - 1
+
+/* uint8_t xu_iec_send_byte(xu_iecsend_t *s): r24:r25 = s. The wait loop of
+ * xu_iec_wait_loop until DATA is released, whose act is the first bit: CLK
+ * asserted, DATA asserted for a 0. Each bit then releases CLK after the
+ * hold, asserts CLK alone after data valid, and writes the next bit's DATA
+ * with CLK asserted after the gap; low bit first, DATA released at the end.
+ * Returns 1 when sent. Registers as the wait loop's, and r2 byte, r3 CLK
+ * asserted alone, r25 bits left after the act. */
+  .global xu_iec_send_byte
+  .global xt_iecsend_enter
+xu_iec_send_byte:
+xt_iecsend_enter:
+  cli
+  push r2
+  push r3
+  push r16
+  push r17
+  push r28
+  push r29
+  movw r30, r24
+  ldd r20, Z+XU_IECWAIT_MASK
+  ldd r21, Z+XU_IECWAIT_VALUE
+  ldd r16, Z+XU_IECWAIT_ROOM
+  ldd r22, Z+XU_IECWAIT_LIMIT
+  ldd r23, Z+XU_IECWAIT_LIMIT+1
+  ldd r2, Z+XU_IECSEND_BYTE
+  ldd r3, Z+XU_IECSEND_CLK
+  mov r19, r3
+  sbrs r2, 0
+  ori r19, SEND_DATA
+  movw r26, r30
+  adiw r26, XU_IECWAIT_EDGES
+  ldi r17, XU_IECWAIT_NONE
+  .global xt_iecsend_start
+xt_iecsend_start:
+  lds r28, MEM(TCNT1L)
+  lds r29, MEM(TCNT1H)
+  std Z+XU_IECWAIT_START, r28
+  std Z+XU_IECWAIT_START+1, r29
+  .global xt_iecsend_loop
+  .global xt_iecsend_sample
+xt_iecsend_loop:
+xt_iecsend_sample:
+  in r18, IO(PIND)
+  andi r18, XU_IECWAIT_INPUTS
+  sbic IO(PINC), XU_PINS_ATN_IN_BIT
+  ori r18, XU_IECWAIT_ATN
+  cp r18, r17
+  brne .Liecsend_change
+.Liecsend_time:
+  lds r24, MEM(TCNT1L)
+  lds r25, MEM(TCNT1H)
+  sub r24, r28
+  sbc r25, r29
+  cp r24, r22
+  cpc r25, r23
+  brlo xt_iecsend_loop
+  clr r24
+  rjmp .Liecsend_leave
+.Liecsend_change:
+  .global xt_iecsend_stamp
+xt_iecsend_stamp:
+  lds r24, MEM(TCNT1L)
+  lds r25, MEM(TCNT1H)
+  mov r17, r18
+  mov r0, r18
+  and r0, r20
+  cp r0, r21
+  breq xt_iecsend_act
+  tst r16
+  breq .Liecsend_time
+  st X+, r24
+  st X+, r25
+  st X+, r18
+  dec r16
+  rjmp .Liecsend_time
+  .global xt_iecsend_act
+xt_iecsend_act:
+  out IO(PORTD), r19
+  std Z+XU_IECWAIT_STAMP, r24
+  std Z+XU_IECWAIT_STAMP+1, r25
+  tst r16
+  breq .Liecsend_full
+  st X+, r24
+  st X+, r25
+  st X+, r18
+  dec r16
+  rjmp .Liecsend_first
+.Liecsend_full:
+  DELAY 8
+.Liecsend_first:
+  mov r20, r3
+  mov r23, r19
+  cbr r23, SEND_CLK
+  ldi r25, 8
+  DELAY xs_iecsend_first_delay
+  rjmp xt_iecsend_release
+.Liecsend_bit:
+  mov r19, r20
+  sbrs r2, 0
+  ori r19, SEND_DATA
+  mov r23, r19
+  cbr r23, SEND_CLK
+  .global xt_iecsend_hold
+xt_iecsend_hold:
+  out IO(PORTD), r19
+  DELAY xs_iecsend_setup_delay
+  .global xt_iecsend_release
+xt_iecsend_release:
+  out IO(PORTD), r23
+  DELAY xs_iecsend_valid_delay
+  .global xt_iecsend_assert
+xt_iecsend_assert:
+  out IO(PORTD), r20
+  lsr r2
+  dec r25
+  brne .Liecsend_bit
+  ldi r24, 1
+.Liecsend_leave:
+  std Z+XU_IECWAIT_SAMPLE, r17
+  std Z+XU_IECWAIT_MET, r24
+  std Z+XU_IECWAIT_ROOM, r16
+  pop r29
+  pop r28
+  pop r17
+  pop r16
+  pop r3
+  pop r2
+  clr r25
+  .global xt_iecsend_exit
+xt_iecsend_exit:
   ret
 
   .section .sniff_table, "aw", @nobits

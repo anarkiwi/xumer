@@ -1,0 +1,15 @@
+00000011 A xc_iecsend_act_clocks
+0000000a A xc_iecsend_gap_clocks
+0000046a A xc_iecsend_hold_clocks
+00003000 A xc_iecsend_limit_max
+00000008 A xc_iecsend_stamp_offset
+000045a4 T xt_iecsend_act
+00004604 T xt_iecsend_assert
+0000452c T xt_iecsend_enter
+00004622 T xt_iecsend_exit
+000045e4 T xt_iecsend_hold
+00004562 T xt_iecsend_loop
+000045f2 T xt_iecsend_release
+00004562 T xt_iecsend_sample
+00004584 T xt_iecsend_stamp
+00004556 T xt_iecsend_start
