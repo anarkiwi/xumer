@@ -204,9 +204,10 @@ floor and a ceiling set by the drives' ROM loops:
   JiffyDOS host past that hold ([JiffyDOS detection](#jiffydos-detection));
   about 192 µs at 1 MHz.
 
-80 µs set-up (82 µs hold) sits well inside both, with about 6 µs of
-margin at the floor and 14 µs at the ceiling, more than crystal and
-poll tolerances.
+80 µs set-up (82 µs hold) sits inside both. The emulated drives put the
+floor at 76 µs on the 1571 (74 µs on the 1541), so the margin is 4 µs at
+the floor and about 14 µs at the ceiling, more than crystal and poll
+tolerances.
 
 ### Byte sequences
 
@@ -255,6 +256,18 @@ iec_write as talker):**
   `no_device`.
 - UNLISTEN and UNTALK: release ATN and CLK (and DATA after UNTALK).
 - On any error: wait `frame_to_atn_release_us`, release CLK and ATN.
+
+**Receiving a byte is one timed section.** Steps 4 to 6 below run in
+assembly with no C, USB service, interrupt or trace write inside them.
+With tracing active, the section stores each CLK edge's fine time in a
+fixed 16-entry buffer (two edges per bit) and the trace records are
+written after the frame ack, from that buffer. The cycle checker bounds
+the latency from a CLK edge to its detection (and from CLK released to
+the DATA sample) below the shortest drive talker's data valid time, read
+from the drives' ROMs, with tracing on and off. Found at stage 2 on
+hardware: with the receive in C and trace records written between edges,
+an active trace of a 1571 status read lost a bit (`frame`), while the
+same reads untraced passed.
 
 **Each byte as listener (iec_read):**
 
