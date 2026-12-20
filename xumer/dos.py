@@ -83,6 +83,11 @@ def memory_chunk(addr, count):
     return SHORTEST_STATUS - 1 if count in (SHORTEST_STATUS, CR) else count
 
 
+def memory_read_chunk(addr, count):
+    """A CR in the address high byte leaves DOS using the default M-R count of one."""
+    return min(count, 1) if addr // PAGE == CR else memory_chunk(addr, count)
+
+
 def memory_chunks(addr, length, limit):
     """(offset, size) of each memory_chunk of length bytes from addr, at most limit each."""
     start = 0
@@ -390,7 +395,7 @@ class Dos:
         out = bytearray()
         while len(out) < length:
             at = addr + len(out)
-            count = memory_chunk(at, min(MR_CHUNK, length - len(out)))
+            count = memory_read_chunk(at, min(MR_CHUNK, length - len(out)))
             out += self._memory_read(dev, at, count, timeout)[:count]
             if progress is not None:
                 progress(len(out), length)

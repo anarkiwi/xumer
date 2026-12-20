@@ -420,6 +420,17 @@ def test_a_failed_transfer_ends_the_talk_or_listen(clock, board, monkeypatch):
             adapter.dos.status(8)
 
 
+def test_read_across_cr_address_page(clock, board):
+    drive = board.iec.devices[9]
+    with opened(clock, board) as adapter:
+        dos = adapter.dos
+        dos.models[9] = "1581"
+        data = bytes(range(8))
+        dos.write_memory(9, 0x0DFC, data)
+        assert dos.read_memory(9, 0x0DFC, len(data)) == data
+    assert [cmd[5] for cmd in drive.commands if cmd.startswith(b"M-R")] == [1, 1, 1, 1, 4]
+
+
 def test_memory_chunks_stay_within_a_page(clock, board):
     drive = board.iec.devices[10]
     with opened(clock, board) as adapter:
