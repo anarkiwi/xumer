@@ -114,3 +114,10 @@ clean:
 	rm -rf $(BUILD)
 
 FORCE:
+
+BRIDGE_SRC := $(PORTABLE) test/fake_hw.c test/bridge/engine.c
+
+$(HOST_BUILD)/engine.so: $(BRIDGE_SRC) $(wildcard test/*.h src/*.h) gen/xumer_spec.h
+	mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 $(WARN) -Itest -Isrc -Igen -DXU_IMAGE_FULL \
+		-shared -fPIC -Wl,-z,defs $(BRIDGE_SRC) -o $@.$$$$ && mv $@.$$$$ $@

@@ -56,6 +56,8 @@ void fake_send(const uint8_t *data, uint8_t len) {
 }
 
 uint8_t fake_bus(void) {
+  if (fake.sample)
+    return fake.sample(fake.clock, fake.outputs, 1);
   return (uint8_t)(fake.lines | fake.outputs | fake.dev.lines);
 }
 
@@ -335,7 +337,7 @@ static void advance(uint32_t clocks) {
 
 /* A wait that nothing on the bus can end before its limit. */
 static uint8_t quiet(uint32_t left) {
-  return !fake.dev.present && !fake.dev.fast &&
+  return !fake.sample && !fake.dev.present && !fake.dev.fast &&
          (!fake.change_at || fake.change_at > fake.clock + left);
 }
 
@@ -360,7 +362,7 @@ void xu_hw_wait(xu_wait_t *w) {
     if (w->mask && (bus & w->mask) == w->value) {
       w->met = 1;
       if (w->act != XU_WAIT_NO_ACT) {
-        fake.outputs = w->act;
+        xu_hw_outputs(w->act);
       }
       return;
     }
@@ -395,21 +397,21 @@ void xu_hw_send_byte(xu_wait_t *w, uint8_t byte, uint8_t outputs) {
   }
   fake.sends++;
   fake_run(XU_IECSEND_ACT_CLOCKS);
-  fake.outputs = clk;
+  xu_hw_outputs(clk);
   for (uint8_t i = 0; i < 8; i++) {
     uint8_t held = (uint8_t)(clk | (((byte >> i) & 1) ? 0 : DATA));
     fake_run(XU_IECSEND_FREE_CLOCKS);
-    fake.outputs = held;
+    xu_hw_outputs(held);
     fake_run(XU_IECSEND_DATA_CLOCKS);
-    fake.outputs = (uint8_t)(held & ~CLK);
+    xu_hw_outputs((uint8_t)(held & ~CLK));
     fake_run(XU_IECSEND_VALID_CLOCKS);
-    fake.outputs = clk;
+    xu_hw_outputs(clk);
   }
 }
 
 void xu_hw_recv_byte(xu_recv_t *r) {
   fake.recvs++;
-  fake.outputs = r->release;
+  xu_hw_outputs(r->release);
   r->t_release = fake.fine;
   r->count = 0;
   r->byte = 0;
@@ -440,7 +442,7 @@ void xu_hw_recv_byte(xu_recv_t *r) {
       want ^= CLK;
       limit = r->limit < left ? r->limit : left;
       if (++r->count == XU_RECV_EDGES) {
-        fake.outputs = r->ack;
+        xu_hw_outputs(r->ack);
         return;
       }
     } else if (fake.fine - prev >= limit) {
@@ -457,6 +459,8 @@ uint8_t xu_hw_lines(void) {
 
 void xu_hw_outputs(uint8_t outputs) {
   fake.outputs = outputs;
+  if (fake.sample)
+    fake.sample(fake.clock, outputs, 0);
   if (fake.dev.present && !fake.dev.deaf && fake.dev.state == D_ATN_IGNORE) {
     dev_atn(&fake.dev);
   }

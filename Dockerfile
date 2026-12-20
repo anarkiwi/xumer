@@ -77,8 +77,8 @@ RUN --network=none python tools/speccheck.py \
     && black --check tools tests xumer \
     && pylint tools tests xumer \
     && pysayme check --behaviour \
-    && clang-format --dry-run --Werror --style=LLVM firmware/src/*.[ch] firmware/test/*.[ch] \
-    && make -C firmware test \
+    && clang-format --dry-run --Werror --style=LLVM firmware/src/*.[ch] firmware/test/*.[ch] firmware/test/bridge/*.c \
+    && make -C firmware test build/host/engine.so \
     && python -m xumer.hexfile artifacts/firmware/minimal.hex --kind minimal \
         ${GIT_COMMIT:+--build-id $GIT_COMMIT} \
     && python -m xumer.hexfile artifacts/firmware/full.hex --kind full \
