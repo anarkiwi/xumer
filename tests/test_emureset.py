@@ -5,10 +5,11 @@ import math
 import pytest
 
 from tests.test_emubus import ROM_SETS, stock_roms
-from xumer.adapter import Adapter
+from xumer.adapter import RESET_ATTEMPTS, Adapter
 from xumer.emubus import C, D, R, EmuBus
 from xumer.emuraw import EmuBoard
 from xumer.emureset import ResetCircuit
+from xumer.errors import ResetFailed
 from xumer.fake import FakeBackend
 
 
@@ -112,3 +113,27 @@ def test_raw_reset(clock):
         assert adapter.wait_lines(C, 0, timeout=0.5) == D
         assert adapter.wait_lines(C | D, 0, timeout=2) == 0
         assert adapter.echo(b"ready") == b"ready"
+
+
+def test_persistent_clk_timeout(clock):
+    bus = EmuBus.build(stock_roms(), reset_circuits={8: ResetCircuit(4700, 470)})
+    board = EmuBoard.on_bus(bus, clock)
+    with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
+        with pytest.raises(ResetFailed, match="boot did not start") as failure:
+            adapter.reset_bus()
+        assert failure.value.failed == tuple((n, C | D) for n in range(1, RESET_ATTEMPTS + 1))
+        assert failure.value.lines == C | D
+        assert not adapter.line_state().outputs
+        assert adapter.wait_lines(C | D, 0, timeout=2) == 0
+        assert adapter.echo(b"ready") == b"ready"
+
+
+def test_clk_released_before_deadline(clock):
+    bus = EmuBus.build(stock_roms(), reset_circuits={9: ResetCircuit(2700, 470)})
+    board = EmuBoard.on_bus(bus, clock)
+    with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
+        result = adapter.reset_bus()
+        crossing = -2700 * 470e-6 * math.log1p(-1.6 / 5)
+        assert crossing <= result.clk_s < 0.5
+        assert result.attempts == 1 and not result.failed
+        assert result.settle_s > 0.5 and result.lines == 0
