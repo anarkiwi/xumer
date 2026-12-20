@@ -190,9 +190,7 @@ static uint8_t released_wait(uint32_t timeout_ms, uint32_t release_ms,
   return status()[3];
 }
 
-/* The stage 2.3 wait after a bus reset: 29917 ms for CLK and DATA, which the
- * drives release about a second on; and every timeout, released or not,
- * ends at the change or at the timeout. */
+/* Elapsed time must survive fine timer wraps on both release and timeout. */
 static void test_long_lines_wait(void) {
   static const uint32_t timeouts[] = {
       1,     2,      1000,   4097,   29917,
@@ -208,6 +206,30 @@ static void test_long_lines_wait(void) {
       CHECK_EQ(released_wait(ms, ms / 2, &waited), XU_STATUS_OK);
       CHECK(waited >= ms / 2 * 1000 && waited < ms / 2 * 1000 + 1000);
     }
+  }
+}
+
+/* The USB service gap puts the CLK deadline inside a wait slice. */
+static void test_boot_clk_deadline(void) {
+  const uint8_t released[] = {CLK, 0};
+  const uint32_t deadline = 500000UL * XU_CLOCKS_PER_US;
+  const uint32_t service = 500 * XU_CLOCKS_PER_US;
+  for (int offset = -1; offset <= 1; ++offset) {
+    setup(FULL);
+    fake.fine_setup_ticks = 1;
+    fake.lines = CLK | DATA;
+    fake.change_lines = DATA;
+    fake.change_at = deadline + offset * (int)XU_CLOCKS_PER_US;
+    command(XU_OPS_LINES_WAIT, 0, released, sizeof released, 0, 0, 500);
+    CHECK_EQ(run_timed(2), 0);
+    fake.clock += service;
+    fake.fine += service;
+    now = engine.mark + xu_hw_fine_ticks();
+    CHECK(run_timed(510));
+    CHECK_EQ(status()[3], offset < 0 ? XU_STATUS_OK : XU_STATUS_TIMEOUT);
+    CHECK_EQ(detail() + fake.fine_setup_ticks * XU_US_PER_TICK,
+             offset < 0 ? 499999 : 500000);
+    CHECK_EQ(fake.outputs, 0);
   }
 }
 
@@ -297,7 +319,7 @@ static unsigned records_in(unsigned first, unsigned last) {
 
 static void test_sniff(void) {
   setup(FULL);
-  /* duration: 3 wraps for 10 ms; TIME 0, TIME 1, TIME 2, END */
+  /* TIME records precede the duration END record. */
   sniff(10, 4096, 1000);
   CHECK(run(10));
   CHECK_EQ(fake.in_count, 2);
@@ -419,6 +441,7 @@ void test_engine(void) {
   test_held_lines();
   test_lines_wait();
   test_long_lines_wait();
+  test_boot_clk_deadline();
   test_release_time();
   test_bus_reset();
   test_sniff();

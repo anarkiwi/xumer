@@ -114,6 +114,7 @@ typedef struct {
   unsigned event_count;
   uint8_t edge_lines;
   uint8_t fine_on;
+  uint32_t fine_setup_ticks;
   uint32_t fine;
   uint64_t clock;
   uint8_t (*sample)(uint64_t clock, uint8_t outputs, uint8_t read);

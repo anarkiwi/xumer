@@ -291,7 +291,7 @@ void xu_line_start(xu_engine_t *e) {
   }
   uint8_t dropped = (uint8_t)(e->outputs & ~keep);
   xu_engine_outputs(e, keep);
-  xu_hw_fine_begin();
+  e->mark = xu_hw_fine_begin(e->start);
   xu_iec_t idle = {0};
   e->iec = idle;
   e->trace.on = traced(e);
@@ -343,15 +343,21 @@ static void run_lines_wait(xu_engine_t *e, uint32_t now) {
       return;
     }
   }
+  uint32_t elapsed = now - e->start;
+  uint32_t left = e->limit - elapsed;
+  uint32_t clocks = left < XU_TICKS_PER_MS ? left * XU_TIMER_DIVIDER : SLICE;
   uint8_t met = 0;
   if (mask && !never) {
-    met = wait(e, mask, value, NONE, SLICE);
+    met = wait(e, mask, value, NONE, clocks);
   } else {
-    wait(e, 0, 0, NONE, SLICE);
+    wait(e, 0, 0, NONE, clocks);
   }
   e->detail = waited_us(e, now);
   if (met) {
-    done(e, now, XU_STATUS_OK);
+    /* The sample follows the poll by less than one fine clock wrap. */
+    uint32_t delta = e->iec.t_seen - (now - e->mark) * XU_TIMER_DIVIDER;
+    done(e, now,
+         delta / XU_TIMER_DIVIDER >= left ? XU_STATUS_TIMEOUT : XU_STATUS_OK);
   }
 }
 

@@ -100,8 +100,8 @@ typedef struct {
 } xu_wait_t;
 
 /* Fine time: Timer 1 at the CPU clock, from 0 at xu_hw_fine_begin. The coarse
- * clock goes on from it, and continues at the end. */
-void xu_hw_fine_begin(void);
+ * clock continues from the returned tick at fine time zero. */
+uint32_t xu_hw_fine_begin(uint32_t now);
 void xu_hw_fine_end(void);
 uint32_t xu_hw_fine_now(void);
 /* Elapsed coarse ticks since fine_begin, including full fine-time wraps. */
