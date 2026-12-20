@@ -1312,3 +1312,9 @@ Raised while implementing fast_open, fast_close and XB.
        upload_and_run and the monitor's upload use it. Each repeat is a
        command lost event. sessiondump --memory lists a session's
        memory-reads and marks the lost ones.
+     - **Build.** Commit 38b35bee00375ca1cf89b29a7608d1fb6e30632a (the
+       build id), not dirty: full.hex sha256
+       f9f2d863d8f4d74a262f6b5abd368f87b7f78d4588f381ea0b0ed660e3d28c9f,
+       minimal.hex sha256
+       e902f05706548ec1aa8de89f2bec75fe5ace11ae2dca823c75c432d84f7ed582.
+       The commit adding this note changes only the build id.
