@@ -7,7 +7,7 @@ from tests.helpers import FULL_CAPS, USB1, Wire, image_data
 from tests.test_fast import Counter, opened
 from xumer import errors, hexfile, stream
 from xumer.backend import DeviceInfo, Handle, LibusbHandle
-from xumer.constants import Caps
+from xumer.constants import Caps, EP_IN, Op
 from xumer.errors import NotSupported, ProtocolError, TransferError, XumerTimeout
 from xumer.fake import FakeBoard
 from xumer.fakefast import StreamDrive
@@ -240,3 +240,37 @@ def test_srq_stream_needs_a_model(clock):
         assert not adapter.caps & Caps.stream
         with pytest.raises(NotSupported):
             adapter.srq_stream(100, timeout=1.0)
+
+
+@pytest.mark.parametrize("limit, passed", [(6000, 0), (1000, 2), (6000, 129)])
+def test_stream_packet_loss(clock, limit, passed):
+    board = stream_board(clock, drive_stream(5000))
+    with opened(clock, board) as adapter:
+        board.lose_in_after = passed
+        with pytest.raises(errors.InDataLost) as caught:
+            adapter.srq_stream(limit, timeout=1.0)
+        assert caught.value.status.count == len(caught.value.partial) + 32
+        assert adapter.srq_stream(6000, timeout=1.0).status == "done"
+
+
+def test_queued_short_packet_includes_status():
+    ok = USB1.TRANSFER_COMPLETED
+    part = bytes(32) + bytes(16)
+    wire, got = queued([(ok, part)], [64, 64])
+    assert got == (part, None)
+    assert wire.cancelled == 2
+
+
+@pytest.mark.parametrize("read", [32, 4096])
+def test_lost_stream_packet_with_prefix(clock, read):
+    board = stream_board(clock, drive_stream(500))
+    with opened(clock, board) as adapter:
+        size = stream.in_len_for(600)
+        pending = adapter.send(Op.srq_stream, flags=1, in_len=size, timeout=1.0)
+        board.lose_in_after = 2
+        first = adapter.handle.bulk_in(EP_IN, read, adapter.left(pending))
+        remaining = size - read if len(first) == read else 0
+        with pytest.raises(errors.InDataLost) as caught:
+            adapter.receive_queued(pending, remaining, prefix=first)
+        assert caught.value.partial.startswith(first)
+        assert caught.value.status.count == len(caught.value.partial) + 32

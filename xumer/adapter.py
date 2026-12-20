@@ -456,17 +456,17 @@ class Adapter:  # pylint: disable=too-many-public-methods
             self._timed_out(pending, b"".join(chunks), err)
         return data, status, arrivals
 
-    def _in_status(self, pending, data, short):
+    def _in_status(self, pending, data, short, after=None):
         """The IN data and status of a command; InDataLost when IN bytes it sent never came.
 
         A lost IN packet can move the status block into the data, where no
         later read would find it.
         """
-        status = _trailing_status(pending, data) if short else None
+        status = _trailing_status(pending, data) if short and after is None else None
         if status is not None:
             data = data[:-STATUS_BYTES]
         if status is None:
-            status = self.receive_status(pending)
+            status = self.receive_status(pending, after)
         if status.count > len(data):
             lost = status.count - len(data)
             self.notify("in data lost", {"op": f"0x{pending.op:02x}", "bytes": lost})
@@ -475,12 +475,14 @@ class Adapter:  # pylint: disable=too-many-public-methods
             )
         return data, status
 
-    def receive_queued(self, pending, in_len, *, progress=None):
-        """IN data up to in_len in queued transfers (host stream defaults), then the status."""
+    def receive_queued(self, pending, in_len, *, progress=None, prefix=b""):
+        """Read up to in_len more bytes and validate the full stream including prefix."""
         sizes = [min(STREAM_TRANSFER, in_len - at) for at in range(0, in_len, STREAM_TRANSFER)]
         on_data = None if progress is None else progress.update
         data = b""
         try:
+            if not sizes:
+                return self._in_status(pending, prefix, len(prefix) % BANK_BYTES != 0)
             data, after = self.handle.bulk_in_queued(
                 EP_IN,
                 sizes,
@@ -489,10 +491,11 @@ class Adapter:  # pylint: disable=too-many-public-methods
                 timeout=self.left(pending),
                 on_data=on_data,
             )
-            status = self.receive_status(pending, after)
+            return self._in_status(
+                pending, prefix + data, (len(prefix) + len(data)) % BANK_BYTES != 0, after
+            )
         except XumerTimeout as err:
-            self._timed_out(pending, data, err)
-        return data, status
+            return self._timed_out(pending, prefix + data, err)
 
     def send_out(self, pending, data, *, chunk, progress=None):
         """OUT data, chunk bytes per write, then the status; a timeout aborts and raises.
