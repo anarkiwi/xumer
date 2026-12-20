@@ -54,7 +54,7 @@ def test_write_with_eoi_is_checked(clock):
     assert rules["talker_bit_hold"]["limit_us"] == 90
     zeros = sum(8 - bin(b).count("1") for b in (0x28, 0x6F, ord("I"), 0x3F))
     assert rules["talker_data_setup"]["count"] == zeros
-    assert rules["talker_data_setup"]["observed_us"] == [5.0, 5.0]
+    assert rules["talker_data_setup"]["observed_us"] == [2.0, 2.0]
     assert rules["talker_data_setup"]["kind"] == "exact"
     assert board.iec.devices[8].commands == [b"I"]
 

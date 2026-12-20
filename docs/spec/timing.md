@@ -258,7 +258,7 @@ and in CI.
 | any | SYNC release poll period | ≤ | 2 × `poll_clocks` |
 | sniff | loop period; event or overflow → next sample | =, = | `sniff_sample_max_clocks`, `sniff_after_event_max_clocks` |
 | iec | ready seen → CLK asserted; 8th bit → frame ack; EOI ack → CLK | ≤ (in clocks) | `[iec]` maxima × 16 |
-| iecsend | CLK asserted (DATA released) → DATA write; DATA write → CLK release; CLK release → CLK assertion; CLK held per bit, from the first bit's CLK assertion (the wait's act) or the previous bit's release → assertion | =, =, =, between | `talker_bit_setup_us` × 16 + 10 − `talker_data_setup_us` × 16, `talker_data_setup_us` × 16, `talker_data_valid_us` × 16; `talker_bit_setup_us` × 16 and `talker_bit_hold_max_us` × 16 |
+| iecsend | CLK asserted (DATA released) → DATA write; DATA write → CLK release; CLK release → CLK assertion; CLK held per bit, from the first bit's CLK assertion (the wait's act) or the previous bit's release → assertion | =, =, =, between | `talker_bit_setup_us` × 16, `talker_data_setup_us` × 16, `talker_data_valid_us` × 16; `talker_bit_setup_us` × 16 and `talker_bit_hold_max_us` × 16 |
 
 ### Rules
 

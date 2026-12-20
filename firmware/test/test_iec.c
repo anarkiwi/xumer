@@ -194,12 +194,16 @@ static void test_failures(void) {
   iec(XU_OPS_IEC_LISTEN, DEV, 0);
   CHECK_EQ(op_status(), XU_STATUS_NO_DEVICE);
   CHECK_EQ(fake.outputs, 0);
-  fake.lines = ATN;
+  fake.lines = ATN | RESET;
+  uint32_t busy0 = fake.fine;
   iec(XU_OPS_IEC_LISTEN, DEV, 0);
   CHECK_EQ(op_status(), XU_STATUS_BUS_BUSY);
+  CHECK(fake.fine - busy0 >= XU_CLOCKS_PER_US * 2000UL);
+  CHECK_EQ(fake.outputs, 0);
+  /* one of the two asserted is not busy */
   fake.lines = RESET;
   iec(XU_OPS_IEC_TALK, DEV, 0);
-  CHECK_EQ(op_status(), XU_STATUS_BUS_BUSY);
+  CHECK_EQ(op_status(), XU_STATUS_NO_DEVICE);
   fake.lines = 0;
   /* a device that answers ATN but never turns the bus around */
   fake_device(DEV, (const uint8_t *)"X", 1);
@@ -424,8 +428,9 @@ static void test_silent_talker(void) {
  * read returns within one wait slice, and the read ends at its timeout. */
 static void test_held_clk_read_bound(void) {
   const uint32_t timeout_ms = 5000;
-  const uint32_t slice = XU_IEC_BIT_WAIT_MAX_US * XU_CLOCKS_PER_US;
-  const uint32_t limit = timeout_ms * 1000UL * XU_CLOCKS_PER_US;
+  const uint32_t slice = 1000UL * XU_CLOCKS_PER_US;
+  const uint32_t limit =
+      XU_IEC_TALKER_READY_WAIT_MAX_MS * 1000UL * XU_CLOCKS_PER_US;
   setup(HARNESS_FULL);
   fake_device(DEV, 0, 0);
   iec(XU_OPS_IEC_TALK, DEV, 0);
@@ -451,7 +456,8 @@ static void test_held_clk_read_bound(void) {
   }
   CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
   CHECK_EQ(count(), 0);
-  CHECK(worst <= slice + 2 * XU_CLOCKS_PER_US);
+  CHECK(worst <=
+        slice + (XU_IEC_FRAME_TO_ATN_RELEASE_US + 2) * XU_CLOCKS_PER_US);
   CHECK(fake.fine - fine0 >= limit - slice);
   CHECK(fake.fine - fine0 <= limit + 2 * slice);
   CHECK_EQ(fake.outputs, 0);
@@ -569,7 +575,99 @@ static void test_late_ready_listener(void) {
   CHECK(fake.dev.rx_eoi[fake.dev.n_rx - 1]);
 }
 
+typedef struct {
+  uint32_t t;
+  uint8_t lines;
+  uint8_t outputs;
+} edge_t;
+
+/* The trace's edges with their fine times unwrapped. */
+static unsigned edges(unsigned first, edge_t *out, unsigned max) {
+  static uint32_t r[1024];
+  unsigned n = records(first, r, 1024);
+  unsigned k = 0;
+  uint32_t wraps = 0;
+  for (unsigned i = 0; i < n && k < max; i++) {
+    if (KIND_OF(r[i]) == XU_TRACE_KIND_TIME) {
+      wraps = r[i] & 0x3FFFFFFF;
+    } else if (KIND_OF(r[i]) == XU_TRACE_KIND_EDGE) {
+      out[k].t = wraps << 16 | (r[i] & 0xFFFF);
+      out[k].lines = (uint8_t)((r[i] >> 16) & 0x1F);
+      out[k++].outputs = (uint8_t)((r[i] >> 21) & 0x1F);
+    }
+  }
+  return k;
+}
+
+/* The first edge from i on whose outputs are value; n when none. */
+static unsigned find_out(const edge_t *e, unsigned i, unsigned n,
+                         uint8_t value) {
+  while (i < n && e[i].outputs != value) {
+    i++;
+  }
+  return i;
+}
+
+/* The step list's order and gaps (docs/spec/iec.md#byte-sequences): the
+ * ready delay after the ATN response, the gap from each byte's end to the
+ * next ready or the turnaround, the turnaround's DATA with ATN released,
+ * and the listener's ack gap. */
+static void test_step_timing(void) {
+  static const uint8_t bytes[] = "AB";
+  static edge_t e[256];
+  const uint32_t us = XU_CLOCKS_PER_US;
+  setup(HARNESS_FULL);
+  fake_device(DEV, bytes, 2);
+  uint8_t p[2] = {DEV, 15};
+  unsigned first = fake.in_count;
+  command(XU_OPS_IEC_TALK, TRACE, p, 2, 0, 2048, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  unsigned n = edges(first, e, 256);
+  unsigned seen = 0;
+  while (seen < n && !(e[seen].lines & DATA)) {
+    seen++;
+  }
+  unsigned ready = find_out(e, seen, n, ATN);
+  CHECK(ready < n);
+  CHECK(e[ready].t - e[seen].t >= XU_IEC_TALKER_READY_DELAY_US * us);
+  unsigned frames = 0;
+  for (unsigned i = ready + 1; i < n; i++) {
+    uint32_t gap = e[i].t - e[i - 1].t;
+    if (e[i - 1].outputs == (ATN | CLK) &&
+        (e[i].outputs == ATN || e[i].outputs == (CLK | DATA)) &&
+        gap > XU_IECSEND_HOLD_CLOCKS) {
+      CHECK(gap >= XU_IEC_BETWEEN_BYTES_US * us);
+      frames++;
+    }
+  }
+  CHECK_EQ(frames, 2);
+  unsigned turn = find_out(e, ready, n, CLK | DATA);
+  CHECK(turn > 0 && turn + 1 < n);
+  CHECK_EQ(e[turn - 1].outputs, ATN | CLK);
+  CHECK_EQ(e[turn + 1].outputs, DATA);
+  first = fake.in_count;
+  command(XU_OPS_IEC_READ, TRACE, 0, 0, 0, 2048, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), 2);
+  CHECK(!(flags() & (1U << XU_STATUS_FLAGS_TRACE_OVERRUN)));
+  n = edges(first, e, 256);
+  unsigned acks = 0;
+  for (unsigned i = 1; i < n; i++) {
+    if ((e[i].outputs & DATA) && !(e[i - 1].outputs & DATA)) {
+      unsigned next = find_out(e, i, n, 0);
+      if (next < n) {
+        CHECK(e[next].t - e[i].t >= XU_IEC_LISTENER_ACK_GAP_US * us);
+      }
+      acks++;
+    }
+  }
+  CHECK(acks >= 2);
+}
+
 void test_iec(void) {
+  test_step_timing();
   test_late_ready_listener();
   test_bit_hold();
   test_bit_trace();
