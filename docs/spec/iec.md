@@ -25,6 +25,9 @@ every line reads asserted ([hardware](hardware.md#no-pull-ups-on-the-board)). Th
 sooner than `budgets.rise_clocks` (1 µs) after its own release
 ([timing](timing.md#budgets)).
 
+See [drive interfaces](drive-interface.md) for acknowledgement gates,
+reset conditioning and the limits of the loopback measurements.
+
 The firmware never asserts ATN together with a timed transport, never
 asserts RESET except in bus_reset, raw ops and the self-test, and releases
 every output at the end of every command, error, abort, timeout and
