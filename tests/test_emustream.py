@@ -8,8 +8,9 @@ from vagrant_moses.images import d64, d81
 
 from tests.test_emubus import ROM_SETS
 from xumer import capture, stream
-from xumer.constants import ALL_LINES
+from xumer.constants import ALL_LINES, BANK_BYTES
 from xumer.drivecode import DriveCode
+from xumer.emubanks import Drain
 from xumer.emubus import EmuBus, MODELS
 from xumer.emustream import StreamSession
 from xumer.monitor import MonitorError
@@ -51,12 +52,12 @@ def start_session(boot, code, stop, stop_clock=False):
     return session
 
 
-def run_stream(session):
+def run_stream(session, *, run=None):
     monitor = session.monitor
     if monitor.model == "1571":
-        done = monitor.stream_1571(1, TRACK)
+        done = monitor.stream_1571(1, TRACK, run=run)
     else:
-        done = monitor.stream_1581(10)
+        done = monitor.stream_1581(10, run=run)
     session.close()
     return done
 
@@ -97,3 +98,26 @@ def test_legacy_stop(boot, stop_clock):
         run_stream(session)
     assert session.hold_us is not None
     assert bus.drives[10].drive_lines["data"] == (not stop_clock)
+
+
+@pytest.mark.skipif(not os.getenv("XUMER_DRIVE_CODE"), reason="set XUMER_DRIVE_CODE")
+def test_partial_drain(boot):
+    session = start_session(boot, os.environ["XUMER_DRIVE_CODE"], False)
+    session.drain = Drain(pause_after=1)
+    done = run_stream(session)
+    assert done.error == "overrun"
+    assert done.result.payload_count == stream.PAYLOAD + BANK_BYTES
+    ep = session.endpoint
+    assert len(ep.acks) == len(done.result.raw) // BANK_BYTES
+    assert ep.acks[0] < ep.commits[2] < ep.overrun < ep.acks[1]
+    assert ep.commits[3] == ep.acks[1]
+    assert done.response[0] == 0x48
+
+
+@pytest.mark.skipif(not os.getenv("XUMER_DRIVE_CODE"), reason="set XUMER_DRIVE_CODE")
+def test_capacity_precedes_overrun(boot):
+    session = start_session(boot, os.environ["XUMER_DRIVE_CODE"], True)
+    done = run_stream(session, run=lambda entry: session.monitor.stream(entry, stream.PAYLOAD))
+    assert done.error == "truncated"
+    assert done.result.payload_count == stream.PAYLOAD
+    assert session.endpoint.overrun is None
