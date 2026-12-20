@@ -5,6 +5,7 @@ import collections
 import dataclasses
 import time
 
+from xumer.constants import BANK_BYTES
 from xumer.errors import (
     AccessDenied,
     Busy,
@@ -218,6 +219,9 @@ class LibusbHandle(Handle):
                 if on_data is not None:
                     on_data(len(part))
                 ended = len(part) < size
+                # A short packet within a stream bank can already contain the status.
+                if ended and size % BANK_BYTES == 0 and len(part) % BANK_BYTES:
+                    return b"".join(parts), None
                 if not ended:
                     submit()
             return b"".join(parts), None

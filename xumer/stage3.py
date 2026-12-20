@@ -297,11 +297,9 @@ class Stage3(Stage2):
         pending = adapter.send(Op.srq_stream, flags=1, in_len=in_len, timeout=2.0)
         first = adapter.handle.bulk_in(EP_IN, FIRST_READ, adapter.left(pending))
         self.clock.sleep(STOP_PAUSE_S)
-        if len(first) < FIRST_READ:
-            rest, status = b"", adapter.receive_status(pending)
-        else:
-            rest, status = adapter.receive_queued(pending, in_len - len(first))
-        result = stream.parse(first + rest)
+        remaining = in_len - len(first) if len(first) == FIRST_READ else 0
+        data, status = adapter.receive_queued(pending, remaining, prefix=first)
+        result = stream.parse(data)
         return StreamRun(result, f"status {status.name}", tuple(monitor.response()))
 
     def stream_stop(self):
