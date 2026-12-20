@@ -276,6 +276,8 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         self.on_execute = None
         self.track = self.model.header[0]
         self.commands = []
+        self.strings = 0
+        self.lost = set()
         self.reads = 0
         self.status = (73, self.model.power_on, 0, 0)
         self.reply = None
@@ -321,7 +323,7 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         channel["name"] += data
 
     def unlisten(self, sa):
-        """UNLISTEN: an open completes, or a command-channel string runs."""
+        """UNLISTEN: an open completes, or a command string runs unless its number is lost."""
         channel = self.channels.get(sa)
         if channel is None:
             return
@@ -330,7 +332,9 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         if sa == 15:
             self.channels.pop(sa, None)
             if name:
-                self.command(name)
+                self.strings += 1
+                if self.strings not in self.lost:
+                    self.command(name)
             return
         if channel.pop("open", False):
             self._open(sa, name)

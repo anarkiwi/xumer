@@ -1276,3 +1276,39 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        acf948c3cbfae0c78aeaf343e62c97f6f95af8cc397019d24e4096230d298f36.
        The commit adding this note changes only the build id.
+140. **Stage 3 on ed59299: lost command-channel strings on the 1541.**
+     - **The ROM digest in 3.0c.** Of the 128 memory-reads of the 1541's
+       ROM, 12 were answered with the status 00, OK,00,00 and a CR
+       (13 bytes) instead of the bytes asked for. read_memory kept the
+       first count bytes of whatever came: one status byte for a count
+       of 1, and all 13 bytes for a count of 255, after which the next
+       chunk started 13 bytes on. Two later replies were the bytes of the
+       command lost before them (0xEDFF and 0xF900): the drive ran a lost
+       memory-read after the talk that should have read it. Every lost
+       read is one whose UNLISTEN ended with DATA still held; 52 others
+       like it were fine, and none of the 64 that ended with DATA
+       released was lost. The host's timing is the same in both groups,
+       and stage 2.2 of runs before had no lost reads. The 1571 and 1581
+       lost none.
+     - **The XB timeout in 3.1.** The record has the xb_write: the monitor
+       went in as 19 memory-writes at 0x0500 (585 bytes, sha256
+       251e4a7003390b660bc7c0c5936de7ef019d2a1a71e264a35ff1d1ffe013a3fd),
+       memory-execute at 0x0500, CLK asserted alone, fast_open ok with
+       the bus idle, then xb_write of the 5-byte command with go asserted
+       and no SYNC in 2000 ms: timeout, retracted, count 0, lines
+       released. The adapter followed transports.md; no burst began, so
+       the schedule never ran. Seven of the memory-writes ended their
+       UNLISTEN with DATA held, and nothing read the monitor back, so a
+       memory-write lost the same way is the likely cause. The record
+       cannot show it.
+     - **Emulation.** The 1541 on the JiffyDOS image in vagrant-moses
+       (EmuBus) answered every memory-read of the ROM, with ATN gaps from
+       1000 µs down to 50 µs, alone and with the 1571 and 1581 on the bus.
+       The drive's side of a lost string is not reproduced.
+     - **Host change.** read_memory sends a memory-read again while its
+       reply is not count bytes and a CR, and never sends a count of 12,
+       so the shortest status cannot pass as a reply. write_verified
+       reads the range back and writes a chunk that differs again;
+       upload_and_run and the monitor's upload use it. Each repeat is a
+       command lost event. sessiondump --memory lists a session's
+       memory-reads and marks the lost ones.

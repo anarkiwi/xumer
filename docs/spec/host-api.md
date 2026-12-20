@@ -123,6 +123,7 @@ class Dos:
                     progress=None, timeout=None) -> bytes: ...
     def write_memory(self, dev: int, addr: int, data: bytes, *, allow_io: bool = False,
                      allow_disk_write: bool = False, confirm: bool = False, timeout=None) -> None: ...
+    def write_verified(self, dev: int, addr: int, data: bytes, *, timeout=None) -> None: ...
     def execute(self, dev: int, addr: int, *, timeout=None) -> None: ...
     def upload_and_run(self, dev: int, addr: int, code: bytes, *, entry: int | None = None,
                        timeout=None) -> None: ...
@@ -150,7 +151,8 @@ class Dos:
 - `read_d64`: 1541 and 1571 single-sided images, 35 tracks / 683 sectors.
   Per-sector DOS status gives the error-info table. A 1581 raises
   `NotSupported`.
-- `read_memory` and `write_memory` never send a count byte of 13 (0x0D): DOS ends a command string at a carriage return, so `M-R lo hi 13` is read as `M-R lo hi` with the count defaulting to 1. A 13-byte chunk is split (12 + 1).
+- `read_memory` and `write_memory` never send a count byte of 13 (0x0D): DOS ends a command string at a carriage return, so `M-R lo hi 13` is read as `M-R lo hi` with the count defaulting to 1. Nor a count of 12, whose reply (12 bytes and a CR) is as long as the status `00, OK,00,00`. A chunk of 12 or 13 bytes is split (11 + the rest).
+- A drive can lose a command-channel string: it answers the next talk with its status, and a lost memory-write leaves memory as it was. `read_memory` sends a memory-read again while its reply is not the count's bytes and a CR, up to 3 times in all, then raises `TransferError` with the last reply. `write_verified` writes, reads the range back and writes each chunk that differs again, up to 3 writes of a chunk in all, then raises `TransferError`. Each repeat is a `command lost` event (device, command, and the reply's length or the bytes that differ).
 - `read_memory`: memory-read in chunks, none of which crosses a 256-byte
   page boundary: a DOS memory-read advances only the low byte of its
   address, so a chunk that crosses a page reads the start of the same page
@@ -187,7 +189,7 @@ class Dos:
   queue (conservatively 0x0000–0x00FF on every model) need
   `allow_disk_write=True, confirm=True`. Refused I/O reads and writes
   raise `SafetyRefused`.
-- `execute`: memory-execute at addr. `upload_and_run`: write_memory of
+- `execute`: memory-execute at addr. `upload_and_run`: write_verified of
   `code` at `addr`, then execute at `entry` (default `addr`). Uploaded code
   is the caller's responsibility. These two do not inspect it.
 

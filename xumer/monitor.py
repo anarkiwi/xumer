@@ -80,7 +80,7 @@ class Monitor:
             sense = dos.read_memory(self.dev, CLOCK_SENSE_1571, 1, allow_io=True)[0]
             self.dos_mhz = self.mhz = 2 if sense & CLOCK_BIT else 1
         for address, data in program.parts():
-            dos.write_memory(self.dev, address, data)
+            dos.write_verified(self.dev, address, data)
         dos.execute(self.dev, program.entry)
         try:
             self.adapter.wait_lines(Lines.CLK, Lines.CLK, timeout=READY_S)

@@ -77,8 +77,8 @@ drive/proto_srq.inc.
    memory-read before uploading: bit 5 set means DOS runs it at 2 MHz. The
    monitor starts at that clock. Every XB and SRQ op of the session uses
    `clk2` to match, until a clock switch changes it.
-3. **Upload** the monitor at 0x0500 with `write_memory` (DOS memory-write
-   commands). nybulah uploads through its adapter library, so it fixes no
+3. **Upload** the monitor at 0x0500 with `write_verified` (DOS memory-write
+   commands, read back with memory-reads). nybulah uploads through its adapter library, so it fixes no
    chunk size. The monitor reads none of its own bytes until it runs, so
    any chunk size DOS accepts works. The whole image must be in place
    before step 4.

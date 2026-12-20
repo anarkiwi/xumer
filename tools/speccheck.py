@@ -43,6 +43,7 @@ NOT_CONSTANTS = frozenset(
         "upload_and_run",
         "write_memory",
         "write_protected",
+        "write_verified",
     }
 )
 FILE_SUFFIXES = (".py", ".s", ".inc", ".c", ".h", ".md", ".toml")

@@ -249,6 +249,20 @@ def test_monitor_retries_a_bad_check(clock, setup):
     assert hub.session is None
 
 
+def test_monitor_upload_writes_a_lost_chunk_again(clock, setup):
+    board, hub, _, _ = setup
+    drive = board.iec.devices[10]
+    drive.lost = {2}
+    with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
+        lost = []
+        adapter.on_event = lambda kind, values: lost.append(values) if kind == "command lost" else 0
+        monitor = Monitor(adapter, hub.code, 10, "1541")
+        monitor.start()
+        assert monitor.read(0xC000, 4) == drive.memory[0xC000:0xC004].tobytes()
+        monitor.stop()
+    assert [values["command"][:3] for values in lost] == ["M-W"]
+
+
 def test_cli_stage3(clock, setup, tmp_path, capsys):
     board, _, hex_path, code_dir = setup
     del board

@@ -418,7 +418,7 @@ def test_memory_chunks_stay_within_a_page(clock, board):
     assert (b"M-W", 0x05F0, 16) in spans and (b"M-W", 0x0600, 32) in spans
 
 
-def test_memory_chunks_never_count_13(clock, board):
+def test_memory_chunks_never_count_12_or_13(clock, board):
     drive = board.iec.devices[10]
     drive.command(b"M-R\x00\xc0\x0d")
     assert drive.reply == drive.memory[0xC000:0xC001].tobytes() + b"\r"
@@ -426,16 +426,19 @@ def test_memory_chunks_never_count_13(clock, board):
         dos = adapter.dos
         dos.models[10] = "1541"
         assert dos.read_memory(10, 0xC000, 13) == drive.memory[0xC000:0xC00D].tobytes()
+        assert dos.read_memory(10, 0xC0F4, 12) == drive.memory[0xC0F4:0xC100].tobytes()
         dos.write_memory(10, 0x0500, bytes(range(1, 14)))
         assert drive.memory[0x0500:0x050D].tobytes() == bytes(range(1, 14))
     spans = [
         (c[:3], c[3] | c[4] << 8, c[5]) for c in drive.commands[1:] if c[:3] in (b"M-R", b"M-W")
     ]
     assert spans == [
-        (b"M-R", 0xC000, 12),
-        (b"M-R", 0xC00C, 1),
-        (b"M-W", 0x0500, 12),
-        (b"M-W", 0x050C, 1),
+        (b"M-R", 0xC000, 11),
+        (b"M-R", 0xC00B, 2),
+        (b"M-R", 0xC0F4, 11),
+        (b"M-R", 0xC0FF, 1),
+        (b"M-W", 0x0500, 11),
+        (b"M-W", 0x050B, 2),
     ]
 
 
@@ -564,3 +567,61 @@ def test_memory_read_retries_after_its_read_cleared_a_talker(clock, board):
     assert got == board.iec.devices[8].memory[0xFF00:0xFF01].tobytes()
     assert calls[0] == "untalk" and "reset" not in calls
     assert adapter.dos.talkers_cleared == 1
+
+
+def lost_events(adapter):
+    """The values of each "command lost" event the adapter reports."""
+    events = []
+    adapter.on_event = lambda kind, values: events.append(values) if kind == "command lost" else 0
+    return events
+
+
+@pytest.mark.parametrize("addr, count", [(0xC0FF, 1), (0xC000, 255)])
+def test_a_lost_memory_read_is_sent_again(clock, board, addr, count):
+    drive = board.iec.devices[10]
+    drive.lost = {1}
+    drive.set_status(0)
+    with opened(clock, board) as adapter:
+        events = lost_events(adapter)
+        adapter.dos.models[10] = "1541"
+        got = adapter.dos.read_memory(10, addr, count)
+    assert got == drive.memory[addr : addr + count].tobytes()
+    assert [c[:3] for c in drive.commands] == [b"M-R"]
+    assert events == [{"device": 10, "command": f"M-R 0x{addr:04x}+{count}", "reply_bytes": 13}]
+
+
+def test_a_memory_read_lost_every_time_raises(clock, board):
+    drive = board.iec.devices[10]
+    drive.lost = set(range(1, doslib.MEMORY_TRIES + 1))
+    drive.set_status(0)
+    with opened(clock, board) as adapter:
+        adapter.dos.models[10] = "1541"
+        with pytest.raises(TransferError, match="13 bytes") as err:
+            adapter.dos.read_memory(10, 0xC000, 4)
+    assert err.value.partial == b"00, OK,00,00\r"
+    assert not drive.commands
+
+
+def test_a_lost_memory_write_is_written_again(clock, board):
+    drive = board.iec.devices[10]
+    code = bytes(range(1, 101))
+    drive.lost = {2}
+    with opened(clock, board) as adapter:
+        events = lost_events(adapter)
+        adapter.dos.models[10] = "1541"
+        adapter.dos.upload_and_run(10, 0x0500, code)
+    assert drive.memory[0x0500:0x0564].tobytes() == code
+    assert drive.executed == [0x0500]
+    writes = [(c[3] | c[4] << 8, c[5]) for c in drive.commands if c[:3] == b"M-W"]
+    assert writes == [(0x0500, 32), (0x0540, 32), (0x0560, 4), (0x0520, 32)]
+    assert events == [{"device": 10, "command": "M-W 0x0520+32", "differs": 32}]
+
+
+def test_a_memory_write_lost_every_time_raises(clock, board):
+    drive = board.iec.devices[10]
+    drive.lost = set(range(1, 2 * doslib.MEMORY_TRIES, 2))
+    with opened(clock, board) as adapter:
+        adapter.dos.models[10] = "1541"
+        with pytest.raises(TransferError, match="M-W 0x0500"):
+            adapter.dos.write_verified(10, 0x0500, b"\x01\x02")
+    assert not drive.executed
