@@ -168,7 +168,7 @@ def test_bus_reset(full, clock):
     assert text.strip() == "bus reset: boot started None s, done None s, 1 attempt(s), lines none"
     full.iec.held = Lines.CLK
     code, text = run(["reset", "--settle", "0.5"], backend, clock)
-    assert code == 1 and "boot did not start in 3 attempts, CLK held" in text
+    assert code == 1 and "boot did not start in 10 attempts, CLK held" in text
     full.iec.held = Lines(0)
     code, text = run(["reset", "--reboot"], backend, clock)
     assert code == 2 and "--reboot needs --adapter" in text
