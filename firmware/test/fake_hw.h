@@ -116,6 +116,7 @@ typedef struct {
   uint8_t fine_on;
   uint32_t fine;
   uint64_t clock;
+  uint8_t (*sample)(uint64_t clock, uint8_t outputs, uint8_t read);
   uint64_t fine_start;
   uint64_t change_at;
   uint8_t change_lines;

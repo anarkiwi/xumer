@@ -8,3 +8,4 @@ firmware/build/
 *.egg-info/
 build/
 .fixturecache/
+.hypothesis/

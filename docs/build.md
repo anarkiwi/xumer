@@ -84,7 +84,7 @@ hex's identify block, and pytest with xdist and coverage.
 Locally, with `pip install -r requirements-dev.txt` and `pip install -e .`:
 
 ```sh
-pytest                       # host package and tools, against xumer.fake
+pytest                       # host tests including the native engine (gcc + make)
 make -C firmware test        # portable firmware modules, gcc + gcovr
 ```
 
@@ -182,6 +182,26 @@ sequence without a new boot. Snapshots stay in memory and are specific to
 one bus. The double-clock test switches the VIA after the ROM enters the
 receiver. It checks the JiffyDOS instruction path at the maximum specified
 hold and at a deliberately extended hold.
+
+### Portable firmware and USB recovery
+
+Run `FIXTURECACHE_OFFLINE=1 pytest -o addopts= -v tests/test_portable.py`
+after populating the cache. The tests build `firmware/build/host/engine.so`
+with make and GCC. Each virtual board has an isolated engine loaded through
+ctypes. Host packets pass through the C command decoder and engine. The
+firmware test backend samples a shared emulated bus at microsecond intervals
+during waits and applies timed output changes on the CPU clock.
+
+The missing-unit test checks recovery before reading across a page boundary
+on every peer. A listener that drops DATA before the secondary address yields
+`no_device`. A missing frame acknowledgement yields `frame`. Hypothesis
+checks held lines across command sequences on a board without drives.
+
+USB enumeration uses the fake backend. The host services the engine on OUT
+packets and while waiting for IN data. A poll costs one timer tick plus
+firmware fine time. Full OUT banks report backpressure immediately. This
+model excludes AVR instruction timing, electrical rise times, USB retries
+and the assembly fast transports.
 
 ### Mixed-drive capture tests
 

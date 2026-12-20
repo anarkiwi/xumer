@@ -7,3 +7,5 @@ artifacts
 .coverage
 firmware/build
 .fixturecache
+.hypothesis/
+/build
