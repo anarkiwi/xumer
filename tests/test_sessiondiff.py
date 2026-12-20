@@ -43,7 +43,7 @@ def stop(reset=False, lost=0):
 
 def test_recovery_before_reset(capsys):
     sessiondiff.compare(
-        stop(), ["stop1581"], lambda _: ("overrun", 0x48, [(8, 0), (9, 0), (10, 0)])
+        stop(), ["stop1581"], lambda _: ("overrun", 0x48, stream.PAYLOAD, [(8, 0), (9, 0), (10, 0)])
     )
     assert "stop1581 matched" in capsys.readouterr().out
 

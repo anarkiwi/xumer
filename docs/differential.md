@@ -27,8 +27,9 @@ the stream monitor with synthetic write-protected media.
 The optional integration tests use `streams.jsonl` for both GCR cases,
 `recovery.jsonl` for `ids10 stop1571`, and `stop81.jsonl` for `stop1581`.
 The recorded stop cases request five revolutions and 32 IDs respectively.
-The emulator stops draining after the first payload. Prefix lengths,
+The emulator pauses after 4096 bytes on the 1571 and 64 bytes on the 1581.
+Payload lengths at overrun must agree. Absolute timing,
 rotational phase, KEEP counts, sector contents, USB timing and electrical
 behavior are outside this comparison. A match covers the selected streams
 and recovery exchanges only. Other session commands can be inspected with
-[sessiondump](../tools/sessiondump.py).
+`python -m tools.sessiondump SESSION.jsonl`.

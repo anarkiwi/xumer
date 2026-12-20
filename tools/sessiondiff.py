@@ -10,12 +10,13 @@ from vagrant_moses.images import d64, d81
 
 from tools.sessiondump import transfers
 from xumer import capture, dos, stream
-from xumer.constants import Lines, Op, Status
+from xumer.constants import BANK_BYTES, Lines, Op, Status
 from xumer.drivecode import DriveCode
+from xumer.emubanks import Drain
 from xumer.emubus import MODELS, BusError, EmuBus
 from xumer.emustream import StreamSession
 from xumer.errors import ProtocolError, XumerError
-from xumer.stage3 import STOP_REVOLUTIONS, STREAM_TRACK
+from xumer.stage3 import FIRST_READ, STOP_REVOLUTIONS, STREAM_TRACK
 
 # Unit, revolutions or Read Address count, stop draining.
 CASES = {
@@ -71,7 +72,7 @@ def signature(result, response, peers, case):
             raise ProtocolError(f"bad stop: {result.status}, response {response:#x}")
         if peers.keys() != MODELS.keys() or any(peers.values()):
             raise ProtocolError(f"peer recovery: {peers}")
-        return result.status, response, sorted(peers.items())
+        return result.status, response, result.payload_count, sorted(peers.items())
     if result.status != "done" or result.drive_end != "done" or response != 0x40:
         raise ProtocolError(f"bad end: {result.status}/{result.drive_end}, response {response:#x}")
     if unit == 8:
@@ -101,7 +102,9 @@ def simulate(roms, code, case):
         drive.wd.cylinder = 39
     for dev in bus.drives:
         bus.talk(dev)
-    session = StreamSession(bus, code, unit, drain=not stop)
+    pause = FIRST_READ if unit == 8 else stream.UNIT
+    drain = Drain(pause_after=pause // BANK_BYTES if stop else None)
+    session = StreamSession(bus, code, unit, drain=drain)
     session.start()
     monitor = session.monitor
     run = monitor.stream_1571(count, STREAM_TRACK) if unit == 8 else monitor.stream_1581(count)
