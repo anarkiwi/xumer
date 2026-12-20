@@ -999,3 +999,45 @@ Raised while implementing fast_open, fast_close and XB.
        the trace on. If it stops, the cause is the address, and smaller
        counts at $F900 narrow it down. If it does not, the cause is the
        history.
+133. **The sent byte as one timed section, and talker recovery.**
+     Implements `talker_bit_hold_max_us` and
+     [JiffyDOS detection](iec.md#jiffydos-detection).
+     - **Section.** `xu_iec_send_byte` (timed.S) is the wait loop for
+       DATA released, whose act is the first bit's CLK assertion with its
+       DATA, then the eight bits, the data bits taken from the byte with
+       `sbrs`. Every byte the adapter sends, under ATN or not, goes
+       through it. The C code writes the byte's EDGE records after it
+       from the schedule in timed.h.
+     - **Cycle checker.** DATA write to CLK release 1120 clocks, CLK
+       release to assertion 960, assertion to the next DATA write 10. CLK
+       held per bit, minimum and maximum: 1130 and 1130 clocks (70.625 µs
+       on every bit, the first from the act write), against 1120 to 1440
+       (70 to 90 µs). Wait and byte together take at most 29086 clocks,
+       under half a wrap of fine time. 15 timed sections, 0 failures.
+     - **Build.** Commit 9b143d09e8771a7d0b08c735130a628e1ea9b250 (the
+       build id), not dirty: full.hex sha256
+       0d97bca0f402ef438b3774687db0045ee3088f110dd3042898c193223f65e2fd,
+       minimal.hex sha256
+       aabb2dfd62c7e51369179b4d53eb0152c8613951138500578865ce8c7ad7d511.
+       The commit adding this note changes only the build id.
+     - **Host.** A memory-read or a channel read that fails with CLK held
+       sends ATN and UNTALK, waits `TALKER_RELEASE_S` for CLK and DATA
+       released, and resets by state only if one stays held. Stage 2
+       recovery tries ATN and UNTALK first when CLK is held. The active
+       trace analysis checks `talker_bit_hold`.
+     - **Tests.** Firmware unit tests: 1860 checks, 0 failures, 98 % line
+       coverage. A fake_hw listener times CLK held on every bit of every
+       byte it receives, under ATN or not. pytest: 371 passed, 97.55 %
+       coverage.
+     - **Read as ambiguous.** (1) The first bit's CLK assertion is also the
+       talker's answer to the listener's ready, so the section starts with
+       that wait, bounded at 0x3000 clocks per call. For an EOI byte the
+       ready wait stays in C, and the section waits for DATA released
+       after the EOI acknowledgement, called again until
+       `bit_wait_max_us`. (2) The first bit has no DATA set-up of its own.
+       Its DATA goes out with its CLK assertion, so its set-up is the hold.
+       (3) "A line stays held" is read as CLK or DATA after a failed read,
+       and as CLK, DATA or ATN in stage recovery, as before. (4) Sent bytes'
+       EDGE times come from the schedule, so `talker_bit_hold` in an
+       active trace checks the schedule, not the bus. A sniff trace or a
+       scope measures the bus.
