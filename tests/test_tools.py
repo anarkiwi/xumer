@@ -217,6 +217,45 @@ def test_portcheck_main(tmp_path, capsys):
     assert portcheck.main(["x.elf", "--objdump", objdump, "--nm", nm, "--full"]) == 0
     assert portcheck.main(["x.elf", "--objdump", objdump, "--nm", nm]) == 1
     assert "the minimal image touches no IEC pin" in capsys.readouterr().err
+    tool_script(tmp_path / "objdump", ueintx_listing(0x7E))
+    assert portcheck.main(["x.elf", "--objdump", objdump, "--nm", nm, "--full"]) == 1
+    assert "sets KILLBK" in capsys.readouterr().err
+
+
+def ueintx_listing(value):
+    """A timed burst's bank hand-over as objdump prints it, its value loaded with ldi."""
+    return f"""
+    4cbc:\tae e7       \tldi\tr26, 0x{value:02X}\t; {value}
+    4cbe:\t0c 2e       \tmov\tr0, r12
+    4cc0:\t8a 95       \tdec\tr24
+    4cc2:\t8a 2e       \tmov\tr8, r26
+    4cc4:\tac 30       \tcpi\tr26, 0x0C\t; 12
+    4d5c:\t80 92 e8 00 \tsts\t0x00E8, r8\t; 0x8000e8
+    4d60:\t80 91 e8 00 \tlds\tr24, 0x00E8\t; 0x8000e8
+    4d64:\t8e 77       \tandi\tr24, 0x7E\t; 126
+    4d66:\t80 93 e8 00 \tsts\t0x00E8, r24\t; 0x8000e8
+    4d6a:\t80 93 e9 00 \tsts\t0x00E9, r24\t; 0x8000e9
+"""
+
+
+UNKNOWN = [(0x14, "UEINTX store of r24, value unknown")]
+
+
+@pytest.mark.parametrize(
+    "listing, kills",
+    [
+        (ueintx_listing(0x7A), []),
+        (ueintx_listing(0x7E), [(0x4D5C, "UEINTX store of 0x7E sets KILLBK")]),
+        (
+            "    10:\t80 91 2a 00 \tlds\tr24, 0x002A\n    14:\t80 93 e8 00 \tsts\t0x00E8, r24\n",
+            UNKNOWN,
+        ),
+        ("    10:\t83 95       \tinc\tr24\n    14:\t80 93 e8 00 \tsts\t0x00E8, r24\n", UNKNOWN),
+        ("    14:\t80 93 e8 00 \tsts\t0x00E8, r24\n", UNKNOWN),
+    ],
+)
+def test_portcheck_ueintx_stores(listing, kills):
+    assert portcheck.ueintx_kills(listing) == kills
 
 
 IECWAIT = (DATA / "timed_iecwait.dis").read_text()

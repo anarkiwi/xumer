@@ -4,12 +4,14 @@
  * the linked ELF. */
 #include <avr/io.h>
 
+#include "in_bank.h"
+
 #include "fast.h"
 
 #define IO(reg) _SFR_IO_ADDR(reg)
 #define MEM(reg) _SFR_MEM_ADDR(reg)
 
-#define UEINTX_SEND 0x7E
+#define UEINTX_SEND XU_UEINTX_SEND
 #define POLL XU_BUDGETS_POLL_CLOCKS
 #define BANK XU_USB_BANK_BYTES
 #define CLK_IN XU_PINS_CLK_IN_BIT

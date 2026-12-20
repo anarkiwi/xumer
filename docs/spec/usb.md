@@ -111,6 +111,16 @@ sniff the xumer host sends no control request, and other programs that
 send requests to the device (for example reading its string descriptors)
 should not run.
 
+### IN banks
+
+A timed section that fills IN banks hands each one to USB with a single
+UEINTX write: FIFOCON and TXINI written 0, and every other flag written 1,
+which leaves it as it is, except bit 2. On an IN endpoint bit 2 is KILLBK
+(datasheet §21.18.15), and writing it 1 kills the last loaded bank, so the
+write has it 0. Code that clears flags by reading UEINTX, clearing bits and
+writing it back leaves bit 2 as read. tools/portcheck.py checks every
+UEINTX store in the linked ELF.
+
 ## Bulk framing
 
 One command at a time. The host sends a command, then the OUT data (if any),
