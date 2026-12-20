@@ -58,7 +58,7 @@ def decode_1571(result):
     """Decode the GCR sectors of a 1571 stream's StreamResult."""
     data = result.data
     sectors, headers, unparsed, header = {}, 0, [], None
-    for start, stop in _sync_spans(result):
+    for index, (start, stop) in enumerate(_sync_spans(result)):
         segment = data[start : stop if stop >= 0 else len(data)]
         block, valid = gcr.decode(segment[: sector.HEADER_GCR_BYTES])
         if block.size and block[0] == sector.HEADER_ID:
@@ -70,13 +70,15 @@ def decode_1571(result):
                 headers += 1
                 header = (int(block[3]), int(block[2]))
                 continue
-        if header is not None and len(segment) >= sector.DATA_GCR_BYTES:
+        if (index == 0 or header is not None) and len(segment) >= sector.DATA_GCR_BYTES:
             block, valid = gcr.decode(segment[: sector.DATA_GCR_BYTES])
             if (
                 valid[: sector.DATA_CHECKED_BYTES].all()
                 and block[0] == sector.DATA_ID
                 and not np.bitwise_xor.reduce(block[1 : sector.DATA_CHECKED_BYTES])
             ):
+                if header is None:
+                    continue
                 sectors.setdefault(header, block[1 : 1 + sector.SECTOR_DATA].tobytes())
                 header = None
                 continue
