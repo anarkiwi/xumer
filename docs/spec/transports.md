@@ -387,6 +387,20 @@ with overrun within two bank times (at most 55 payload bytes, 1.1 ms at
 one byte per 20 µs) and stops the drive. The stream does
 not service control requests while it runs, so abort waits for that end.
 
+**Shared-bus recovery.** Keep CLK released during stop. The capture
+loop has already classified the last byte when the adapter starts the
+abnormal stop. Holding CLK then risks presenting a new go to a monitor
+waiting to send its response. The drive programs must release DATA so
+idle DOS peers can leave their ATN service. Use drive code incorporating
+nybulah #101 (c8c4ae3). The v0.4.1 release can strand a peer holding DATA.
+
+The [mixed-drive tests](../build.md#mixed-drive-capture-tests) restore the
+same booted bus before each case. With the updated programs, ATN alone and
+ATN with CLK both permit the 1571 and 1581 to return the ATN end and the
+peers to answer. With the earlier programs, ATN alone leaves DATA held
+and asserting CLK with ATN can lose the monitor response. The extra CLK
+assertion provides no demonstrated recovery advantage.
+
 ### Host side
 
 The host keeps `stream_inflight` (8) bulk IN transfers of
