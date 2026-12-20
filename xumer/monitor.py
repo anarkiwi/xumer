@@ -8,6 +8,7 @@ import dataclasses
 import struct
 
 import numpy as np
+from vagrant_moses.images.gcr import speed_zone
 
 from xumer.constants import Lines
 from xumer.errors import TransferError, XumerError, XumerTimeout
@@ -44,7 +45,7 @@ def block_check(command, data=b"", sent_by_xb=False):
 
 def zone_1571(track):
     """The 1571's density zone for a track."""
-    return 3 if track <= 17 else 2 if track <= 24 else 1 if track <= 30 else 0
+    return speed_zone(track)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -168,7 +169,7 @@ class Monitor:
         program = next(
             p
             for p in self.code.programs
-            if p.model == self.model and p.purpose == "clock" and p.file.startswith(f"clock{mhz}")
+            if p.model == self.model and p.purpose == "clock" and p.target_mhz == mhz
         )
         self.load(program)
         self.send_command(program.entry, 0, OP_J)

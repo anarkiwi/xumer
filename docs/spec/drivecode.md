@@ -25,6 +25,7 @@ object: `format` (1) and `programs`, a list with one object per program:
 | `model` | `1541`, `1571` or `1581`: the drive it is built for |
 | `transport` | `xb` or `srq`: the monitor it runs under; `stream` for a stream program |
 | `clock` | the drive clocks it runs at, a list of MHz values: [1], [2] or [1, 2] |
+| `target_mhz` | required for clock programs, the clock selected on return (1 or 2). Regenerate older exports before stage 3. |
 | `purpose` | `monitor`, `clock` (the 1571 clock switch), `prep` (head and motor routines a stream needs) or `stream` |
 | `load` | address of the file's first byte |
 | `entry` | the lowest address in `entries` |
@@ -387,3 +388,17 @@ left it: Read Address reads the IDs of whatever track is under it. Steps:
 stream for (2 + the revolutions the list may take) × (6250 + 64) drive
 bytes. An index wait or a Read Address counts one revolution for each rep,
 and Read Track two.
+
+## Client interface
+
+Xumer owns the host implementation of this wire protocol. Stage 3 and
+nybulah use `xumer.monitor.Monitor(adapter, code, dev, model)` for startup,
+checked reads and writes, calls, clock transitions and shutdown. A client
+can build a `DriveCode` from its own manifest rows and program bytes with
+`xumer.drivecode.program_from_bytes`. The clock selector uses `target_mhz`
+independently of file names.
+
+Nybulah owns the programs, session recovery policy, seek and capture
+procedures and interpretation of drive records. Xumer's verification
+procedures use only this specification and the exported data. Xumer never
+imports the nybulah client.

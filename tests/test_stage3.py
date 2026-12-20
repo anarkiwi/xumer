@@ -102,6 +102,11 @@ def write_drive_code(directory, seed=3):
                 "model": model,
                 "transport": transport,
                 "clock": clock,
+                **(
+                    {"target_mhz": 1 if name == "clock1_1571.bin" else 2}
+                    if purpose == "clock"
+                    else {}
+                ),
                 "purpose": purpose,
                 "load": load,
                 "entry": load,
@@ -299,11 +304,10 @@ def test_block_check_closed_form():
 
 
 def test_gcr():
-    data = bytes(range(256)) + bytes(4)
-    gcr = capture.gcr_encode(data)
-    assert len(gcr) == 325
-    assert capture.gcr_decode(gcr) == (data, True)
-    assert capture.gcr_decode(b"\x00" * 5)[1] is False
+    payload, meta = capture.track_1571([bytes(256)], b"X1", 18)
+    header = np.unpackbits(payload[~meta][:10]).reshape(-1, 5) @ [16, 8, 4, 2, 1]
+    # 08 7b 00 12 31 58 0f 0f in Commodore GCR.
+    assert header.tolist() == [10, 9, 23, 27, 10, 10, 11, 18, 19, 11, 15, 9, 10, 21, 10, 21]
 
 
 def track_stream(revs=2, end=0x40):
