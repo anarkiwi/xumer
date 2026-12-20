@@ -39,6 +39,8 @@ D64_SECTORS = int(track_offsets(D64_TRACKS)[-1])
 D64_ERRORS = {e.dos_code: e for e in SectorError if ERROR_MIN <= e.dos_code <= 29}
 PAGE = 256
 CR = 0x0D
+SHORTEST_STATUS = len(b"00, OK,00,00")
+MEMORY_TRIES = 3
 DOS_TIMEOUT_S = HOST["dos_command_timeout_s"]
 MEMORY_TIMEOUT_S = HOST["command_timeout_s"]
 TALKER_RELEASE_S = 0.1
@@ -75,9 +77,19 @@ def in_page(addr, count):
 
 
 def memory_chunk(addr, count):
-    """in_page's count, never 13: DOS ends a command at a CR, so 13 becomes 12."""
+    """in_page's count, never 12 or 13: DOS ends a command at a CR, and a reply of
+    12 bytes and a CR could be the status a lost command leaves."""
     count = in_page(addr, count)
-    return count - 1 if count == CR else count
+    return SHORTEST_STATUS - 1 if count in (SHORTEST_STATUS, CR) else count
+
+
+def memory_chunks(addr, length, limit):
+    """(offset, size) of each memory_chunk of length bytes from addr, at most limit each."""
+    start = 0
+    while start < length:
+        size = memory_chunk(addr + start, min(limit, length - start))
+        yield start, size
+        start += size
 
 
 def rom_model(name):
@@ -302,7 +314,23 @@ class Dos:
         return self._succeeded(dev, timeout)
 
     def _memory_read(self, dev, addr, count, timeout):
-        """One memory-read; a drive left holding CLK is cleared, and a failed read tried again."""
+        """One memory-read, sent again while the reply is not count bytes and a CR.
+
+        Any other reply (the drive's status) means the drive lost the command.
+        """
+        for _ in range(MEMORY_TRIES):
+            reply = self._memory_read_once(dev, addr, count, timeout)
+            if len(reply) == count + 1 and reply[-1] == CR:
+                return reply[:count]
+            values = {"command": f"M-R 0x{addr:04x}+{count}", "reply_bytes": len(reply)}
+            self.adapter.notify("command lost", {"device": dev, **values})
+        raise TransferError(
+            f"device {dev}: M-R 0x{addr:04x}+{count}: reply of {len(reply)} bytes", reply
+        )
+
+    def _memory_read_once(self, dev, addr, count, timeout):
+        """One memory-read's whole reply; a drive left holding CLK is cleared, and a failed
+        read tried again."""
         for attempt in range(2):
             cleared = self.talkers_cleared
             try:
@@ -316,7 +344,7 @@ class Dos:
                     raise
                 continue
             self._clear_talker(dev, timeout, addr=addr)
-            return reply[:count]
+            return reply
         return b""
 
     def _clear_talker(self, dev, timeout, error=None, addr=None):
@@ -351,7 +379,7 @@ class Dos:
         """Memory-read in chunks within one page each; I/O ranges need allow_io.
 
         DOS advances only the low byte of a memory-read's address, so a chunk
-        never crosses a 256-byte page; nor is a count 13 (memory_chunk).
+        never crosses a 256-byte page; nor is a count 12 or 13 (memory_chunk).
         """
         if addr < 0 or length < 0 or addr + length > MEMORY_END:
             raise ValueError("range outside 0x0000-0xFFFF")
@@ -391,21 +419,43 @@ class Dos:
         queue = safety.touches_job_queue(addr, len(data))
         safety.check("writes to the job queue" if queue else None, allow_disk_write, confirm)
         timeout = timeout or MEMORY_TIMEOUT_S
-        start = 0
-        while start < len(data):
-            size = memory_chunk(addr + start, min(MW_CHUNK, len(data) - start))
+        for start, size in memory_chunks(addr, len(data), MW_CHUNK):
             chunk = data[start : start + size]
-            cmd = b"M-W" + struct.pack("<HB", addr + start, len(chunk)) + chunk
+            cmd = b"M-W" + struct.pack("<HB", addr + start, size) + chunk
             self._send(dev, cmd, timeout, allow_disk_write, confirm)
-            start += len(chunk)
+
+    def write_verified(self, dev, addr, data, *, timeout=None):
+        """write_memory to RAM, then a read-back; a chunk that differs (its M-W lost)
+        is written again, up to MEMORY_TRIES writes in all."""
+        data = bytes(data)
+        self.write_memory(dev, addr, data, timeout=timeout)
+        for attempt in range(MEMORY_TRIES):
+            back = self.read_memory(dev, addr, len(data), timeout=timeout)
+            wrong = [
+                (start, size)
+                for start, size in memory_chunks(addr, len(data), MW_CHUNK)
+                if back[start : start + size] != data[start : start + size]
+            ]
+            if not wrong:
+                return
+            if attempt == MEMORY_TRIES - 1:
+                start, size = wrong[0]
+                raise TransferError(
+                    f"device {dev}: M-W 0x{addr + start:04x}+{size}: read back differs", back
+                )
+            for start, size in wrong:
+                differs = sum(a != b for a, b in zip(back[start : start + size], data[start:]))
+                values = {"command": f"M-W 0x{addr + start:04x}+{size}", "differs": differs}
+                self.adapter.notify("command lost", {"device": dev, **values})
+                self.write_memory(dev, addr + start, data[start : start + size], timeout=timeout)
 
     def execute(self, dev, addr, *, timeout=None):
         """Memory-execute at addr."""
         self._send(dev, b"M-E" + struct.pack("<H", addr), timeout or DOS_TIMEOUT_S)
 
     def upload_and_run(self, dev, addr, code, *, entry=None, timeout=None):
-        """write_memory of code at addr, then execute at entry (default addr)."""
-        self.write_memory(dev, addr, code, timeout=timeout)
+        """write_verified of code at addr, then execute at entry (default addr)."""
+        self.write_verified(dev, addr, code, timeout=timeout)
         self.execute(dev, addr if entry is None else entry, timeout=timeout)
 
     def write_protect_register(self, dev):

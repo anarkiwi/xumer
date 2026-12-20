@@ -368,6 +368,26 @@ def test_sessiondump_decodes_commands_statuses_and_traces(clock, tmp_path, capsy
     assert "< iec_talk no_device" in out
 
 
+def test_sessiondump_lists_memory_reads_and_marks_lost_commands(clock, tmp_path, capsys):
+    path = tmp_path / "m.session.jsonl"
+    board = drive_board(clock)
+    drive = board.iec.devices[10]
+    drive.lost = {2}
+    drive.set_status(0)
+    recording = RecordingBackend(FakeBackend(clock, [board]), path, clock.monotonic)
+    with Adapter.open(backend=recording, clock=clock) as adapter:
+        adapter.dos.models[10] = "1541"
+        adapter.dos.read_memory(10, 0xC0FE, 3)
+    recording.recorder.close()
+    assert sessiondump.main(["--memory", str(path)]) == 0
+    rows = [line.strip().split(" ", 1)[1] for line in capsys.readouterr().out.splitlines()]
+    assert rows == [
+        "dev 10 M-R 0xc0fe+2 reply 3",
+        "dev 10 M-R 0xc100+1 reply 13 lost b'00, OK,00,00\\r'",
+        "dev 10 M-R 0xc100+1 reply 2",
+    ]
+
+
 XB = (DATA / "timed_xb.dis").read_text()
 XB_NM = (DATA / "timed_xb.nm").read_text()
 

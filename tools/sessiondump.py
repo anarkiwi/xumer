@@ -1,4 +1,8 @@
-"""Decode a recorded USB session: commands, statuses and active-trace records."""
+"""Decode a recorded USB session: commands, statuses and active-trace records.
+
+With --memory, list each memory-read instead: device, address, count, the reply's
+length, and "lost" where the reply is not count bytes and a CR.
+"""
 
 import argparse
 import json
@@ -113,17 +117,49 @@ def dump(entries, write):
             write(f"{entry['t']:10.6f} {kind} {request.get('bRequest')} -> {entry.get('result')}")
 
 
+def memory_reads(entries):
+    """(t, device, address, count, reply) of each M-R sent through the command channel."""
+    dev, cmd, last_op, rows = None, b"", None, []
+    for entry in entries:
+        kind, raw = entry.get("kind"), entry.get("payload") or entry.get("result")
+        raw = bytes.fromhex(raw) if isinstance(raw, str) else b""
+        if kind == "bulk_out" and int.from_bytes(raw[:2], "little") == COMMAND_MAGIC:
+            _, last_op, _, _, plen, *_ = COMMAND.unpack_from(raw)
+            if last_op == Op.iec_listen and plen:
+                dev = raw[COMMAND.size]
+        elif kind == "bulk_out" and last_op == Op.iec_write:
+            cmd = raw if raw[:3] == b"M-R" and len(raw) >= 6 else b""
+        elif kind == "bulk_in" and last_op == Op.iec_read and cmd and not is_status(raw):
+            addr, count = cmd[3] | cmd[4] << 8, cmd[5]
+            rows.append((entry["t"], dev, addr, count, raw))
+            cmd = b""
+    return rows
+
+
+def memory_lines(rows):
+    """One text line per memory_reads row."""
+    out = []
+    for t, dev, addr, count, reply in rows:
+        lost = "" if len(reply) == count + 1 and reply[-1:] == b"\r" else f" lost {reply!r}"
+        out.append(f"{t:10.6f} dev {dev} M-R 0x{addr:04x}+{count} reply {len(reply)}{lost}")
+    return out
+
+
 def main(argv=None):
     """Decode each session file given."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("session", nargs="+")
     parser.add_argument("--from-t", type=float, default=0.0, help="skip entries before t")
+    parser.add_argument("--memory", action="store_true", help="list the memory-reads only")
     args = parser.parse_args(argv)
     for path in args.session:
         with open(path, encoding="utf-8") as handle:
             entries = [json.loads(line) for line in handle]
         entries = [e for e in entries[1:] if e.get("t", 0.0) >= args.from_t]
-        dump(entries, lambda text: sys.stdout.write(text + "\n"))
+        if args.memory:
+            sys.stdout.writelines(line + "\n" for line in memory_lines(memory_reads(entries)))
+        else:
+            dump(entries, lambda text: sys.stdout.write(text + "\n"))
     return 0
 
 
