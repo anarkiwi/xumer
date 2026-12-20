@@ -388,6 +388,21 @@ def track_stream(revs=2, end=0x40):
     return stream.parse(stream.encode(payload, meta, "done")), sectors
 
 
+def test_leading_data_block():
+    """Capture starts between the first sector header and its data sync."""
+    sectors = [bytes([k]) * 256 for k in range(2)]
+    revolution = capture.track_1571(sectors, b"X1", 18)
+    data, meta = revolution
+    start = np.flatnonzero(meta & ((data & 3) == capture.SYNC_START))[1]
+    for corrupt in (False, True):
+        payload, flags = capture.stream_1571(revolution, 2, start, 0x40)
+        if corrupt:
+            payload[np.flatnonzero(~flags)[0]] = 0
+        track = capture.decode_1571(stream.parse(stream.encode(payload, flags, "done")))
+        assert track.unparsed == ([0] if corrupt else [])
+        assert track.sectors == {(18, i): block for i, block in enumerate(sectors)}
+
+
 def test_decode_1571():
     result, sectors = track_stream()
     track = capture.decode_1571(result)
