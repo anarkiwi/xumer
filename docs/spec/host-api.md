@@ -352,7 +352,9 @@ The callback may change bus.iec.held for the sampled lines. Stream data
 includes the terminal unit and counts it in the transfer. Use
 `Recording(model)` to retain timed requests, replies and held lines.
 `recording.replay()` gives a fresh callback that requires the same op,
-flags, OUT bytes and IN budget in order. Replay uses the same IEC fixture
+flags, OUT bytes, IN budget and initial held lines in order. A mismatch
+raises `ReplayMismatch`. Check `replay.complete()` after the last operation
+to detect unconsumed events. Replay uses the same IEC fixture
 and raw schedule and does not rerun drive code.
 
 ## Directory listing
