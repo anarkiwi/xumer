@@ -1417,3 +1417,24 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        eb7b1665243cb7b11d652121f00ad01994fcd803340036c2f124e8c3b8fa7777.
        The commit adding this note changes only the build id.
+146. **Stage 3 on host 9906f3b: 3.3's track decode, not its stream.** The
+     one-revolution stream of track 18 ended done/done with 2 INDEX, and
+     every unit framed, but 15 of its 19 data blocks did not decode. Two
+     causes, both in the host decoder. In 40 of its 74 syncs (128 of 212
+     in the five-revolution stream) the drive sent the block's first GCR
+     byte, 0x52 or 0x55, and then the sync's end mark; the decoder began
+     the block at the end mark and lost that byte. Sync start and continue
+     marks always share a position, so no byte arrives while a sync lasts:
+     a block now starts at its sync's start mark. Sectors 0 and 1, which
+     DOS rewrites, end every revolution in GCR that is not valid after the
+     checksum; the decoder required all 325 GCR bytes valid, and now
+     requires the ID, data and checksum only, as DOS does. Both streams of
+     the session now decode 19 sectors with nothing unparsed (sessiondump
+     --streams). The order of the end mark is the drive's, and the spec
+     did not fix it; [drivecode](drivecode.md#1571-stream) now does.
+     - **Build.** Commit e3f7f0f872327e7fc687e5077911ee61aa136daf (the
+       build id), not dirty: full.hex sha256
+       b837ef1fd1b384dbb6696d617884d549d86f436a05eb3afcd203edb1fc7ab2af,
+       minimal.hex sha256
+       6559ade8305420c31193cdcc4481ee6318e3a10f7afc9ebbbc92e7d4115ee086.
+       The commit adding this note changes only the build id.
