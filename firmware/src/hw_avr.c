@@ -110,9 +110,10 @@ uint32_t xu_hw_now(void) {
   return xu_clock_advance(&clock, TCNT1);
 }
 
-void xu_hw_fine_begin(void) {
+uint32_t xu_hw_fine_begin(uint32_t now) {
+  (void)now;
   if (fine.on) {
-    return;
+    return fine.base;
   }
   fine.base = xu_hw_now();
   fine.wraps = 0;
@@ -121,6 +122,7 @@ void xu_hw_fine_begin(void) {
   TIFR1 = 1 << TOV1;
   TCCR1B = TIMER1_CPU_CLOCK;
   fine.on = 1;
+  return fine.base;
 }
 
 void xu_hw_fine_end(void) {
