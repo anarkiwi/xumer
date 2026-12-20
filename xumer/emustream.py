@@ -7,6 +7,7 @@ from vagrant_moses import hostprog as hp
 
 from xumer import stream
 from xumer.constants import IEC
+from xumer.emubanks import CHECK, Drain, StreamBanks
 from xumer.emubus import A, C, CLOCKS_PER_US, D
 from xumer.emufast import BUDGET, S, EmuFast, USB_FRAME_US
 from xumer.errors import TransferError
@@ -24,6 +25,7 @@ def _capture_tables():
         samples += [(hp.AT, at), (hp.GET, D, 7 - bit)]
         if not bit:
             samples.append((hp.GET, C, 8))
+    samples.extend([(hp.AT, TIMING["stream_frame_check_clocks"][0]), hp.expect(S, 0)])
     samples.append(hp.stop(2 * META - 1, *(META | (255 ^ v) for v in ENDS)))
     poll = BUDGET["poll_clocks"]
     polls = BUDGET["slice_ms"] * 1000 * CLOCKS_PER_US // poll
@@ -37,7 +39,7 @@ def _capture_tables():
     frame = TIMING["stream_first_fall_poll_max_clocks"]
     poll = BUDGET["stream_fall_poll_clocks"]
     polls = BUDGET["stream_gap_us"] * CLOCKS_PER_US // poll + 1
-    body = [(hp.AT, frame), hp.expect(S, 0), hp.wait(S, S, frame, poll, polls)]
+    body = [hp.wait(S, S, frame, poll, polls)]
     return hp.prepare(head + samples), hp.prepare(body + samples)
 
 
@@ -49,7 +51,8 @@ class StreamSession:
 
     def __init__(self, bus, code, unit, *, stop_clock=False, drain=True):
         self.stop_clock = stop_clock
-        self.drain = drain
+        self.drain = Drain(pause_after=None if drain else 0) if isinstance(drain, bool) else drain
+        self.endpoint = None
         self.iec = self
         self.bus = bus
         self.drive = bus.drives[unit]
@@ -102,28 +105,47 @@ class StreamSession:
         self.hold_us = until - at
         drive.run_until((), until_us=until + drive.rise_us)
 
+    def _capture(self, head, size, deadline):
+        chunks = [head.words]
+        count = 1
+        last = head
+        while last.why != "match":
+            limit = self.endpoint.batch(count, last.state.mark) if count < size else 1
+            last = self.drive.run_host(BODY, limit, after=last, sync=BUDGET["sync_clocks"])
+            if last.h_us > deadline or last.why not in ("done", "match"):
+                self._stop(last.h_us)
+                raise MonitorError(f"stream: {last.why} after {count + last.done} bytes")
+            if count == size:
+                return chunks, last, "truncated"
+            if not self.endpoint.accept(count + last.done, last.state.mark):
+                return chunks, last, "overrun"
+            chunks.append(last.words)
+            count += last.done
+        return chunks, last, "done"
+
     def srq_stream(self, max_bytes, *, timeout):
-        """Drain continuously or leave both banks full after one payload."""
+        """Capture through the first end marker, exhausted unit budget or unavailable bank."""
         self.hold_us = None
+        self.endpoint = StreamBanks(self.drain)
         drive = self.drive
         deadline = drive.now_us + timeout * 1e6
         head = drive.run_host(HEAD, 1, sync=BUDGET["sync_clocks"])
-        if head.why != "done":
+        if head.why not in ("done", "match"):
             drive.set_host_low(0)
             raise MonitorError(f"stream start: {head.why}")
-        units = stream.in_len_for(max_bytes) // stream.UNIT - 1
-        size = (units if self.drain else 1) * stream.PAYLOAD
-        body = drive.run_host(BODY, size, after=head, sync=BUDGET["sync_clocks"])
-        if body.h_us > deadline or body.why not in ("done", "match"):
-            self._stop(body.h_us)
-            raise MonitorError(f"stream: {body.why} after {body.done} bytes")
-        words = np.concatenate((head.words, body.words))
-        end = "done"
-        if body.why == "done" or len(words) > size:
-            self._stop(body.h_us)
-            words = words[:-1]
-            end = "truncated" if self.drain else "overrun"
-        drive.run_until((), until_us=body.h_us + (self.hold_us or 0) + USB_FRAME_US)
+        units = min(stream.in_len_for(max_bytes) // stream.UNIT - 1, (1 << 24) - 1)
+        chunks, last, end = self._capture(head, units * stream.PAYLOAD, deadline)
+        words = np.concatenate(chunks)
+        at = last.state.mark + CHECK
+        origin = last.mark_us - last.state.mark / CLOCKS_PER_US
+        if end != "done":
+            self._stop(origin + at / CLOCKS_PER_US)
+        ack = self.endpoint.finish(len(words), at)
+        elapsed = max(at / CLOCKS_PER_US + (self.hold_us or 0), ack / CLOCKS_PER_US)
+        if origin + elapsed > deadline:
+            drive.run_until((), until_us=max(deadline, drive.now_us))
+            raise MonitorError("stream: command timeout during tail")
+        drive.run_until((), until_us=origin + elapsed + USB_FRAME_US)
         raw = stream.encode((~words).astype(np.uint8), words & META, end)
         result = stream.parse(raw)
         if end != "done":
