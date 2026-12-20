@@ -136,6 +136,7 @@ class FakeIec:
     booted_at: float | None = None
     release_clocks: int = 6
     drives: bool = False
+    reset_answer: Lines = Lines(0)
     crosstalk: Lines = Lines(0)
     edges: list = dataclasses.field(default_factory=list)
     devices: dict = dataclasses.field(default_factory=dict)
@@ -143,15 +144,16 @@ class FakeIec:
     def read(self, outputs, now=None):
         """Bus lines for the adapter outputs given, at time now.
 
-        Drives answer ATN with DATA; crosstalk lines follow any asserted output.
+        Drives answer ATN with DATA and RESET with reset_answer; crosstalk too.
         After RESET is released (booted_at) the drives hold CLK and DATA until
         boot_clk_s, then DATA until boot_s.
         """
         lines = Lines(outputs) | self.held | self.hung | self.booting(now)
         if not self.powered:
             lines |= self.unpowered_lines
-        elif (self.drives or self.devices) and outputs & Lines.ATN:
-            lines |= Lines.DATA
+        elif self.drives or self.devices:
+            lines |= Lines.DATA if outputs & Lines.ATN else Lines(0)
+            lines |= self.reset_answer if outputs & Lines.RESET else Lines(0)
         if outputs:
             lines |= self.crosstalk
         return lines

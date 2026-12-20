@@ -851,3 +851,11 @@ Raised while implementing fast_open, fast_close and XB.
        The drive waits for the byte, leaves after recv_empty_polls, and the
        next srq_write gets no SYNC. A run recorded with a session file would
        tell these apart.
+130. **The drives' answer to RESET in the selftest loopback.** With drives
+     present (they answered ATN), a CLK or DATA change seen while the
+     adapter asserts RESET is recorded as the drives' answer and is not
+     cross-talk. An ATN or SRQ change still fails the RESET loopback. After
+     the RESET loopback, a reset by state (`reset_bus`, settle 30 s)
+     replaces the plain wait for CLK and DATA released. Its settle time,
+     attempts and lines are recorded, and a reset that does not settle
+     fails the loopback. The fake bus models the answer as its reset answer lines.
