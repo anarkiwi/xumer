@@ -147,23 +147,39 @@ def memory_lines(rows):
     return out
 
 
+def transfers(entries):
+    """Yield time, op, parameters, tag, IN data and status (None if incomplete)."""
+    command = None
+    remaining = 0
+    data = bytearray()
+    for entry in entries:
+        kind = entry.get("kind")
+        if kind == "bulk_out":
+            raw = bytes.fromhex(entry["payload"])
+            if remaining:
+                remaining -= len(raw)
+                continue
+            if len(raw) < COMMAND.size or int.from_bytes(raw[:2], "little") != COMMAND_MAGIC:
+                continue
+            if command:
+                yield *command, bytes(data), None
+            _, op, _, tag, plen, _, remaining, *_ = COMMAND.unpack_from(raw)
+            command = entry["t"], op, raw[COMMAND.size : COMMAND.size + plen], tag
+            data.clear()
+        elif command and kind == "bulk_in" and isinstance(entry.get("result"), str):
+            raw = bytes.fromhex(entry["result"])
+            if is_status(raw):
+                yield *command, bytes(data), parse_status(raw)
+                command = None
+            else:
+                data += raw
+    if command:
+        yield *command, bytes(data), None
+
+
 def streams(entries):
     """(t, IN bytes) of each srq_stream: its units, without the status."""
-    rows, current = [], None
-    for entry in entries:
-        kind, raw = entry.get("kind"), entry.get("payload") or entry.get("result")
-        raw = bytes.fromhex(raw) if isinstance(raw, str) else b""
-        if kind == "bulk_out" and int.from_bytes(raw[:2], "little") == COMMAND_MAGIC:
-            current = None
-            if len(raw) >= COMMAND.size and COMMAND.unpack_from(raw)[1] == Op.srq_stream:
-                current = bytearray()
-                rows.append((entry["t"], current))
-        elif kind == "bulk_in" and current is not None:
-            if is_status(raw):
-                current = None
-            else:
-                current += raw
-    return [(t, bytes(raw)) for t, raw in rows]
+    return [(t, data) for t, op, _, _, data, _ in transfers(entries) if op == Op.srq_stream]
 
 
 def stream_lines(rows):
