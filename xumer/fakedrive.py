@@ -265,6 +265,8 @@ VIA2_PORT_B = 0x1C00
 DENSITY_SHIFT = 5
 DENSITY_MASK = 0x60
 GCR_MODELS = ("1541", "1571")
+MOTOR_BIT = 0x04
+MOTOR_DRIVE = 0x3E
 
 
 class FakeDrive:  # pylint: disable=too-many-instance-attributes
@@ -294,6 +296,7 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         self.transfers = {}
         self._sense()
         self._set_density(self.track)
+        self.memory[MOTOR_DRIVE] = 0xFF
 
     def _sense(self):
         addr, bit = self.model.write_protect
@@ -303,16 +306,20 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         self.memory[addr] = value
 
     def _set_density(self, track):
-        """The VIA2 density bits DOS sets when its head arrives on a track."""
+        """The VIA2 density bits DOS sets for a track before every job, head moved or not."""
         if self.model.name in GCR_MODELS:
             port = int(self.memory[VIA2_PORT_B]) & ~DENSITY_MASK
             self.memory[VIA2_PORT_B] = port | speed_zone(track) << DENSITY_SHIFT
 
-    def density_ok(self, track):
-        """Whether VIA2's density bits are the zone of track; DOS sets them only on a seek."""
+    def _job_start(self, track):
+        """DOS's job start; False when the motor is stopped but DOS's $3E says it runs."""
         if self.model.name not in GCR_MODELS:
             return True
-        return int(self.memory[VIA2_PORT_B]) & DENSITY_MASK == speed_zone(track) << DENSITY_SHIFT
+        if self.memory[MOTOR_DRIVE] != 0:
+            self.memory[MOTOR_DRIVE] = 0
+            self.memory[VIA2_PORT_B] |= MOTOR_BIT
+        self._set_density(track)
+        return bool(self.memory[VIA2_PORT_B] & MOTOR_BIT)
 
     def reset(self):
         """Power-on state: the 73 message, no channels."""
@@ -431,10 +438,8 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
 
     def _block_read(self, sa, _drive, track, sector):
         data = self.disk.sector(track, sector)
-        if track != self.track:
-            self._set_density(track)
         self.track = track
-        if data is not None and not self.density_ok(track):
+        if not self._job_start(track):
             self.set_status(21, track, sector)
             return
         if data is None:

@@ -245,7 +245,7 @@ without a reset and had no model). Each transport is verified only on the drives
 |---|---|
 | 3.1 XB (1541) | 100 blocks of 8 KiB each way: no check mismatch; rate ≥ 0.8 × drive-bound ([timing](timing.md#drive-bound-rates)); every length 1-4096 across bank boundaries once |
 | 3.2 SRQ (1571 at 1 and 2 MHz, 1581) | as 3.1; UNLISTEN after the session; DOS idle drives still answer status |
-| 3.3 stream (1571 at 2 MHz) | one-revolution and five-revolution streams of a DOS track: terminal status done, terminal counts match the decode, drive end done, START first, INDEX count = revolutions + 1 ([drivecode](drivecode.md#1571-stream)), data between sync marks parses as GCR sectors that match `read_sector` |
+| 3.3 stream (1571 at 2 MHz) | one-revolution and five-revolution streams of a DOS track: terminal status done, terminal counts match the decode, drive end done, START first, INDEX count = revolutions + 1 ([drivecode](drivecode.md#1571-stream)), data between sync marks parses as GCR sectors that match `read_sector`. The record keeps the drive's state, read before the streams and after each close: VIA1 and VIA2 except the registers whose read clears an interrupt flag, the CIA except its ICR, zero page 0x00-0x5F and 0x02AC |
 | 3.4 stream (1581) | a Read Address list ([drivecode](drivecode.md#1581-stream)): done/done, records frame their data |
 | 3.5 stream stop | stop draining mid-stream: terminal status overrun; the drive returns to DOS and answers status; if a second adapter is attached, its sniff shows ATN held for 8624 µs to 29 624 µs |
 | 3.6 timeouts | a transfer with the drive code not running ends with `timeout` and lines released; the drive is still in DOS |

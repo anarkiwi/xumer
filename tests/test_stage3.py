@@ -185,11 +185,31 @@ def test_stage3_passes(clock, setup, tmp_path):
     assert set(srq["8"]) == {"1", "2"} and set(srq["9"]) == {"2"}
     assert steps["3.1 XB (1541)"]["values"]["10"]["read_bytes_per_s"] >= 0.8 * 14925
     assert steps["3.3 stream (1571)"]["values"]["8"]["2"]["indexes"] == 3
+    state = steps["3.3 stream (1571)"]["values"]["8"]["state"]
+    assert list(state) == ["before", "after 1", "after 2"]
+    before, after = state["before"], state["after 2"]
+    assert after["1c00"] == before["1c00"]
+    port_a = [int(snap["1809"][12:], 16) & ~0x20 for snap in (before, after)]
+    assert port_a[0] == port_a[1] and after["1c09"][6:8] == before["1c09"][6:8]
+    assert len(bytes.fromhex(state["before"]["0000"])) == 0x60
     assert steps["3.4 stream (1581)"]["values"]["9"]["records"] == 3
     assert steps["3.5 stream stop"]["values"]["terminal"] == "overrun"
     assert board.iec.devices[8].memory[0x1801] == 0x20
     assert not board.iec.held and hub.session is None
     assert hub.streams == 4
+
+
+def test_stage3_stream_failure_keeps_the_drive_state(clock, setup, tmp_path, monkeypatch):
+    board, hub, hex_path, code_dir = setup
+    monkeypatch.setattr("xumer.monitor.PBSET_BITS", 0x60)
+    stage, lines = make(clock, board, hex_path, code_dir, tmp_path)
+    assert not stage.run()
+    failed = [line for line in lines if line["result"] == "fail"]
+    assert failed[0]["step"] == "3.3 stream (1571)" and "21" in failed[0]["values"]["error"]
+    state = failed[0]["values"]["8"]["state"]
+    assert int(state["before"]["1c00"], 16) & 0x04 and not int(state["after 1"]["1c00"], 16) & 0x04
+    assert bytes.fromhex(state["before"]["0000"])[0x3E] == 0
+    assert hub.session is None
 
 
 def test_stage3_without_models_is_not_run(clock, tmp_path):
@@ -265,15 +285,20 @@ def test_monitor_reads_again_after_a_lost_in_packet(clock, setup, model, dev):
         monitor.stop()
 
 
-def test_a_1571_stream_leaves_dos_its_density(clock, setup):
+@pytest.mark.parametrize("motor", [False, True])
+def test_a_1571_stream_leaves_the_motor_as_dos_believes_it(clock, setup, motor):
     board, hub, _, _ = setup
     drive = board.iec.devices[8]
     with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
+        if motor:
+            adapter.dos.read_sector(8, 18, 0)
+        before = int(drive.memory[0x1C00])
         monitor = Monitor(adapter, hub.code, 8, "1571")
         monitor.start()
         assert monitor.stream_1571(1, 18).result.status == "done"
         monitor.stop()
-        assert drive.memory[0x1C00] & 0x6C == zone_1571(18) << 5
+        assert drive.memory[0x1C00] & 0x6C == before & 0x6C
+        assert bool(drive.memory[0x1C00] & 0x04) == motor
         assert adapter.dos.read_sector(8, 18, 0)[:2] == bytes([18, 1])
 
 
