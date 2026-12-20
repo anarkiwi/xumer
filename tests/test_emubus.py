@@ -29,6 +29,7 @@ EARLIER = Timing(
     atn_end_us=40,
     turnaround_us=100,
     talker_ready_wait_us=20_000,
+    listener_ready_us=20_000,
     eoi_detect_us=250,
     eoi_ack_hold_us=120,
     bit_wait_us=1000,
@@ -106,8 +107,8 @@ def exercise(bus):
 def test_every_byte_arrives_on_a_shared_bus(roms):
     bus = EmuBus.build(roms)
     assert exercise(bus) >= 300
-    assert bus.settled() == 0
-    assert bus.out == 0
+    assert bus.out == C and bus.settled() == C
+    assert bus.wait(C | D, 0, 1000, release=True) == 0 and bus.out == 0
 
 
 def test_earlier_schedule_fails(roms):
@@ -116,6 +117,34 @@ def test_earlier_schedule_fails(roms):
         exercise(bus)
     assert error.value.status in {"frame", "no_device", "timeout"}
     assert bus.settled() == 0
+
+
+# SEI; LDA $1800; ORA #$08 (CLK out); STA $1800; JMP to itself.
+CLK_PROGRAM = bytes([0x78, 0xAD, 0x00, 0x18, 0x09, 0x08, 0x8D, 0x00, 0x18, 0x4C, 0x09, 0x05])
+RTS_PROGRAM = bytes([0x60])
+
+
+@pytest.mark.parametrize("program, met", [(RTS_PROGRAM, False), (CLK_PROGRAM, True)])
+def test_a_drive_programs_clk_is_not_the_adapters(roms, program, met):
+    bus = EmuBus.build(roms, models={10: "1541"})
+    bus.command(10, b"M-W" + struct.pack("<HB", 0x0500, len(program)) + program)
+    bus.command(10, b"M-E" + struct.pack("<H", 0x0500))
+    assert bus.out == C
+    seen = bus.wait(C, C, 20_000, release=True)
+    assert bus.out == 0
+    assert (seen is not None) == met
+
+
+@pytest.mark.parametrize("bound_us, reply", [(None, b"21,READ ERROR,18,00\r"), (1e6, None)])
+def test_a_talk_after_a_long_command_waits_for_the_listener(roms, bound_us, reply):
+    timing = Timing() if bound_us is None else Timing(listener_ready_us=bound_us)
+    bus = EmuBus.build(roms, timing, models={10: "1541"})
+    bus.command(10, b"I0")
+    if reply is None:
+        with pytest.raises(BusError, match="timeout"):
+            bus.talk(10)
+    else:
+        assert bus.talk(10) == reply
 
 
 def alone(roms, timing, unit):

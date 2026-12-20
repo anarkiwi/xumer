@@ -738,12 +738,9 @@ static uint8_t recv_step(xu_engine_t *e, uint32_t now) {
 }
 
 static uint8_t atn_end(xu_engine_t *e, uint32_t now, uint8_t kind) {
-  if (kind == SEG_STAY) {
+  if (kind == SEG_STAY || kind == SEG_RELEASE) {
     out(e, CLK);
     e->role = XU_ROLE_TALKER;
-  } else if (kind == SEG_RELEASE) {
-    out(e, 0);
-    e->role = XU_ROLE_NONE;
   } else {
     out(e, CLK | DATA);
     out(e, DATA);

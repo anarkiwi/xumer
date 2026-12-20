@@ -1318,3 +1318,29 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        e902f05706548ec1aa8de89f2bec75fe5ace11ae2dca823c75c432d84f7ed582.
        The commit adding this note changes only the build id.
+
+141. **CLK stays asserted after every ATN phase that does not turn around.**
+     The adapter released ATN, CLK and DATA together at the end of
+     UNLISTEN, UNTALK, OPEN and CLOSE; the reference firmware releases ATN
+     only and holds CLK until its next op. With that difference a 1541 lost
+     about one command in thirteen on hardware (the next TALK served the
+     previous status), while the reference firmware loses none on the same
+     bench. The adapter now does as the reference.
+142. **CLK held after ATN phases, implemented.** As note 141 and iec.md's
+     end of an ATN phase. fake_hw checks that lines_wait, lines_set,
+     release_time, fast_open, fast_close, XB, SRQ, sniff and echo each
+     start with CLK and DATA released after an UNLISTEN left the adapter
+     talker, and that a lines_wait for CLK asserted is met only by a
+     drive. In EmuBus a drive program's CLK after M-E meets lines_wait and
+     one that only returns does not, with the stock and JiffyDOS ROMs.
+     EmuBus's talker now waits for listeners to release DATA up to the
+     command's timeout, as the step list says: a TALK after I0 on a disk
+     the drive cannot read gets the status where a 1 s bound timed out.
+     The host's held-CLK check counts only lines the adapter does not
+     drive.
+     - **Build.** Commit 892e1d6930595dafc0fac4764b845a1ca7ecbaaa (the
+       build id), not dirty: full.hex sha256
+       146fec7a7f75d7869a87127048352cce720df33c8995a738499522d53d41390a,
+       minimal.hex sha256
+       1709ba974cfef0aac134bdcc60d9b0431937f2ff17294fbb0e6a0e3546cab30a.
+       The commit adding this note changes only the build id.

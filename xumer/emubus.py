@@ -10,7 +10,7 @@ import dataclasses
 from vagrant_moses.drive import Drive, Drives
 from vagrant_moses.iec import ATN, CLK, DATA, RESET
 
-from xumer.constants import CLOCK_HZ, IEC
+from xumer.constants import CLOCK_HZ, HOST, IEC, RISE_CLOCKS
 from xumer.fakebus import ACT_CLOCKS
 
 A, C, D, R = 1 << ATN, 1 << CLK, 1 << DATA, 1 << RESET
@@ -19,6 +19,7 @@ ACT_US = ACT_CLOCKS / CLOCKS_PER_US
 # A read is made one clock after an output written at the same time.
 READ_US = 1 / CLOCKS_PER_US
 EDGE_US = 1 / 64
+RISE_US = RISE_CLOCKS / CLOCKS_PER_US
 BUS_FREE_US = 2000
 BOOT_US = 3_000_000
 SETTLE_US = 200_000
@@ -37,7 +38,9 @@ class BusError(Exception):
 class Timing:  # pylint: disable=too-many-instance-attributes
     """The values the step list runs on, in microseconds; defaults from [iec].
 
-    edge_gap_us is the listener's time from a received CLK edge to its next wait.
+    edge_gap_us is the listener's time from a received CLK edge to its next wait;
+    listener_ready_us bounds the talker's wait for listeners to release DATA (the
+    command's timeout).
     """
 
     atn_response_us: float = IEC["atn_response_max_us"]
@@ -50,6 +53,7 @@ class Timing:  # pylint: disable=too-many-instance-attributes
     atn_end_us: float = IEC["between_bytes_us"]
     turnaround_us: float = IEC["turnaround_wait_max_us"]
     talker_ready_wait_us: float = IEC["talker_ready_wait_max_ms"] * 1000
+    listener_ready_us: float = HOST["dos_command_timeout_s"] * 1e6
     eoi_detect_us: float = IEC["eoi_detect_us"]
     eoi_ack_hold_us: float = IEC["eoi_ack_hold_us"]
     bit_wait_us: float = IEC["bit_wait_max_us"]
@@ -126,8 +130,14 @@ class EmuBus:
                 before = mid
         return after
 
-    def wait(self, mask, low, us):
-        """Wait up to us for the lines in mask to read low; the lines then, or None."""
+    def wait(self, mask, low, us, release=False):
+        """Wait up to us for the lines in mask to read low; the lines then, or None.
+
+        With release, as lines_wait: the outputs are released first, rise_clocks before the wait.
+        """
+        if release and self.out:
+            self.put(0)
+            self.t += RISE_US
         deadline = self.t + us
         seen = self.lines()
         while (seen & mask) != low:
@@ -172,7 +182,7 @@ class EmuBus:
         if not self.lines() & D:
             self.fail("no_device", f"byte 0x{byte:02x}")
         self.put(under)
-        if self.wait(D, 0, timing.talker_ready_wait_us) is None:
+        if self.wait(D, 0, timing.listener_ready_us) is None:
             self.fail("timeout", f"byte 0x{byte:02x} ready")
         if eoi:
             if self.wait(D, D, timing.bit_wait_us) is None:
@@ -203,7 +213,7 @@ class EmuBus:
         if end == "listen":
             self.put(C)
         elif end == "release":
-            self.put(0)
+            self.put(C)
         else:
             self.turnaround()
         self.frame = None

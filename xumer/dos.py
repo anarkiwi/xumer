@@ -355,7 +355,8 @@ class Dos:
         adapter = self.adapter
         if not (adapter.raw and adapter.caps & Caps.raw):
             return False
-        held = adapter.lines() & (Lines.CLK | Lines.DATA)
+        state = adapter.line_state()
+        held = state.bus & ~state.outputs & (Lines.CLK | Lines.DATA)
         if not held & Lines.CLK:
             return False
         self._end_quietly(self.iec.untalk, timeout)

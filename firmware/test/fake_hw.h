@@ -96,6 +96,8 @@ typedef struct {
 typedef struct {
   uint8_t lines;
   uint8_t outputs;
+  /* outputs seen by every line read and transport burst since cleared */
+  uint8_t read_outputs;
   uint8_t led;
   uint8_t pulls;
   fake_packet_t out[FAKE_PACKETS];

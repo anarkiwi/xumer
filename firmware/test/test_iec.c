@@ -69,7 +69,7 @@ static void test_listen_write(void) {
   CHECK_EQ(op_status(), XU_STATUS_OK);
   CHECK(!fake.dev.listening);
   CHECK_EQ(fake.dev.rx[fake.dev.n_rx - 1], XU_IEC_UNLISTEN);
-  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(fake.outputs, CLK);
 }
 
 static void test_write_without_eoi(void) {
@@ -113,7 +113,7 @@ static void test_talk_read(void) {
   iec(XU_OPS_IEC_UNTALK, 0, 0);
   CHECK_EQ(op_status(), XU_STATUS_OK);
   CHECK(!fake.dev.talking);
-  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(fake.outputs, CLK);
 }
 
 static void test_read_limit(void) {
@@ -165,7 +165,7 @@ static void test_open_close(void) {
   CHECK(fake.dev.rx_eoi[2]);
   CHECK_EQ(fake.dev.rx[3], XU_IEC_UNLISTEN);
   CHECK_EQ(count(), 1);
-  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(fake.outputs, CLK);
   iec(XU_OPS_IEC_CLOSE, DEV, 0);
   CHECK_EQ(op_status(), XU_STATUS_OK);
   CHECK_EQ(fake.dev.rx[5], XU_IEC_CLOSE);
@@ -186,7 +186,7 @@ static void test_atn(void) {
   after = 2;
   send(XU_OPS_IEC_ATN, 0, &after, 1, bytes, 1);
   CHECK_EQ(op_status(), XU_STATUS_OK);
-  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(fake.outputs, CLK);
 }
 
 static void test_failures(void) {
@@ -345,6 +345,71 @@ static void test_line_ops(void) {
   iec(XU_OPS_IEC_LISTEN, DEV, 0);
   CHECK_EQ(op_status(), XU_STATUS_OK);
   CHECK_EQ(fake.outputs, CLK);
+}
+
+/* After an ATN phase the adapter holds CLK as talker. */
+static void talker_at_rest(void) {
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  iec(XU_OPS_IEC_LISTEN, DEV, 15);
+  iec(XU_OPS_IEC_UNLISTEN, 0, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(engine.role, XU_ROLE_TALKER);
+  CHECK_EQ(fake.outputs, CLK);
+  fake.read_outputs = 0;
+}
+
+static void test_ops_release_clk_first(void) {
+  static const struct {
+    uint8_t op;
+    uint8_t flags;
+    uint8_t params[4];
+    uint8_t plen;
+    uint32_t in_len;
+    uint8_t code;
+  } ops[] = {
+      {XU_OPS_LINES_WAIT, 0, {CLK, CLK}, 2, 0, XU_STATUS_TIMEOUT},
+      {XU_OPS_LINES_SET, 0, {0, 0}, 2, 0, XU_STATUS_OK},
+      {XU_OPS_RELEASE_TIME, 0, {XU_LINES_ATN, 10, 0}, 3, 0, XU_STATUS_OK},
+      {XU_OPS_FAST_OPEN, 0, {0}, 0, 0, XU_STATUS_TIMEOUT},
+      {XU_OPS_FAST_CLOSE, 0, {0}, 0, 0, XU_STATUS_TIMEOUT},
+      {XU_OPS_XB_READ, 0, {0}, 0, 8, XU_STATUS_OK},
+      {XU_OPS_SRQ_READ, 0, {0}, 0, 8, XU_STATUS_OK},
+      {XU_OPS_SNIFF, 0, {1, 0, 0, 0}, 4, 256, XU_STATUS_OK},
+      {XU_OPS_ECHO, 0, {0}, 0, 0, XU_STATUS_OK},
+  };
+  for (unsigned i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+    talker_at_rest();
+    fake.drive.present = 1;
+    fake.release_polls = 2;
+    command(ops[i].op, ops[i].flags, ops[i].params, ops[i].plen, 0,
+            ops[i].in_len, 5);
+    CHECK(run(POLLS));
+    CHECK_EQ(op_status(), ops[i].code);
+    CHECK_EQ(fake.read_outputs & (CLK | DATA), 0);
+    CHECK_EQ(fake.outputs, 0);
+    CHECK_EQ(engine.role, XU_ROLE_NONE);
+  }
+  /* a lines_wait for a drive's CLK is met by the drive, not the adapter */
+  talker_at_rest();
+  uint8_t drive_clk[2] = {CLK, CLK};
+  fake.lines = CLK;
+  command(XU_OPS_LINES_WAIT, 0, drive_clk, 2, 0, 0, 5);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  fake.lines = 0;
+  /* bus_reset releases everything */
+  talker_at_rest();
+  uint8_t reset[4] = {10, 0, 0, 0};
+  command(XU_OPS_BUS_RESET, 0, reset, 4, 0, 0, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(engine.role, XU_ROLE_NONE);
+  /* the next ATN phase starts from the held CLK */
+  talker_at_rest();
+  iec(XU_OPS_IEC_TALK, DEV, 15);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(fake.outputs, DATA);
 }
 
 static void test_role_release(void) {
@@ -807,6 +872,7 @@ void test_iec(void) {
   test_held_clk_read_bound();
   test_silent_talker();
   test_other_device_absent();
+  test_ops_release_clk_first();
   test_role_release();
   test_line_ops();
   test_listen_write();
