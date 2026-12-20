@@ -6,9 +6,13 @@ build-backend = "setuptools.build_meta"
 name = "xumer"
 version = "0.1.0"
 description = "Host library and tool for the xumer ZoomFloppy firmware"
+readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = ["libusb1>=3.3", "numpy>=2.0", "tqdm>=4.66", "vagrant-moses[images]>=0.44.0"]
+
+[project.urls]
+Source = "https://github.com/anarkiwi/xumer"
 
 [project.scripts]
 xumer = "xumer.cli:main_exit"

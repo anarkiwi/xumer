@@ -22,9 +22,10 @@ License: Apache-2.0.
 
 ## Python clients
 
-Install the host package at an immutable Git commit. In a client project,
-use `xumer @ git+https://github.com/anarkiwi/xumer.git@COMMIT` with the
-full tested commit ID in place of COMMIT. Install Git and libusb 1.0 on
-the host. The wheel includes the generated protocol constants. Build
-firmware separately from the matching checkout. A client pin carries no
-hardware qualification. Only hardware-tested builds receive release tags.
+Install the host package from PyPI (`pip install xumer`), with libusb 1.0
+on the host. Only hardware-tested builds receive release tags, and each
+release tag is published to PyPI by `.github/workflows/publish.yml`. The
+wheel includes the generated protocol constants. Build firmware
+separately from the tagged checkout. Between releases a client may pin
+`xumer @ git+https://github.com/anarkiwi/xumer.git@COMMIT` with a full
+commit ID; such a pin carries no hardware qualification.
