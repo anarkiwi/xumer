@@ -3,7 +3,7 @@
 import pytest
 
 from tests.helpers import identify_bytes
-from xumer.adapter import Adapter, candidates
+from xumer.adapter import STALE_PACKETS, STALE_WAIT_S, Adapter, Pending, candidates
 from xumer.constants import CLAIM_POLL_S, CLAIM_RETRY_S, Op, Status
 from xumer.errors import (
     AdapterNotFound,
@@ -121,6 +121,43 @@ def test_status_for_another_command(backend, board):
         board.faults.add("drop_status")
         with pytest.raises(ProtocolError, match="tag"):
             adapter.command(Op.echo)
+
+
+STALE = b"XS\x41\x01\xb4\xb2" + b"\0" * 10
+
+
+def test_open_drops_a_stale_status(backend, board, clock):
+    board.present().queue.append((0.0, STALE))
+    with Adapter.open(backend=backend) as adapter:
+        assert adapter.stale == 1
+        assert adapter.command(Op.echo)[1].op == Op.echo
+    board.present().queue.extend([(0.0, STALE)] * (STALE_PACKETS + 1))
+    start = clock.now
+    with Adapter.open(backend=backend, clock=clock) as adapter:
+        assert adapter.stale == STALE_PACKETS
+        assert clock.now - start < STALE_WAIT_S
+    with Adapter.open(backend=backend) as adapter:
+        assert adapter.stale == 1
+
+
+def test_mismatch_resyncs(backend, board):
+    with Adapter.open(backend=backend) as adapter:
+        board.present().queue.extend([(0.0, STALE), (0.0, STALE)])
+        with pytest.raises(ProtocolError, match="tag 45748"):
+            adapter.command(Op.echo)
+        assert adapter.command(Op.echo)[1].op == Op.echo
+
+
+def test_status_deadline_covers_the_whole_command(backend, clock):
+    with Adapter.open(backend=backend, clock=clock) as adapter:
+        pending = adapter.send(Op.echo, timeout=1.0)
+        assert adapter.left(pending) == pytest.approx(1.0 + adapter.timeout)
+        clock.sleep(1.0 + adapter.timeout)
+        with pytest.raises(XumerTimeout, match="no status in time"):
+            adapter.left(pending)
+        with pytest.raises(XumerTimeout, match="no status in time"):
+            adapter.receive_in(pending, 4, chunk=4)
+        assert adapter.left(Pending(Op.echo, 1, clock.now + 0.25)) == pytest.approx(0.25)
 
 
 def test_abort_reply(backend, board):

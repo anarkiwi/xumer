@@ -198,3 +198,4 @@ its source is not needed.
 | 2026-12-20 | `docs/spec/verification.md` 2.12 (spec-2-12-unstable 924277e); public facts about CBM DOS B-P and U1 | xumer; public | 2.12 unstable sectors told from bus faults by two transfers of one buffer (note 126) |
 | 2026-12-20 | `docs/spec/verification.md` stage 3 drive detection (spec-3-0-models be0bcf9); xumer's own record `stage2-b62402d99fda-20261220T010450Z.jsonl` | xumer; build b62402d | 3.0c after a reset by state, 2.12 records DOS codes (note 127) |
 | 2026-12-20 | `docs/spec/host-api.md` read_memory/write_memory (spec-mr-pages 307cd7b) | xumer | memory chunks within one page (note 128) |
+| 2026-12-20 | `docs/spec/usb.md`, `errors.md`, `transports.md`, `drivecode.md` (watchdog); xumer's own log `stage3-hang.log` | xumer; build b62402d | bounded srq_write, dropped OUT data of ended commands, host transfer bounds and resync (note 129) |

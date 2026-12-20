@@ -79,6 +79,8 @@ FLAG_CLK2 = 1 << 0
 STREAM_TRANSFER = HOST["stream_transfer_bytes"]
 STREAM_INFLIGHT = HOST["stream_inflight"]
 TRACE_BYTES = 1 << 16
+STALE_WAIT_S = 0.02
+STALE_PACKETS = 4
 
 
 @dataclasses.dataclass
@@ -119,11 +121,11 @@ class ResetResult:
 
 @dataclasses.dataclass(frozen=True)
 class Pending:
-    """A command sent whose status has not been read."""
+    """A command sent whose status has not been read; expires is on the adapter's clock."""
 
     op: int
     tag: int
-    deadline: float
+    expires: float
 
 
 def unpowered(lines):
@@ -248,6 +250,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
         self._tags = itertools.count(1)
         self._open = True
         self._used = False
+        self.stale = 0
         self._trace = None
         self._iec = None
         self._dos = None
@@ -305,6 +308,11 @@ class Adapter:  # pylint: disable=too-many-public-methods
                 identity=identity,
             )
         adapter = cls(handle, identity, on_close=close, timeout=timeout, clock=clock)
+        try:
+            adapter.stale = adapter.resync()
+        except BaseException:
+            handle.close()
+            raise
         if identity.spec_digest != SPEC_DIGEST:
             warnings.warn(
                 f"device spec digest {identity.spec_digest.hex()} differs from the "
@@ -377,14 +385,34 @@ class Adapter:  # pylint: disable=too-many-public-methods
         )
         self._used = True
         self.handle.bulk_out(EP_OUT, header + bytes(params), self.timeout)
-        return Pending(op, tag, timeout + self.timeout)
+        return Pending(op, tag, self.clock.monotonic() + timeout + self.timeout)
+
+    def left(self, pending):
+        """Seconds left until a sent command's status is overdue; XumerTimeout once it is."""
+        left = pending.expires - self.clock.monotonic()
+        if left <= 0:
+            raise XumerTimeout(f"op 0x{pending.op:02x}: no status in time")
+        return left
+
+    def resync(self):
+        """Abort, then drop IN packets left from an earlier command; returns how many."""
+        self.abort()
+        dropped = 0
+        for _ in range(STALE_PACKETS):
+            try:
+                self.handle.bulk_in(EP_IN, BANK_BYTES, STALE_WAIT_S)
+            except XumerTimeout:
+                break
+            dropped += 1
+        return dropped
 
     def receive_status(self, pending, raw=None):
         """Read (unless raw holds it) and check the status block of a sent command."""
         if raw is None:
-            raw = self.handle.bulk_in(EP_IN, STATUS_BYTES, pending.deadline)
+            raw = self.handle.bulk_in(EP_IN, STATUS_BYTES, self.left(pending))
         status = parse_status(raw)
         if status.tag != pending.tag or status.op != pending.op:
+            self.resync()
             raise ProtocolError(
                 f"status for op 0x{status.op:02x} tag {status.tag}, "
                 f"sent 0x{pending.op:02x} tag {pending.tag}"
@@ -401,7 +429,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
         try:
             while total < in_len:
                 want = min(chunk, in_len - total)
-                data = self.handle.bulk_in(EP_IN, want, pending.deadline)
+                data = self.handle.bulk_in(EP_IN, want, self.left(pending))
                 total += len(data)
                 chunks.append(data)
                 arrivals.append((self.clock.monotonic(), total))
@@ -425,7 +453,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
                 sizes,
                 STATUS_BYTES,
                 inflight=STREAM_INFLIGHT,
-                timeout=pending.deadline,
+                timeout=self.left(pending),
                 on_data=on_data,
             )
             status = self.receive_status(pending, after)
@@ -434,19 +462,25 @@ class Adapter:  # pylint: disable=too-many-public-methods
         return data, status
 
     def send_out(self, pending, data, *, chunk, progress=None):
-        """OUT data, chunk bytes per write, then the status; a timeout aborts and raises."""
+        """OUT data, chunk bytes per write, then the status; a timeout aborts and raises.
+
+        A command that ended before taking all the data is followed by resync().
+        """
         try:
             for start in range(0, len(data), chunk):
                 part = data[start : start + chunk]
-                self.handle.bulk_out(EP_OUT, part, pending.deadline)
+                self.handle.bulk_out(EP_OUT, part, self.left(pending))
                 if progress is not None:
                     progress.update(len(part))
-            return self.receive_status(pending)
+            status = self.receive_status(pending)
         except XumerTimeout as err:
             return self._timed_out(pending, b"", err)
+        if status.code != Status.ok and status.count < len(data):
+            self.resync()
+        return status
 
     def _timed_out(self, pending, data, err):
-        self.abort()
+        self.resync()
         raise XumerTimeout(f"op 0x{pending.op:02x}: no status in time", partial=data) from err
 
     def command(self, op, *, flags=0, params=b"", out=b"", in_len=0, timeout=None):
@@ -457,9 +491,9 @@ class Adapter:  # pylint: disable=too-many-public-methods
         data = b""
         try:
             if out:
-                self.handle.bulk_out(EP_OUT, bytes(out), pending.deadline)
+                self.handle.bulk_out(EP_OUT, bytes(out), self.left(pending))
             if in_len:
-                data = self.handle.bulk_in(EP_IN, in_len, pending.deadline)
+                data = self.handle.bulk_in(EP_IN, in_len, self.left(pending))
             status = self.receive_status(pending)
         except XumerTimeout as err:
             self._timed_out(pending, data, err)
@@ -558,8 +592,8 @@ class Adapter:  # pylint: disable=too-many-public-methods
         try:
             for start in range(0, len(data), ECHO_CHUNK):
                 chunk = data[start : start + ECHO_CHUNK]
-                self.handle.bulk_out(EP_OUT, chunk, pending.deadline)
-                got += self.handle.bulk_in(EP_IN, len(chunk), pending.deadline)
+                self.handle.bulk_out(EP_OUT, chunk, self.left(pending))
+                got += self.handle.bulk_in(EP_IN, len(chunk), self.left(pending))
             status = self.receive_status(pending)
         except XumerTimeout as err:
             self._timed_out(pending, bytes(got), err)

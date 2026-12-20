@@ -3,6 +3,7 @@
 #include "bus.h"
 #include "check.h"
 #include "fake_hw.h"
+#include "guards.h"
 #include "harness.h"
 
 #define CLK XU_LINE(CLK)
@@ -274,6 +275,49 @@ static void test_srq_write(void) {
   CHECK_EQ(flags(), RETRACTED);
 }
 
+/* The drive stops after its first burst: the write ends with timeout within
+ * the command's ticks, lines released, and its unsent OUT data is dropped
+ * without a status of its own. */
+static void write_stops(uint8_t op, uint8_t fl, unsigned packets) {
+  static const uint8_t sizes[] = {32, 32, 32, 32, 32, 32, 8};
+  uint8_t data[200] = {0};
+  setup(HARNESS_FULL);
+  drive_code();
+  fake.drive.stop_after = 1;
+  command(op, fl, 0, 0, sizeof(data), 0, TIMEOUT_MS);
+  write_packets(data, sizes, packets);
+  unsigned polls = run(POLLS);
+  CHECK(polls);
+  CHECK(polls <= xu_ms_to_ticks(TIMEOUT_MS, XU_TICKS_PER_S) + 2);
+  CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
+  CHECK_EQ(flags(), RETRACTED);
+  CHECK_EQ(count(), 64);
+  CHECK_EQ(fake.outputs, 0);
+  CHECK_EQ(fake.drive.bursts, 1);
+}
+
+static void test_write_stops(void) {
+  static const uint8_t ops[][2] = {
+      {XU_OPS_SRQ_WRITE, 0}, {XU_OPS_SRQ_WRITE, CLK2}, {XU_OPS_XB_WRITE, 0}};
+  for (unsigned k = 0; k < sizeof(ops) / sizeof(ops[0]); k++) {
+    write_stops(ops[k][0], ops[k][1], 7);
+    unsigned in_count = fake.in_count;
+    CHECK_EQ(run(POLLS), 0);
+    CHECK_EQ(fake.out_count, 0);
+    CHECK_EQ(fake.in_count, in_count);
+    command(XU_OPS_ECHO, 0, 0, 0, 0, 0, TIMEOUT_MS);
+    CHECK(run(POLLS));
+    CHECK_EQ(status()[2], XU_OPS_ECHO);
+    CHECK_EQ(op_status(), XU_STATUS_OK);
+  }
+  write_stops(XU_OPS_SRQ_WRITE, CLK2, 5);
+  command(XU_OPS_ECHO, 0, 0, 0, 0, 0, TIMEOUT_MS);
+  CHECK(run(POLLS));
+  CHECK_EQ(status()[2], XU_OPS_ECHO);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(fake.out_count, 0);
+}
+
 #define UNIT XU_STREAM_UNIT_BYTES
 #define ATN XU_LINE(ATN)
 #define SRQ XU_LINE(SRQ)
@@ -425,6 +469,7 @@ void test_fast(void) {
   test_srq_read();
   test_srq_sync_lost();
   test_srq_write();
+  test_write_stops();
   test_stream_done();
   test_stream_stop();
   test_stream_errors();

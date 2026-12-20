@@ -1,11 +1,9 @@
 """The capture stream: framing, the queued IN reads and srq_stream against FakeAdapter."""
 
-import types
-
 import numpy as np
 import pytest
 
-from tests.helpers import FULL_CAPS, image_data
+from tests.helpers import FULL_CAPS, USB1, Wire, image_data
 from tests.test_fast import Counter, opened
 from xumer import errors, hexfile, stream
 from xumer.backend import DeviceInfo, Handle, LibusbHandle
@@ -146,79 +144,9 @@ def test_queued_reads_default():
     )
 
 
-class USBError(Exception):
-    """Stand-in libusb error."""
-
-
-USB1 = types.SimpleNamespace(
-    USBError=USBError,
-    TRANSFER_COMPLETED=0,
-    TRANSFER_ERROR=1,
-    TRANSFER_TIMED_OUT=2,
-    TRANSFER_CANCELLED=3,
-    TRANSFER_STALL=4,
-    TRANSFER_NO_DEVICE=5,
-)
-
-
-class Wire:
-    """libusb's side: submitted transfers complete in order with scripted replies."""
-
-    def __init__(self, replies):
-        self.replies = list(replies)
-        self.pending = []
-        self.cancelled = 0
-        self.most = 0
-
-    def getTransfer(self):  # pylint: disable=invalid-name
-        return Transfer(self)
-
-    def handleEventsTimeout(self, tv):  # pylint: disable=invalid-name
-        assert tv > 0
-        transfer = self.pending.pop(0)
-        transfer.status, data = self.replies.pop(0) if self.replies else (3, b"")
-        transfer.data = data[: transfer.size]
-        transfer.submitted = False
-
-
-class Transfer:
-    """One libusb transfer."""
-
-    def __init__(self, wire):
-        self.wire, self.size, self.submitted, self.status, self.data = wire, 0, False, None, b""
-
-    def setBulk(self, endpoint, size, timeout):  # pylint: disable=invalid-name
-        assert endpoint == 0x82 and timeout > 0
-        self.size = size
-
-    def submit(self):
-        self.submitted = True
-        self.wire.pending.append(self)
-        self.wire.most = max(self.wire.most, len(self.wire.pending))
-
-    def isSubmitted(self):  # pylint: disable=invalid-name
-        return self.submitted
-
-    def getStatus(self):  # pylint: disable=invalid-name
-        return self.status
-
-    def getActualLength(self):  # pylint: disable=invalid-name
-        return len(self.data)
-
-    def getBuffer(self):  # pylint: disable=invalid-name
-        return bytearray(self.data) + bytearray(self.size - len(self.data))
-
-    def cancel(self):
-        self.wire.cancelled += 1
-        if self.wire.cancelled > 2:
-            raise USBError("already done")
-        self.wire.pending.remove(self)
-        self.submitted, self.status = False, USB1.TRANSFER_CANCELLED
-
-
 def queued(replies, sizes, inflight=3):
     wire = Wire(replies)
-    handle = LibusbHandle(USB1, DeviceInfo(1, 2, 3, 4), wire, wire)
+    handle = LibusbHandle(USB1, DeviceInfo(1, 2, 3, 4), wire, wire, wire.clock)
     return wire, handle.bulk_in_queued(0x82, sizes, 16, inflight=inflight, timeout=1.0)
 
 

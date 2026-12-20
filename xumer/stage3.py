@@ -286,7 +286,7 @@ class Stage3(Stage2):
         monitor.send_command(entry, 0, OP_J)
         in_len = stream.in_len_for(max_bytes)
         pending = adapter.send(Op.srq_stream, flags=1, in_len=in_len, timeout=2.0)
-        first = adapter.handle.bulk_in(EP_IN, FIRST_READ, pending.deadline)
+        first = adapter.handle.bulk_in(EP_IN, FIRST_READ, adapter.left(pending))
         self.clock.sleep(STOP_PAUSE_S)
         if len(first) < FIRST_READ:
             rest, status = b"", adapter.receive_status(pending)

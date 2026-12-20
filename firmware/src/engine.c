@@ -43,6 +43,7 @@ void xu_engine_session_reset(xu_engine_t *e) {
   e->session.identified = 0;
   e->session.version_ok = 0;
   e->state = XU_ENG_IDLE;
+  e->drop = 0;
   e->role = XU_ROLE_NONE;
   set_outputs(e, 0);
   xu_hw_fine_end();
@@ -81,6 +82,7 @@ void xu_engine_finish(xu_engine_t *e, uint8_t code) {
   xu_hw_fine_end();
   xu_status_pack(e->status, &e->cmd, code, e->flags, xu_hw_lines(), e->count,
                  e->detail);
+  e->drop = e->out_left;
   e->state = XU_ENG_FLUSH;
 }
 
@@ -214,6 +216,20 @@ static void run(xu_engine_t *e, uint32_t now) {
   }
 }
 
+/* OUT data of a command that ended before taking it all: packets that are
+ * not a command header are dropped, up to the bytes the command had left. */
+static uint8_t dropped(xu_engine_t *e, uint8_t decoded, uint8_t n) {
+  if (!e->drop) {
+    return 0;
+  }
+  if (decoded == XU_STATUS_OK || n > e->drop) {
+    e->drop = 0;
+    return 0;
+  }
+  e->drop -= n;
+  return 1;
+}
+
 static void start(xu_engine_t *e, uint32_t now) {
   uint8_t buf[BANK];
   int16_t n = xu_hw_out_packet(buf);
@@ -221,6 +237,9 @@ static void start(xu_engine_t *e, uint32_t now) {
     return;
   }
   uint8_t decoded = xu_cmd_decode(buf, (uint8_t)n, &e->cmd);
+  if (dropped(e, decoded, (uint8_t)n)) {
+    return;
+  }
   e->code = xu_cmd_verdict(&e->cmd, decoded, &e->session, e->caps);
   e->start = now;
   e->limit = xu_ms_to_ticks(xu_cmd_timeout_ms(&e->cmd), XU_TICKS_PER_S);
@@ -311,6 +330,7 @@ uint8_t xu_engine_abort(xu_engine_t *e,
   set_outputs(e, 0);
   xu_hw_fine_end();
   e->state = XU_ENG_IDLE;
+  e->drop = 0;
   xu_hw_led(0);
   return running;
 }

@@ -799,3 +799,55 @@ Raised while implementing fast_open, fast_close and XB.
      A full page now takes two memory-reads (255 + 1 bytes). The question
      for the spec: does a count byte of 0 ask for 256 bytes on every DOS?
      If so, a page would take one command.
+129. **A stage 3 run that hung in the 2 MHz length sweep, and its three
+     fixes.** On hardware, 3.2 on a 1571 hung for over 20 minutes partway
+     through the 2 MHz length sweep. The next session's first command got
+     the status of an earlier srq_write.
+     - **Adapter (OUT data of an ended command).** srq_write ends within
+       its timeout. Its go and SYNC wait is bounded by the slice and the
+       grace polls (cycle checker), and the engine checks the timeout
+       between bursts. A new fake_hw test stops the drive after one burst
+       at both clocks and for XB, and checks the timeout status within the
+       command's ticks with every line released. When a write ended before
+       it took all its OUT data, the engine used to decode each packet the
+       host still sent as a command header. Each such packet got a
+       bad_request status, and its random out_len and timeout_ms (clamped
+       to an hour) could start a discard that swallowed later commands.
+       Both leave statuses that no command waits for. Now an ended command
+       leaves the rest of its out_len to be dropped. Any OUT packet that
+       does not decode as a command header is dropped, up to those bytes,
+       with no status. The first well-formed header ends the dropping, and
+       so do abort and a USB reset.
+       Question for the spec: usb.md describes discarding only for
+       bad_request, before its status. Should this drop after the status
+       be written there?
+     - **Host (bounded waits).** Every bulk transfer is now an async libusb
+       transfer whose end the host waits for on its own clock. Should
+       libusb not end it by its timeout, the host cancels it, waits
+       RETURN_WAIT_S more, then raises XumerTimeout and keeps the
+       transfer. Before this, a blocking libusb call, and the queued reads'
+       wait for a cancelled transfer, had no bound but libusb's. A command's
+       status deadline is now one time for the whole command (its timeout
+       plus control_timeout_s), not a fresh deadline for each transfer.
+       The process was asleep with the adapter idle and an srq_write
+       status unread. That fits a host blocked inside a libusb transfer.
+       The cause is not proven, because the run left no session record.
+     - **Host (stale IN data).** Adapter.open aborts and then reads and
+       drops IN packets left by an earlier session. It reads up to
+       STALE_PACKETS packets, each with a STALE_WAIT_S timeout. abort
+       resets the banks only when a command is running, so a status already
+       in the banks outlives it. The same resync follows a status timeout,
+       a status for another command, and a fast write that ended before it
+       took all its data.
+     - **Why the drive stopped** is not settled. The sweep ran at about 28
+       transfers per second, so each gap between bursts was a few
+       milliseconds. That is far inside the 0.5 s command window and the
+       5 s idle window of a 1571 at 2 MHz, so the watchdog would need a
+       host stall of half a second. The length reached (about 1340) has no
+       bank or page boundary of its own, and the log's last progress line
+       was cut by output buffering. One candidate is the f = 8 SRQ write's
+       0.31 us set-up and hold slack. A byte the drive's CIA does not
+       complete is not a check mismatch, which the monitor would retry.
+       The drive waits for the byte, leaves after recv_empty_polls, and the
+       next srq_write gets no SYNC. A run recorded with a session file would
+       tell these apart.
