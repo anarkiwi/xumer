@@ -1194,3 +1194,50 @@ Raised while implementing fast_open, fast_close and XB.
        1571 never get ready (`timeout`, on its TALK byte; the JiffyDOS
        1581 on its secondary address), and the JiffyDOS 1541 answers with
        a reply that does not end in CR.
+
+138. **The listener's byte as one timed section.** Implements iec.md's
+     receive section (spec-listener-section 43e6369).
+     - **Cause, confirmed offline.** simavr 1.6 ran the firmware's own
+       recv_bits (iec.c and timed.S, built as for the full image, with a
+       USB bank that is always free) against a scripted talker. With the
+       receive in C, each wait cost the C between one asm wait and the
+       next (wait_load, wait_store, the 32-bit time sums, trace_edge):
+       untraced up to about 112 µs per edge, traced up to about 225 µs
+       (records written into the IN bank between edges). Two waits a
+       bit, so the listener falls behind once a bit period is shorter
+       than about 160 µs untraced and 215 µs traced; a level-triggered
+       wait then catches the next phase and the byte is lost (the
+       talker sees no frame ack and keeps CLK). The emulated drives'
+       shortest bit periods are about 184 µs (1581), 188 µs (JiffyDOS
+       1541) and 191 µs (1541, 1571): untraced reads passed with little
+       margin, traced reads failed on every drive.
+     - **Talker data valid.** In emulation the shortest CLK release of a
+       talker bit is 75 µs on the 1541 and 1571 at 1 MHz, stock and
+       JiffyDOS, and 46.5 µs on the 1581 (status read). The checker
+       bounds against the public `t_v_min`, which is under all of them;
+       test_emubus checks that each drive's release is longer.
+     - **Section.** xu_iec_recv_byte releases DATA, waits for the first
+       CLK assertion (`eoi_detect_us`, or `bit_wait_max_us` after an EOI
+       ack), then each release and assertion within `bit_wait_max_us` of
+       the edge before and the byte within `listener_byte_max_us` of the
+       first assertion; each sample reads CLK and DATA together and the
+       eighth assertion writes the frame ack. Stamps of the 16 bit edges
+       go to a fixed buffer on the caller's stack (no RAM added to bss);
+       the C unwraps them, puts fine time back across the wraps a slow
+       byte spans and writes the trace records after the section. An EOI
+       byte runs the section twice, around the EOI ack, which stays in C.
+       Trace edges of a received byte are now the CLK edges with DATA as
+       sampled at each; the talker's DATA changes between them are no
+       longer separate edges.
+     - **Bounds.** Longest sample to sample, through an edge included,
+       55 clocks (3.4 µs) against 320 for `t_v_min`; sample period 15;
+       sample to frame ack 12 clocks; each stamp within 32822 clocks of
+       the one before; longest path 193888 clocks. In simavr every byte
+       arrives with talker phases down to 5 µs, traced and untraced, a
+       byte of 8.9 ms (two wraps) arrives with fine time right after it,
+       and one past `listener_byte_max_us` gives frame.
+     - **Build.** Commit 8473498aa4711272b1a47675c7c0731824c472a4 (the build id), not dirty: full.hex sha256
+       5719796093b2ea0a55bc4f226f244df6120286d1b238a0dda7b45efb78e7cd17,
+       minimal.hex sha256
+       cd9a90b6c1a4decf3e07507b26c5c79ea07c055ed2def854867f079fdcd6fed8.
+       The commit adding this note changes only the build id.

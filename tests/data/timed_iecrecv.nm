@@ -1,0 +1,14 @@
+0000000c A xc_iecrecv_act_clocks
+00000011 A xc_iecrecv_edges
+00007fff A xc_iecrecv_limit_max
+00000002 A xc_iecrecv_release_offset
+00000007 A xc_iecrecv_stamp_offset
+00004bd8 T xt_iecrecv_ack
+00004b50 T xt_iecrecv_enter
+00004c48 T xt_iecrecv_exit
+00004ba8 T xt_iecrecv_loop
+00004b9a T xt_iecrecv_next
+00004b8a T xt_iecrecv_release
+00004ba8 T xt_iecrecv_sample
+00004bcc T xt_iecrecv_stamp
+00004b8c T xt_iecrecv_start

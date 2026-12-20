@@ -297,6 +297,54 @@ def test_cyclecheck_iecsend_catches_changes(monkeypatch):
     assert failing(check_iecsend()) == {"CLK held per bit"}
 
 
+IECRECV = (DATA / "timed_iecrecv.dis").read_text()
+IECRECV_NM = (DATA / "timed_iecrecv.nm").read_text()
+
+
+def check_iecrecv(disassembly=IECRECV, **consts):
+    return check_timed(disassembly, IECRECV_NM, **consts)
+
+
+def test_cyclecheck_iecrecv_bounds_every_edge():
+    lines, failures = check_iecrecv()
+    assert not failures
+    assert "iecrecv | sample period | <= 16 | [15] | ok" in lines
+    assert "iecrecv | CLK edge -> its sample, traced or not | < 320 | 55 | ok" in lines
+    assert "iecrecv | CLK released -> DATA sample | < 320 | 55 | ok" in lines
+    assert "iecrecv | sample -> frame ack write | = 12 | [12] | ok" in lines
+    assert "iecrecv | 8th bit -> frame ack | <= 320 | 12 | ok" in lines
+    assert "iecrecv | edges loaded | [17] | [17] | ok" in lines
+
+
+def test_cyclecheck_iecrecv_catches_changes(monkeypatch):
+    def changed(old, new):
+        assert IECRECV.count(old) == 1
+        return IECRECV.replace(old, new)
+
+    slow = changed("4bac:\t22 70       \tandi\tr18, 0x02", "4bac:\t22 70       \tlpm")
+    assert failing(check_iecrecv(slow)) == {
+        "sample period",
+        "sample -> timestamp read",
+        "sample -> frame ack write",
+    }
+    edges = changed("ldi\tr21, 0x11", "ldi\tr21, 0x10")
+    assert failing(check_iecrecv(edges)) == {"edges loaded"}
+    assert failing(check_iecrecv(xc_iecrecv_act_clocks=11)) == {"sample -> frame ack write"}
+    assert failing(check_iecrecv(xc_iecrecv_stamp_offset=6)) == {"sample -> timestamp read"}
+    assert failing(check_iecrecv(xc_iecrecv_release_offset=3)) == {
+        "release write -> start stamp read"
+    }
+    assert failing(check_iecrecv(xc_iecrecv_limit_max=0xFFE0)) == {"edge to edge under a wrap"}
+    monkeypatch.setitem(spec.SPEC["iec"]["public"], "t_v_min", 3)
+    assert failing(check_iecrecv()) == {
+        "CLK edge -> its sample, traced or not",
+        "CLK released -> DATA sample",
+    }
+    monkeypatch.setitem(spec.SPEC["iec"]["public"], "t_v_min", 20)
+    monkeypatch.setitem(spec.SPEC["iec"], "listener_byte_max_us", 30000)
+    assert failing(check_iecrecv()) == {"longest path"}
+
+
 def test_sessiondump_decodes_commands_statuses_and_traces(clock, tmp_path, capsys):
     path = tmp_path / "s.session.jsonl"
     recording = RecordingBackend(FakeBackend(clock, [drive_board(clock)]), path, clock.monotonic)

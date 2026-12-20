@@ -116,4 +116,31 @@ void xu_hw_wait(xu_wait_t *w);
  * stay as they are; CLK is left asserted and DATA released. */
 void xu_hw_send_byte(xu_wait_t *w, uint8_t byte, uint8_t outputs);
 
+/* A byte received as listener (docs/spec/iec.md#byte-sequences), steps 2
+ * to 6 in one timed section: the outputs become release, then CLK asserted
+ * within first_limit clocks, then each bit's CLK release (DATA read) and
+ * assertion within limit clocks of the edge before and left clocks of the
+ * first assertion; at the eighth assertion the outputs become ack. count is
+ * the edges seen, the first assertion included: XU_RECV_EDGES when the byte
+ * came. t_release, t and gap place the write and the edges in fine time;
+ * data bit i is DATA at edge i (1 asserted), lines the last sample. */
+#define XU_RECV_EDGES 17
+
+typedef struct {
+  uint8_t release;
+  uint8_t ack;
+  uint16_t first_limit;
+  uint16_t limit;
+  uint32_t left;
+  uint8_t count;
+  uint8_t byte;
+  uint8_t lines;
+  uint32_t data;
+  uint32_t t_release;
+  uint32_t t;
+  uint16_t gap[XU_RECV_EDGES - 1];
+} xu_recv_t;
+
+void xu_hw_recv_byte(xu_recv_t *r);
+
 #endif

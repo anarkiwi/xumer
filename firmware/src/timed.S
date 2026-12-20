@@ -1,8 +1,9 @@
 /* Timed sections (docs/spec/timing.md#cycle-checker): the sniff loop
  * (docs/spec/trace.md#sniff), release_time's poll
  * (docs/spec/iec.md#raw-line-access), the wait loop of the IEC ops
- * (docs/spec/iec.md#adapter-obligations) and the byte send
- * (docs/spec/iec.md#jiffydos-detection). tools/cyclecheck.py checks them in
+ * (docs/spec/iec.md#adapter-obligations), the byte send
+ * (docs/spec/iec.md#jiffydos-detection) and the byte receive
+ * (docs/spec/iec.md#byte-sequences). tools/cyclecheck.py checks them in
  * the linked ELF. */
 #include <avr/io.h>
 
@@ -530,6 +531,177 @@ xt_iecsend_release:
   clr r25
   .global xt_iecsend_exit
 xt_iecsend_exit:
+  ret
+
+#define RECV_CLK (1 << XU_PINS_CLK_IN_BIT)
+
+  .global xc_iecrecv_release_offset
+  .set xc_iecrecv_release_offset, XU_IECRECV_RELEASE_OFFSET
+  .global xc_iecrecv_stamp_offset
+  .set xc_iecrecv_stamp_offset, XU_IECRECV_STAMP_OFFSET
+  .global xc_iecrecv_act_clocks
+  .set xc_iecrecv_act_clocks, XU_IECRECV_ACT_CLOCKS
+  .global xc_iecrecv_limit_max
+  .set xc_iecrecv_limit_max, XU_IECRECV_LIMIT_MAX
+  .global xc_iecrecv_edges
+  .set xc_iecrecv_edges, XU_IECRECV_EDGES
+
+/* uint8_t xu_iec_recv_byte(xu_iecrecv_t *r): r24:r25 = r. Writes release to
+ * port D, then waits for each CLK edge in turn: the first assertion within
+ * first_limit clocks of the start, every later edge within limit clocks of
+ * the edge before and the left clocks counted from the first assertion.
+ * Each sample reads CLK and DATA together; a release's sample gives the
+ * bit (DATA released is 1, low bit first). The last assertion writes ack at
+ * once. Stamps of the edges after the first go to stamps. Returns 1 when
+ * every edge came. Registers: r2 byte, r4:r5 DATA at each edge after the
+ * first (1 asserted, the latest in bit 15), r6:r7 limit, r10:r12 left, r17
+ * sample, r18 scratch, r19 ack, r20 the CLK input bits awaited, r21 edges
+ * pending, r22:r23 this wait's limit, r24:r25 timer, r26:r27 stamps,
+ * r28:r29 the last edge's stamp (the start's before the first), r30:r31 r. */
+  .global xu_iec_recv_byte
+  .global xt_iecrecv_enter
+xu_iec_recv_byte:
+xt_iecrecv_enter:
+  cli
+  push r2
+  push r4
+  push r5
+  push r6
+  push r7
+  push r10
+  push r11
+  push r12
+  push r17
+  push r28
+  push r29
+  movw r30, r24
+  ldd r19, Z+XU_IECRECV_ACK
+  ldd r6, Z+XU_IECRECV_LIMIT
+  ldd r7, Z+XU_IECRECV_LIMIT+1
+  ldd r10, Z+XU_IECRECV_LEFT
+  ldd r11, Z+XU_IECRECV_LEFT+1
+  ldd r12, Z+XU_IECRECV_LEFT+2
+  ldd r22, Z+XU_IECRECV_FIRST_LIMIT
+  ldd r23, Z+XU_IECRECV_FIRST_LIMIT+1
+  ldd r26, Z+XU_IECRECV_STAMPS
+  ldd r27, Z+XU_IECRECV_STAMPS+1
+  clr r2
+  clr r4
+  clr r5
+  clr r20
+  ldi r21, XU_IECRECV_EDGES
+  ldd r18, Z+XU_IECRECV_RELEASE
+  .global xt_iecrecv_release
+xt_iecrecv_release:
+  out IO(PORTD), r18
+  .global xt_iecrecv_start
+xt_iecrecv_start:
+  lds r28, MEM(TCNT1L)
+  lds r29, MEM(TCNT1H)
+  std Z+XU_IECRECV_START, r28
+  std Z+XU_IECRECV_START+1, r29
+  rjmp xt_iecrecv_loop
+  .global xt_iecrecv_next
+xt_iecrecv_next:
+  movw r22, r6
+  tst r12
+  brne xt_iecrecv_loop
+  cp r10, r22
+  cpc r11, r23
+  brsh xt_iecrecv_loop
+  movw r22, r10
+  .global xt_iecrecv_loop
+  .global xt_iecrecv_sample
+xt_iecrecv_loop:
+xt_iecrecv_sample:
+  in r17, IO(PIND)
+  mov r18, r17
+  andi r18, RECV_CLK
+  cp r18, r20
+  breq xt_iecrecv_stamp
+  lds r24, MEM(TCNT1L)
+  lds r25, MEM(TCNT1H)
+  sub r24, r28
+  sbc r25, r29
+  cp r24, r22
+  cpc r25, r23
+  brlo xt_iecrecv_loop
+  add r24, r28
+  adc r25, r29
+  clr r18
+  rjmp .Liecrecv_leave
+  .global xt_iecrecv_stamp
+xt_iecrecv_stamp:
+  lds r24, MEM(TCNT1L)
+  lds r25, MEM(TCNT1H)
+  dec r21
+  brne .Liecrecv_kept
+  .global xt_iecrecv_ack
+xt_iecrecv_ack:
+  out IO(PORTD), r19
+.Liecrecv_kept:
+  cpi r21, XU_IECRECV_EDGES - 1
+  brne .Liecrecv_bit
+  std Z+XU_IECRECV_FIRST, r24
+  std Z+XU_IECRECV_FIRST+1, r25
+  rjmp .Liecrecv_turn
+.Liecrecv_bit:
+  movw r22, r24
+  sub r22, r28
+  sbc r23, r29
+  sub r10, r22
+  sbc r11, r23
+  sbc r12, r1
+  brcc .Liecrecv_room
+  clr r10
+  clr r11
+  clr r12
+.Liecrecv_room:
+  st X+, r24
+  st X+, r25
+  sec
+  sbrc r17, XU_PINS_DATA_IN_BIT
+  clc
+  ror r5
+  ror r4
+  tst r20
+  breq .Liecrecv_turn
+  clc
+  sbrc r17, XU_PINS_DATA_IN_BIT
+  sec
+  ror r2
+.Liecrecv_turn:
+  movw r28, r24
+  ldi r18, RECV_CLK
+  eor r20, r18
+  tst r21
+  breq .Liecrecv_done
+  rjmp xt_iecrecv_next
+.Liecrecv_done:
+  ldi r18, 1
+.Liecrecv_leave:
+  std Z+XU_IECRECV_EXIT, r24
+  std Z+XU_IECRECV_EXIT+1, r25
+  std Z+XU_IECRECV_PENDING, r21
+  std Z+XU_IECRECV_BYTE, r2
+  std Z+XU_IECRECV_SAMPLE, r17
+  std Z+XU_IECRECV_DATA, r4
+  std Z+XU_IECRECV_DATA+1, r5
+  mov r24, r18
+  pop r29
+  pop r28
+  pop r17
+  pop r12
+  pop r11
+  pop r10
+  pop r7
+  pop r6
+  pop r5
+  pop r4
+  pop r2
+  clr r25
+  .global xt_iecrecv_exit
+xt_iecrecv_exit:
   ret
 
   .section .sniff_table, "aw", @nobits

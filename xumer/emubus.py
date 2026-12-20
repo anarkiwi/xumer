@@ -35,7 +35,10 @@ class BusError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Timing:  # pylint: disable=too-many-instance-attributes
-    """The values the step list runs on, in microseconds; defaults from [iec]."""
+    """The values the step list runs on, in microseconds; defaults from [iec].
+
+    edge_gap_us is the listener's time from a received CLK edge to its next wait.
+    """
 
     atn_response_us: float = IEC["atn_response_max_us"]
     ready_delay_us: float = IEC["talker_ready_delay_us"]
@@ -54,6 +57,7 @@ class Timing:  # pylint: disable=too-many-instance-attributes
     listener_byte_us: float = IEC["listener_byte_max_us"]
     atn_gap_us: float = IEC["atn_gap_min_us"]
     turn_atn_last: bool = False
+    edge_gap_us: float = 0.0
 
 
 class EmuBus:
@@ -69,6 +73,7 @@ class EmuBus:
         self.t = self.bus.now_us
         self.out = 0
         self.frame = None
+        self.edges = []
 
     @classmethod
     def build(cls, roms, timing=Timing(), models=None, host_gap_us=0.0):
@@ -235,7 +240,7 @@ class EmuBus:
             self.t += timing.eoi_ack_hold_us
             self.put(self.out & ~D)
         end = self.t + timing.listener_byte_us
-        if eoi and self.edge_wait(C, end) is None:
+        if eoi and self.wait(C, C, timing.bit_wait_us) is None:
             self.fail("frame", "after EOI")
         byte = 0
         for bit in range(8):
@@ -250,9 +255,14 @@ class EmuBus:
         return byte, eoi
 
     def edge_wait(self, low, end):
-        """A wait for CLK at low within bit_wait_max_us and before end."""
+        """A wait for CLK at low within bit_wait_max_us and before end; a seen edge's
+        time is kept, then edge_gap_us spent."""
         us = min(self.timing.bit_wait_us, end - self.t)
-        return None if us <= 0 else self.wait(C, low, us)
+        seen = None if us <= 0 else self.wait(C, low, us)
+        if seen is not None:
+            self.edges.append(self.t)
+            self.t += self.timing.edge_gap_us
+        return seen
 
     def read(self, limit=256):
         """iec_read as listener to EOI or limit bytes."""

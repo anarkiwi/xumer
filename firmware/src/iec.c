@@ -30,7 +30,11 @@
 #define BUS_FREE_WAIT_US 2000
 #define BUS_FREE_POLL_US 10
 
-_Static_assert(US(XU_IEC_EOI_DETECT_US) <= XU_WAIT_LIMIT_MAX, "wait");
+_Static_assert(US(XU_IEC_EOI_DETECT_US) <= XU_IECRECV_LIMIT_MAX &&
+                   US(XU_IEC_BIT_WAIT_MAX_US) <= XU_IECRECV_LIMIT_MAX,
+               "the receive's waits are single section waits");
+_Static_assert(US(XU_IEC_LISTENER_BYTE_MAX_US) <= 0xFFFFFFUL,
+               "the receive's byte clocks fit its 24-bit count");
 /* One listener poll: a slice for the talker's ready, then the byte with its
  * EOI steps and ack gap, or its failure's release, inside the service bound
  * with a service pass to spare. */
@@ -608,49 +612,59 @@ static uint8_t send_step(xu_engine_t *e, uint32_t now, uint8_t kind) {
   return STEP_YIELD;
 }
 
-/* One byte as listener once the talker is ready; 1 when it carried EOI. */
-/* A wait for CLK at value within bit_wait_max_us and before end. */
-static uint8_t clk_wait(xu_engine_t *e, uint8_t value, uint8_t act,
-                        uint32_t end) {
-  int32_t left = (int32_t)(end - xu_hw_fine_now());
-  if (left <= 0) {
-    return 0;
+/* The receive's edges in the trace, after it: the release write, each CLK
+ * edge with DATA as sampled, and the frame ack. */
+static void recv_traced(xu_engine_t *e, uint8_t was, const xu_recv_t *r) {
+  wrote(e, was, r->release, r->t_release);
+  uint8_t keep = (uint8_t)(e->trace.lines & ~(CLK | DATA));
+  uint32_t t = r->t;
+  uint8_t lines = 0;
+  for (uint8_t i = 0; i < r->count; i++) {
+    t += i ? r->gap[i - 1] : 0;
+    lines = (uint8_t)(keep | ((i & 1) ? 0 : CLK) |
+                      (((r->data >> i) & 1) ? DATA : 0));
+    trace_edge(e, t, lines, r->release);
   }
-  uint32_t edge = US(XU_IEC_BIT_WAIT_MAX_US);
-  return wait(e, CLK, value, act,
-              (uint32_t)left < edge ? (uint32_t)left : edge);
+  e->outputs = r->release;
+  e->iec.seen = r->lines;
+  e->iec.t_seen = r->count ? t : xu_hw_fine_now();
+  if (r->count == XU_RECV_EDGES) {
+    e->outputs = r->ack;
+    trace_edge(e, t + XU_IECRECV_ACT_CLOCKS, (uint8_t)(lines | DATA), r->ack);
+  }
 }
 
+/* Steps 2 to 6 in the timed section, first_limit for the first CLK
+ * assertion: the number of CLK edges seen. */
+static uint8_t recv_run(xu_engine_t *e, uint32_t first_limit) {
+  xu_recv_t r;
+  uint8_t was = e->outputs;
+  r.release = (uint8_t)(was & ~DATA);
+  r.ack = (uint8_t)(r.release | DATA);
+  r.first_limit = (uint16_t)first_limit;
+  r.limit = (uint16_t)US(XU_IEC_BIT_WAIT_MAX_US);
+  r.left = US(XU_IEC_LISTENER_BYTE_MAX_US);
+  xu_hw_recv_byte(&r);
+  recv_traced(e, was, &r);
+  e->iec.byte = r.byte;
+  return r.count;
+}
+
+/* One byte as listener once the talker is ready; *eoi when it carried EOI. */
 static uint8_t recv_bits(xu_engine_t *e, uint8_t *eoi) {
-  xu_iec_t *s = &e->iec;
   *eoi = 0;
-  out(e, (uint8_t)(e->outputs & ~DATA));
-  uint8_t ready = wait(e, CLK, CLK, NONE, US(XU_IEC_EOI_DETECT_US));
-  if (!ready) {
+  uint8_t count = recv_run(e, US(XU_IEC_EOI_DETECT_US));
+  if (!count) {
     *eoi = 1;
     uint32_t t = out(e, (uint8_t)(e->outputs | DATA));
     delay_to(e, t + US(XU_IEC_EOI_ACK_HOLD_US));
-    out(e, (uint8_t)(e->outputs & ~DATA));
+    count = recv_run(e, US(XU_IEC_BIT_WAIT_MAX_US));
   }
-  uint32_t end = xu_hw_fine_now() + US(XU_IEC_LISTENER_BYTE_MAX_US);
-  if (!ready && !clk_wait(e, CLK, NONE, end)) {
+  if (count != XU_RECV_EDGES) {
     return XU_STATUS_FRAME;
   }
-  s->byte = 0;
-  for (uint8_t i = 0; i < BITS; i++) {
-    if (!clk_wait(e, 0, NONE, end)) {
-      return XU_STATUS_FRAME;
-    }
-    if (!(s->seen & DATA)) {
-      s->byte = (uint8_t)(s->byte | (1U << i));
-    }
-    uint8_t act = i == BITS - 1 ? (uint8_t)(e->outputs | DATA) : NONE;
-    if (!clk_wait(e, CLK, act, end)) {
-      return XU_STATUS_FRAME;
-    }
-  }
-  delay_to(e,
-           s->t_seen + XU_IECWAIT_ACT_CLOCKS + US(XU_IEC_LISTENER_ACK_GAP_US));
+  delay_to(e, e->iec.t_seen + XU_IECRECV_ACT_CLOCKS +
+                  US(XU_IEC_LISTENER_ACK_GAP_US));
   return XU_STATUS_OK;
 }
 

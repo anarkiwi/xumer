@@ -698,6 +698,74 @@ static void test_listener_byte_bound(void) {
   CHECK_EQ(fake.outputs, 0);
 }
 
+/* The CLK edges of one received byte from e[i] on, host outputs released:
+ * each release's DATA gives the bit and each hold the talker's valid time;
+ * the frame ack follows the last edge by the section's act clocks. Returns
+ * the index after the ack, or n. */
+static unsigned check_received(const edge_t *e, unsigned i, unsigned n,
+                               uint8_t byte) {
+  while (i < n && !(e[i].outputs == 0 && (e[i].lines & CLK))) {
+    i++;
+  }
+  CHECK(i + 2 * 8 + 1 < n);
+  if (i + 2 * 8 + 1 >= n) {
+    return n;
+  }
+  for (unsigned bit = 0; bit < 8; bit++) {
+    const edge_t *rel = &e[i + 1 + 2 * bit];
+    CHECK_EQ(rel->outputs, 0);
+    CHECK(!(rel->lines & CLK));
+    CHECK_EQ(!(rel->lines & DATA), (byte >> bit) & 1);
+    CHECK(rel[1].lines & CLK);
+    CHECK_EQ(rel[1].t - rel->t,
+             XU_IEC_PUBLIC_T_V_EXTERNAL_TALKER_MIN * XU_CLOCKS_PER_US);
+  }
+  const edge_t *ack = &e[i + 2 * 8 + 1];
+  CHECK_EQ(ack->outputs, DATA);
+  CHECK_EQ(ack->t - ack[-1].t, XU_IECRECV_ACT_CLOCKS);
+  return i + 2 * 8 + 2;
+}
+
+/* Each received byte is one timed section (two for an EOI byte, around the
+ * EOI ack); its trace edges, written after it, carry every CLK edge with
+ * DATA as sampled and the frame ack. A talker that stops mid-byte gives
+ * frame with the edges it made. */
+static void test_receive_section(void) {
+  static const uint8_t bytes[] = {0x35, 0xCA};
+  static edge_t e[256];
+  setup(HARNESS_FULL);
+  fake_device(DEV, bytes, sizeof(bytes));
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  unsigned first = fake.in_count;
+  fake.recvs = 0;
+  command(XU_OPS_IEC_READ, TRACE, 0, 0, 0, 2048, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(count(), 2);
+  CHECK(!(flags() & (1U << XU_STATUS_FLAGS_TRACE_OVERRUN)));
+  CHECK_EQ(fake.recvs, 3);
+  unsigned n = edges(first, e, 256);
+  unsigned i = check_received(e, 0, n, bytes[0]);
+  check_received(e, i, n, bytes[1]);
+
+  setup(HARNESS_FULL);
+  fake_device(DEV, bytes, sizeof(bytes));
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  fake.dev.stall_bits = 1;
+  first = fake.in_count;
+  command(XU_OPS_IEC_READ, TRACE, 0, 0, 0, 2048, 1000);
+  CHECK(run(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_FRAME);
+  n = edges(first, e, 256);
+  unsigned acks = 0;
+  for (i = 1; i < n; i++) {
+    acks += (e[i].outputs & DATA) && !(e[i - 1].outputs & DATA);
+  }
+  CHECK_EQ(acks, 0);
+  CHECK_EQ(fake.outputs, 0);
+}
+
 /* An ATN phase starts at least atn_gap_min_us after the previous op ended;
  * the first after power-up does not wait. */
 static void test_atn_gap(void) {
@@ -728,6 +796,7 @@ static void test_atn_gap(void) {
 }
 
 void test_iec(void) {
+  test_receive_section();
   test_listener_byte_bound();
   test_atn_gap();
   test_step_timing();

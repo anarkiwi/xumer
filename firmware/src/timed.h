@@ -61,6 +61,36 @@
  * stay under half a wrap of fine time. */
 #define XU_IECSEND_LIMIT_MAX 0x3000
 
+/* The byte receive (timed.S): DATA released, then the CLK edges of the
+ * talker's byte, each within a wait limit and the byte within its clocks
+ * left, and the frame ack at the eighth bit's CLK assertion. Byte offsets of
+ * its state. */
+#define XU_IECRECV_RELEASE 0
+#define XU_IECRECV_ACK 1
+#define XU_IECRECV_FIRST_LIMIT 2
+#define XU_IECRECV_LIMIT 4
+#define XU_IECRECV_LEFT 6
+#define XU_IECRECV_PENDING 9
+#define XU_IECRECV_BYTE 10
+#define XU_IECRECV_SAMPLE 11
+#define XU_IECRECV_START 12
+#define XU_IECRECV_FIRST 14
+#define XU_IECRECV_DATA 16
+#define XU_IECRECV_EXIT 18
+#define XU_IECRECV_STAMPS 20
+/* The first CLK assertion, then a release and an assertion per bit. */
+#define XU_IECRECV_BITS 8
+#define XU_IECRECV_EDGE_MAX (2 * XU_IECRECV_BITS)
+#define XU_IECRECV_EDGES (XU_IECRECV_EDGE_MAX + 1)
+/* Clocks from the release write to the start stamp's read, from a sample to
+ * its stamp read and from a sample to the frame ack write; a wait limit
+ * keeps each stamp within one wrap of the one before.
+ * tools/cyclecheck.py checks them in the linked ELF. */
+#define XU_IECRECV_RELEASE_OFFSET 2
+#define XU_IECRECV_STAMP_OFFSET 7
+#define XU_IECRECV_ACT_CLOCKS 12
+#define XU_IECRECV_LIMIT_MAX 0x7FFF
+
 #ifndef __ASSEMBLER__
 #include <stdint.h>
 
@@ -90,6 +120,26 @@ typedef struct {
 /* The IEC wait loop until DATA is released, then the byte's eight bits on the
  * fixed schedule from that sample; returns 1 when it was sent. */
 uint8_t xu_iec_send_byte(xu_iecsend_t *s);
+
+typedef struct {
+  uint8_t release;
+  uint8_t ack;
+  uint16_t first_limit;
+  uint16_t limit;
+  uint8_t left[3];
+  uint8_t pending;
+  uint8_t byte;
+  uint8_t sample;
+  uint16_t start;
+  uint16_t first;
+  uint16_t data;
+  uint16_t exit;
+  uint16_t *stamps;
+} xu_iecrecv_t;
+
+/* Port D to release at entry, then the byte's CLK edges; returns 1 when all
+ * came and the frame ack went out. */
+uint8_t xu_iec_recv_byte(xu_iecrecv_t *r);
 
 uint16_t xu_release_atn(void);
 uint16_t xu_release_clk(void);
