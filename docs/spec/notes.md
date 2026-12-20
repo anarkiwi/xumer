@@ -1506,3 +1506,9 @@ Raised while implementing fast_open, fast_close and XB.
      are held, for atn_free_s under ATN alone, and for atn_release_s after
      ATN's release. The stage 1 1.3 loopback failure on 72813e5 is likely
      the same race; its record is cut short, so that is not shown.
+     - **Build.** Commit ae68a114fc80a4720c298f155514a5ac6c8d7fe6 (the
+       build id), not dirty: full.hex sha256
+       e9999f556a946d448ce1ea1c503706b9aa72210d6d2fdf1e5585c5815eedfa5a,
+       minimal.hex sha256
+       24bdb2fae28efcaa0ff1ea0f3888ac4e66a3857ad50fed1832755fe81dee4ecb.
+       The commit adding this note changes only the build id.
