@@ -79,6 +79,13 @@ class Adapter:
 - Each method that needs a capability raises `NotSupported` if the bit is
   clear, before sending anything.
 
+The host gives each command one status deadline, including the control
+timeout margin. Bulk transfers use asynchronous libusb calls. On timeout,
+cancel and bound the wait for return to one more second. Retain any
+outstanding transfer until libusb releases it. At open, abort and drain
+stale IN packets with bounded reads. Repeat recovery after a status
+timeout, mismatched status or short fast write.
+
 ## IEC
 
 ```python
@@ -176,10 +183,19 @@ class Dos:
 - `write_memory`: RAM only by default (1541/1571 0x0000-0x07FF, 1581
   0x0000-0x1FFF). Other addresses need `allow_io=True`. The DOS job queue
   and its buffers can make the drive write the disk, so writes to the job
-  queue need `allow_disk_write=True, confirm=True`.
+  queue (conservatively 0x0000–0x00FF on every model) need
+  `allow_disk_write=True, confirm=True`. Refused I/O reads and writes
+  raise `SafetyRefused`.
 - `execute`: memory-execute at addr. `upload_and_run`: write_memory of
   `code` at `addr`, then execute at `entry` (default `addr`). Uploaded code
   is the caller's responsibility. These two do not inspect it.
+
+- If a directory or file load raises TransferError before the first byte,
+  read the error channel. Raise DriveError from that transfer error for
+  DOS status ≥ 20, otherwise propagate the transfer error. A silent talker
+  after EOI acknowledgement still produces `frame`.
+- `D64Result.to_image()` appends the error table when error info was
+  requested, including for a clean image.
 
 ## Transports
 
@@ -197,6 +213,10 @@ def stream.parse(raw: np.ndarray | bytes) -> StreamResult: ...
   belong to the client.
 - A failed transfer raises `XumerTimeout` or `TransferError` with
   `.partial` (the bytes moved) and `.status`.
+- For a stream end other than done, `srq_stream` raises `TransferError`
+  with the parsed result as `.partial`. Drive end names are `done`,
+  "no_index_or_timeout" and `atn`. Limit the length to stop early.
+  Live libusb queues reads. Recording, replay and simulation use serial reads.
 - `StreamResult`: raw bytes, data bytes (`uint8` array), metadata
   positions and values, the terminal status name, the terminal unit's
   counts, and the drive end name. The parser follows
@@ -208,7 +228,9 @@ def stream.parse(raw: np.ndarray | bytes) -> StreamResult: ...
 
 Disk-changing operations are refused with `SafetyRefused` (a
 `PermissionError`) unless the call has both `allow_disk_write=True` and
-`confirm=True`. Nothing is sent to the bus before the check.
+`confirm=True`. Each call checks before sending its own bytes. A preceding low-level
+listen may already have reached the bus. Secondary 1 includes ATN bytes
+0x61 and 0xF1. Channel 15 writes undergo DOS command checks.
 
 | Refused without both flags | How it is recognised |
 |---|---|

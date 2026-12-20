@@ -67,10 +67,12 @@ Used by XB, SRQ and the stream:
 
 1. The adapter makes sure it can complete the whole burst without
    USB (below), disables interrupts and asserts go.
-2. It polls the SYNC line every `poll_clocks` (6): first for
-   released, then for asserted. That poll is detection.
+2. It waits for SYNC released, polling at intervals of at most twice
+   `poll_clocks`. From that release sample it polls every `poll_clocks`
+   (6) until it detects assertion.
 3. If there is no detection within `slice_ms` (20 ms), it releases go and
-   keeps polling for `grace_cycles` (21) drive cycles. A drive that read go
+   keeps polling for `grace_cycles` (21) drive cycles only if it saw
+   SYNC released during the slice. A drive that read go
    just before the release asserts SYNC within 18 cycles
    (`drive.go_to_sync_max_cycles`), and that detection is served normally.
    Otherwise the adapter enables interrupts, services USB, and asserts go
@@ -86,10 +88,9 @@ Used by XB, SRQ and the stream:
 ### USB readiness
 
 - Read bursts start only when both IN banks are free (64 bytes of room).
-- Write bursts of k bytes start only when the bytes are already in the OUT
-  banks: for k ≤ 32 the current bank holds at least k bytes; for k > 32 the
-  current bank holds 32 and both banks are full. If the bytes do not
-  arrive within the command timeout: `out_underrun`.
+- Before asserting go, stage the entire write burst in SRAM. OUT packet
+  boundaries are independent of burst boundaries. Failure to receive
+  the burst before the command timeout gives `out_underrun`.
 - Bank hand-offs inside a burst (after byte 31) are at a fixed point of the
   loop. Every path through the byte loop has the same cycle count.
 
@@ -112,7 +113,7 @@ Drive side: `drive/proto_x.inc` (`open`, `close`), shared by nybulah's XB
 and SRQ monitors. CLK and DATA only; idle: both released.
 
 **fast_open** (the drive has just started its code): wait for CLK asserted
-alone, assert DATA, wait for CLK released, release DATA. The drive then
+with DATA released, assert DATA, wait for CLK released, release DATA. The drive then
 waits for DATA released and the bus is idle.
 
 **fast_close** (after the client sent its quit command): wait for CLK
@@ -294,6 +295,10 @@ Terminal status (`[stream.end]`):
 
 On any end the adapter completes the current data unit if it holds any
 payload (unused bytes 0, tag = its count), then sends the terminal unit.
+The firmware limits each stream to 2²⁴ − 1 data units even when the
+requested budget is larger. Reaching this limit gives truncated.
+On an abnormal end assert ATN before sending the tail and terminal unit.
+
 This tail is not timed: after an overrun it waits for banks with USB
 serviced. `in_len` is a multiple of `stream.in_len_multiple` (64) and at
 least `stream.in_len_min` (128), one data unit and the terminal unit;

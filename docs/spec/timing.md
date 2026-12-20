@@ -167,8 +167,9 @@ period and lets an edge become visible S (`sync_clocks`) after it occurs.
 | Event | Clock |
 |---|---|
 | go asserted, first poll | 0 |
-| wait: SYNC line released, then asserted | poll every `poll_clocks` (6) |
-| slice end, if no detection | `slice_ms` × 16 000 / `poll_clocks` polls after the first: go released, polling goes on for `grace_cycles` × f / `poll_clocks` more polls, then the loop leaves to service USB and starts again |
+| wait for release | at most 2 × `poll_clocks` between polls |
+| release to first assertion poll and all assertion polls | exactly `poll_clocks` (6) |
+| slice end, if no detection | `slice_ms` × 16 000 / `poll_clocks` polls after the first: go released, if SYNC was seen released polling goes on for `grace_cycles` × f / `poll_clocks` more polls, then the loop leaves to service USB and starts again |
 | detection | t = 0 for the loop below |
 
 ### XB read, burst of n
@@ -255,7 +256,8 @@ and in CI.
 | srq_read_f8 | detect → sample0..7; detect → first next-fall poll; fall poll period | =, =, = | `sample_clocks`, `next_start_clocks`, `srq_poll_clocks` |
 | srq_write_f16 | detect → first SRQ assertion; assertion → release; bit period; byte period | = | `first_clocks`, `low_clocks`, `bit_clocks`, `byte_period_clocks` |
 | stream | detect → frame; detect → first fall poll; fall poll period, on every path including bank hand-offs and the unit trailer | =, =, = | `stream_frame_check_clocks[0]`, `stream_first_fall_poll_max_clocks`, `stream_fall_poll_clocks` |
-| any | SYNC poll loop period, slice count included | = | `poll_clocks` |
+| any | SYNC assertion poll loop period, hand-over and slice count included | = | `poll_clocks` |
+| any | SYNC release poll period | ≤ | 2 × `poll_clocks` |
 | sniff | loop period; event or overflow → next sample | =, = | `sniff_sample_max_clocks`, `sniff_after_event_max_clocks` |
 | iec | ready seen → CLK asserted; 8th bit → frame ack; EOI ack → CLK | ≤ (in clocks) | `[iec]` maxima × 16 |
 

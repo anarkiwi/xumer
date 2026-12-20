@@ -170,7 +170,27 @@ end of the range.
 When more than one code applies, the first of these wins:
 `not_identified`, `version`, `bad_request`, `not_supported`.
 
+A command that ends early can leave OUT data in flight. After its
+status, the adapter drops packets up to the outstanding byte count
+without replying. The first well-formed command header ends the drop
+and starts a command immediately. Abort and USB reset cancel the drop.
+This rule is separate from discarding a rejected command's payload
+before its status.
+
+On receipt, only an accepted lines_set may preserve raw assertions.
+USB reset and SET_CONFIGURATION release all outputs and require fresh
+identification. Echo uses a 64-byte window. The host reads each piece
+back before writing the next one.
+
 ### Ops
+
+Wrong parameter lengths, unexpected OUT data, line mask bits 5–7 and
+release_time line numbers above 4 give bad_request. A sniff requires
+1 through `sniff_duration_max_ms` ms and room for at least 12 bytes.
+A nonzero IN budget on an op without IN data gets a zero-length packet
+before status. Active IEC tracing allows OUT data and IN trace records
+together. A release_time reading counts polls in units of `poll_clocks`
+starting at one. Its fixed timeout is one full 16-bit timer period.
 
 | Op | Params | OUT | IN | detail | Cap |
 |---|---|---|---|---|---|
@@ -271,9 +291,9 @@ or sniff ([errors](errors.md#abort)). The firmware releases every adapter
 output, resets both bulk endpoints (banks emptied) and replies with the
 aborted command's tag and count. No status block is sent for that command.
 The host then issues CLEAR_FEATURE(ENDPOINT_HALT) on both bulk endpoints,
-which resets the data toggles on both sides, and discards any IN transfers
+using the host stack clear-halt call to reset both toggles, and discards any IN transfers
 it had queued. With no command running, abort replies with state 0, tag 0, op 0 and
-count 0, and changes nothing.
+count 0. Even an idle abort releases every output.
 
 ## Bootloader entry
 
