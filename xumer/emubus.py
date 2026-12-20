@@ -64,7 +64,23 @@ class Timing:  # pylint: disable=too-many-instance-attributes
     edge_gap_us: float = 0.0
 
 
-class EmuBus:
+@dataclasses.dataclass(frozen=True)
+class Snapshot:
+    """One live bus and its native state, including media and pending line events."""
+
+    owner: Drives
+    state: bytes
+    timing: Timing
+    host_gap_us: float
+    bus_end: float | None
+    talks: int
+    t: float
+    out: int
+    frame: float | None
+    edges: tuple
+
+
+class EmuBus:  # pylint: disable=too-many-public-methods
     """The adapter's host side on one bus of emulated drives."""
 
     def __init__(self, drives, timing=Timing(), host_gap_us=0.0):
@@ -80,14 +96,43 @@ class EmuBus:
         self.edges = []
 
     @classmethod
-    def build(cls, roms, timing=Timing(), models=None, host_gap_us=0.0):
+    def build(cls, roms, timing=Timing(), models=None, host_gap_us=0.0, *, options=None):
         """Drives of models ({unit: model}) with roms ({model: bytes}), booted;
-        host_gap_us between the host's ops."""
+        host_gap_us between ops and optional Drive keyword arguments per unit."""
         models = models or MODELS
-        drives = {unit: Drive(model, unit, rom=roms[model]) for unit, model in models.items()}
+        options = options or {}
+        drives = {
+            unit: Drive(model, unit, rom=roms[model], **options.get(unit, {}))
+            for unit, model in models.items()
+        }
         bus = cls(drives, timing, host_gap_us)
         bus.idle(BOOT_US)
         return bus
+
+    def save(self):
+        """Take an in-memory checkpoint without advancing the wire schedule."""
+        return Snapshot(
+            self.bus,
+            self.bus.save(),
+            self.timing,
+            self.host_gap_us,
+            self.bus_end,
+            self.talks,
+            self.t,
+            self.out,
+            self.frame,
+            tuple(self.edges),
+        )
+
+    def load(self, snapshot):
+        """Rewind both sides of a checkpoint on the originating bus."""
+        if snapshot.owner is not self.bus:
+            raise ValueError("snapshot belongs to another bus")
+        self.bus.load(snapshot.state)
+        self.timing, self.host_gap_us = snapshot.timing, snapshot.host_gap_us
+        self.bus_end, self.talks = snapshot.bus_end, snapshot.talks
+        self.t, self.out, self.frame = snapshot.t, snapshot.out, snapshot.frame
+        self.edges[:] = snapshot.edges
 
     def idle(self, us):
         """Run the drives us microseconds with the host's lines as they are."""

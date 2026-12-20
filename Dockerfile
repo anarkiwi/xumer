@@ -43,11 +43,25 @@ WORKDIR /src
 COPY requirements.txt requirements-dev.txt ./
 RUN pip install -r requirements-dev.txt
 
-FROM deps AS check
+FROM deps AS fixtures
+ENV FIXTURECACHE_DIR=/opt/roms
+COPY fixtures.toml ./
+RUN fixturecache fetch fixtures.toml && fixturecache verify fixtures.toml
+ENV FIXTURECACHE_OFFLINE=1
+
+FROM deps AS drivecode
+ADD --checksum=sha256:6bb3102e7e8f56c1d593cbf0682586b5b8c9faf56c1ff850cc063504c5de5545 \
+    https://github.com/anarkiwi/nybulah/releases/download/v0.4.1/nybulah-0.4.1-drivecode.tar.gz \
+    /tmp/dc.tar.gz
+RUN tar -xzf /tmp/dc.tar.gz -C /opt dc
+
+FROM fixtures AS check
+COPY --from=drivecode /opt/dc /opt/dc
+ENV XUMER_DRIVE_CODE=/opt/dc
 COPY . .
 COPY --from=firmware /out/minimal.hex /out/full.hex /out/cyclecheck.txt artifacts/firmware/
 ARG GIT_COMMIT=
-RUN python tools/speccheck.py \
+RUN --network=none python tools/speccheck.py \
     && python tools/gen_spec.py --check \
     && black --check tools tests xumer \
     && pylint tools tests xumer \

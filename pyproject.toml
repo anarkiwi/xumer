@@ -48,4 +48,4 @@ line-length = 100
 
 [tool.pysayme]
 roots = ["tools", "tests", "xumer"]
-dists = ["pytest", "numpy", "tqdm", "libusb1", "vagrant-moses"]
+dists = ["pytest", "numpy", "tqdm", "libusb1", "vagrant-moses", "pyfixturecache"]
