@@ -782,3 +782,20 @@ Raised while implementing fast_open, fast_close and XB.
        code by adding 18, so a clean read came out as 19. Each read's
        entry is now its DOS status code: 20-29 for an error sector, and 0
        for a read that had no error.
+128. **Memory-read and memory-write within a page.** `read_memory` and
+     `write_memory` cut each chunk at the next 256-byte page boundary, with
+     at most 255 bytes per memory-read and 32 per memory-write. The fake
+     drive's M-R and M-W wrap within the page, as the 1541 did on hardware,
+     so the old chunking fails the tests.
+     Every user goes through these two functions and so is fixed with
+     them:
+     - 2.2's ROM reads, so the ROM digests recorded before this change
+       were wrong for unmatched ROMs;
+     - 2.6's vector and RAM probes;
+     - the write-protect sense;
+     - the monitor and program uploads (`Monitor.load`);
+     - the 1571 clock sense;
+     - 3.1/3.2's memory-read check.
+     A full page now takes two memory-reads (255 + 1 bytes). The question
+     for the spec: does a count byte of 0 ask for 256 bytes on every DOS?
+     If so, a page would take one command.

@@ -389,3 +389,34 @@ def test_a_failed_transfer_ends_the_talk_or_listen(clock, board, monkeypatch):
         monkeypatch.setattr(iec, "untalk", quiet)
         with pytest.raises(XumerTimeout):
             adapter.dos.status(8)
+
+
+def test_memory_chunks_stay_within_a_page(clock, board):
+    drive = board.iec.devices[10]
+    with opened(clock, board) as adapter:
+        dos = adapter.dos
+        dos.models[10] = "1541"
+        assert dos.read_memory(10, 0xC080, 600) == drive.memory[0xC080 : 0xC080 + 600].tobytes()
+        pattern = bytes(range(200))
+        dos.write_memory(10, 0x05F0, pattern)
+        assert drive.memory[0x05F0 : 0x05F0 + 200].tobytes() == pattern
+    spans = []
+    for cmd in drive.commands:
+        if cmd[:3] in (b"M-R", b"M-W"):
+            addr = cmd[3] | cmd[4] << 8
+            spans.append((cmd[:3], addr, cmd[5]))
+    assert all((addr & 0xFF) + count <= 256 for _, addr, count in spans)
+    assert spans[:4] == [
+        (b"M-R", 0xC080, 128),
+        (b"M-R", 0xC100, 255),
+        (b"M-R", 0xC1FF, 1),
+        (b"M-R", 0xC200, 216),
+    ]
+    assert (b"M-W", 0x05F0, 16) in spans and (b"M-W", 0x0600, 32) in spans
+
+
+def test_fake_drive_memory_read_wraps_within_the_page(board):
+    drive = board.iec.devices[10]
+    drive.command(b"M-R" + bytes([0xF0, 0xC0, 32]))
+    page = drive.memory[0xC000:0xC100]
+    assert drive.reply[:32] == page[0xF0:].tobytes() + page[:16].tobytes()

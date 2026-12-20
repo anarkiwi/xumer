@@ -131,6 +131,14 @@ def rom_entries(seed=0):
     return out
 
 
+def page_wrapped(addr, count):
+    """Addresses a DOS memory-read or -write of count bytes at addr touches.
+
+    Only the low byte of the address advances, so the range wraps within the page.
+    """
+    return (addr & 0xFF00) | ((addr + np.arange(count)) & 0xFF)
+
+
 def raw_name(name):
     """A file or disk name as bytes: str is ASCII, bytes are kept."""
     return name.encode("ascii") if isinstance(name, str) else bytes(name)
@@ -361,12 +369,12 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
             addr = cmd[3] | cmd[4] << 8
             count = cmd[5] if len(cmd) > 5 else 1
             self.reads += 1
-            self.reply = self.memory[addr : addr + count].tobytes() + b"\r"
+            self.reply = self.memory[page_wrapped(addr, count)].tobytes() + b"\r"
             return
         if cmd.startswith(b"M-W") and len(cmd) >= 6:
             addr, count = cmd[3] | cmd[4] << 8, cmd[5]
             payload = np.frombuffer(cmd[6 : 6 + count], dtype=np.uint8)
-            self.memory[addr : addr + payload.size] = payload
+            self.memory[page_wrapped(addr, payload.size)] = payload
             self.set_status(0)
             return
         if cmd.startswith(b"M-E") and len(cmd) >= 5:
