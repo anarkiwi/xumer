@@ -307,7 +307,11 @@ running, the head must be on the track and the disk in. Steps:
     - X = the WD1770 status at the start;
     - Y = the index level at the end (bit 1).
 11. **Close.** Switch to 1 MHz. Load seek_1571.bin again and J prep with
-    pbset = 0 (motor and LED off), side = 0 and steps = 0. W back the
+    pbset = zone shifted left 5 (motor and LED off, the track's density
+    kept), side = 0 and steps = 0. DOS sets VIA2's density bits only when
+    it steps to a new track, so with the head still on the track a
+    density of 0 makes its next read of that track fail (21 READ ERROR on
+    track 18). W back the
     saved 0x60-0xFF, PCR and port A. Port A was saved at 1 MHz, so the W
     does not change the clock, and the monitor's exit restores DOS's clock
     bit. nybulah saves port A before step 2 and clears bit 5 with a W

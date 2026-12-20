@@ -265,6 +265,18 @@ def test_monitor_reads_again_after_a_lost_in_packet(clock, setup, model, dev):
         monitor.stop()
 
 
+def test_a_1571_stream_leaves_dos_its_density(clock, setup):
+    board, hub, _, _ = setup
+    drive = board.iec.devices[8]
+    with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
+        monitor = Monitor(adapter, hub.code, 8, "1571")
+        monitor.start()
+        assert monitor.stream_1571(1, 18).result.status == "done"
+        monitor.stop()
+        assert drive.memory[0x1C00] & 0x6C == zone_1571(18) << 5
+        assert adapter.dos.read_sector(8, 18, 0)[:2] == bytes([18, 1])
+
+
 def test_monitor_upload_writes_a_lost_chunk_again(clock, setup):
     board, hub, _, _ = setup
     drive = board.iec.devices[10]

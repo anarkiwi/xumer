@@ -12,7 +12,7 @@ import numpy as np
 from xumer import capture, stream
 from xumer.constants import Lines, Op, Status, StatusFlag
 from xumer.fake import Outcome
-from xumer.fakedrive import FakeDrive
+from xumer.fakedrive import VIA2_PORT_B, FakeDrive
 from xumer.fakefast import FLAG_CLK2, SRQ, seconds
 from xumer.monitor import CLOCK_BIT, CLOCK_SENSE_1571, COMMAND, PORT_A_1571, block_check
 
@@ -30,6 +30,7 @@ READS = (Op.xb_read, Op.srq_read)
 END_DONE, END_ATN = 0x40, 0x48
 NO_2MHZ, PORT_A_KEPT = 0x10, 0x22
 WD_TRACK = 39
+PBSET_BITS = 0x6C
 PARAM_BYTES = {"arg": 10, "list": 16, "buf": 2, "len": 2}
 RAM_IO_END = {"1541": 0xC000, "1571": 0x8000, "1581": 0x8000}
 
@@ -228,6 +229,9 @@ class MonitorHub:  # pylint: disable=too-many-instance-attributes
             answer = (NO_2MHZ, 0, 0)
         elif name == "sense":
             answer = (0, self.wd_track, 0)
+        elif name == "prep":
+            port = int(memory[VIA2_PORT_B]) & ~PBSET_BITS
+            memory[VIA2_PORT_B] = port | int(memory[program.params["pbset"]]) & PBSET_BITS
         elif name == "settrk":
             self.wd_track = int(memory[program.params["arg"]])
         s.response, s.state = bytes(answer), "response"

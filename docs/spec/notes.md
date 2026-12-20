@@ -1438,3 +1438,25 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        6559ade8305420c31193cdcc4481ee6318e3a10f7afc9ebbbc92e7d4115ee086.
        The commit adding this note changes only the build id.
+147. **Stage 3 on host 17da3a8: DOS read track 18 at zone 0's density
+     after the streams.** Both streams decoded all 19 sectors, so the disk
+     read well in the same session. The close then ran as the spec said:
+     1 MHz, prep with pbset 0 (motor, LED and density bits all 0), the
+     saved zero page, PCR and port A written back, DOS's 2 MHz clock
+     restored by the monitor's exit, Q, fast_close and UNLISTEN, each with
+     a good status, and no bus reset. The first DOS read after it, U1 of
+     18/0, answered 21, READ ERROR,18,00 after 1.5 s. DOS sets VIA2's
+     density bits only when it steps to a new track, and the head was
+     still on track 18, so DOS read a zone 2 track at zone 0's bit rate.
+     The drive programs did what their parameters asked; the close's
+     parameter was the spec's, and nybulah's close may share it. The
+     close now passes pbset = zone shifted left 5: motor and LED off,
+     density kept ([drivecode](drivecode.md#1571-stream)). FakeDrive keeps
+     the density bits as DOS does, so the fake stage 3 failed the same way
+     before the change.
+     - **Build.** Commit 56387930062e5f622f04700d23f01d7b85458d53 (the
+       build id), not dirty: full.hex sha256
+       c8dcc98b3d14e56cfbb70e20653c1379c490702f9515dc98207920613a5b4fd2,
+       minimal.hex sha256
+       63b6ce2689a97486966b5bb157fdbd6b892e7d9ab323d27392d8c890e882f5db.
+       The commit adding this note changes only the build id.

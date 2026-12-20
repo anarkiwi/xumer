@@ -10,6 +10,7 @@ import hashlib
 import re
 
 import numpy as np
+from vagrant_moses.images.gcr import speed_zone
 from vagrant_moses.roms import Rom
 
 from xumer.dos import CR, sectors_per_track
@@ -260,6 +261,12 @@ def directory_listing(disk):
     return LOAD_ADDRESS.to_bytes(2, "little") + b"".join(lines) + b"\x00\x00"
 
 
+VIA2_PORT_B = 0x1C00
+DENSITY_SHIFT = 5
+DENSITY_MASK = 0x60
+GCR_MODELS = ("1541", "1571")
+
+
 class FakeDrive:  # pylint: disable=too-many-instance-attributes
     """A DOS-like drive on the simulated bus."""
 
@@ -286,6 +293,7 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         self.block_reads = {}
         self.transfers = {}
         self._sense()
+        self._set_density(self.track)
 
     def _sense(self):
         addr, bit = self.model.write_protect
@@ -293,6 +301,18 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         if self.write_protected:
             value &= ~(1 << bit)
         self.memory[addr] = value
+
+    def _set_density(self, track):
+        """The VIA2 density bits DOS sets when its head arrives on a track."""
+        if self.model.name in GCR_MODELS:
+            port = int(self.memory[VIA2_PORT_B]) & ~DENSITY_MASK
+            self.memory[VIA2_PORT_B] = port | speed_zone(track) << DENSITY_SHIFT
+
+    def density_ok(self, track):
+        """Whether VIA2's density bits are the zone of track; DOS sets them only on a seek."""
+        if self.model.name not in GCR_MODELS:
+            return True
+        return int(self.memory[VIA2_PORT_B]) & DENSITY_MASK == speed_zone(track) << DENSITY_SHIFT
 
     def reset(self):
         """Power-on state: the 73 message, no channels."""
@@ -411,7 +431,12 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
 
     def _block_read(self, sa, _drive, track, sector):
         data = self.disk.sector(track, sector)
+        if track != self.track:
+            self._set_density(track)
         self.track = track
+        if data is not None and not self.density_ok(track):
+            self.set_status(21, track, sector)
+            return
         if data is None:
             self.set_status(66, track, sector)
             return
