@@ -309,6 +309,28 @@ hardware. Contract:
 6. **Trace**: active traces and sniff produce records from the simulated
    bus edges, in the [trace](trace.md) format.
 
+### Client drive models
+
+Use `FakeBoard.full()` for a powered board on a virtual clock. Before
+opening the Adapter call `board.register(dev, drive, models)`. The IEC
+device implements FakeDrive's reset, open_start, close, receive, unlisten
+and talk_bytes methods. Raw lines use FakeIec (held, hung, boot and edge
+schedule) shared by all devices. The optional models mapping assigns
+timed Op keys to callbacks as above. Timed commands carry no IEC address.
+The last registration selects the active mapping. Call `board.select(dev)`
+to switch before identification, or between commands on boards with the
+same capabilities. IEC addressing remains independent.
+
+A callback returns bytes and an Outcome. seconds advances virtual time
+(timeout uses the command deadline), count reports bytes moved, detail
+reports bursts or the stream end code, and flags reports status flags.
+The callback may change bus.iec.held for the sampled lines. Stream data
+includes the terminal unit and counts it in the transfer. Use
+`Recording(model)` to retain timed requests, replies and held lines.
+`recording.replay()` gives a fresh callback that requires the same op,
+flags, OUT bytes and IN budget in order. Replay uses the same IEC fixture
+and raw schedule and does not rerun drive code.
+
 ## Directory listing
 
 The `$` listing is a BASIC program, but it must be parsed by its fixed
