@@ -367,6 +367,8 @@ def test_stage2_records_a_hold_the_reset_cannot_clear(clock, board, full_hex, tm
 
     stage.find_drives = find_then_hold
     assert not stage.run()
+    assert {line["step"] for line in lines if line["result"] == "noted"} == {"2.3 status: timeout"}
+    lines = [line for line in lines if line["result"] != "noted"]
     assert [(line["step"], line["result"]) for line in lines[-2:]] == [
         ("2.3 status", "fail"),
         ("recovery after 2.3 status", "held"),

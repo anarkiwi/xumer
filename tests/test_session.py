@@ -39,6 +39,22 @@ def test_record_then_replay(backend, board, tmp_path):
     assert not replay.devices()
 
 
+def test_a_session_left_open_replays(backend, tmp_path):
+    path = tmp_path / "s.jsonl"
+    backend_, close = make_backend(backend, path, None)
+    adapter = Adapter.open(backend=backend_)
+    adapter.command(Op.echo, out=b"\x01", in_len=1)
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    assert lines[0]["identify"] is None and lines[-1]["kind"] == "bulk_in"
+    replay = ReplayBackend(path)
+    with Adapter.open(backend=replay) as replayed:
+        assert replayed.command(Op.echo, out=b"\x01", in_len=1)[1].op == Op.echo
+    adapter.close()
+    close()
+    close()
+    assert json.loads(path.read_text().splitlines()[0])["identify"].startswith("58554d52")
+
+
 def test_replay_mismatch(backend, board, tmp_path):
     path = tmp_path / "s.jsonl"
     record(backend, path, board)

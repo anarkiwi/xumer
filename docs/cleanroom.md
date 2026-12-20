@@ -201,3 +201,4 @@ its source is not needed.
 | 2026-12-20 | `docs/spec/usb.md`, `errors.md`, `transports.md`, `drivecode.md` (watchdog); xumer's own log `stage3-hang.log` | xumer; build b62402d | bounded srq_write, dropped OUT data of ended commands, host transfer bounds and resync (note 129) |
 | 2026-12-20 | `docs/spec/tool.md` selftest step 4 (spec-reset-loopback c2257b2) | xumer | drives' RESET answer is not cross-talk; reset by state after the RESET loopback (note 130) |
 | 2026-12-20 | vagrant-moses `images.gcr`, `images.sector`, `images.d64` | 0.45.0 | 1571 stream blocks, geometry, D64 error codes and serialization |
+| 2026-12-20 | `docs/spec/host-api.md` record and replay, DOS helpers; vagrant-moses DRIVE_ROMS sizes | xumer; vagrant-moses (data) | incremental session files, short memory-op timeouts, talker recovery, events (note 131) |

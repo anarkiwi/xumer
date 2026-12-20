@@ -249,6 +249,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
         self._on_close = on_close
         self._tags = itertools.count(1)
         self._open = True
+        self.on_event = None
         self._used = False
         self.stale = 0
         self._trace = None
@@ -480,6 +481,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
         return status
 
     def _timed_out(self, pending, data, err):
+        self.notify("timeout", {"op": f"0x{pending.op:02x}", "error": "no status in time"})
         self.resync()
         raise XumerTimeout(f"op 0x{pending.op:02x}: no status in time", partial=data) from err
 
@@ -506,12 +508,18 @@ class Adapter:  # pylint: disable=too-many-public-methods
         if raw and not self.raw:
             raise NotSupported("raw line access needs Adapter.open(raw=True)")
 
+    def notify(self, kind, values):
+        """Pass an event (a timeout, a recovery) to on_event, when set."""
+        if self.on_event is not None:
+            self.on_event(kind, values)
+
     def checked(self, status, data=b""):
         """Raise the error a status code stands for; return the status when ok."""
         if status.code == Status.ok:
             return status
         what = f"op 0x{status.op:02x}: {status.name}"
         if status.code == Status.timeout:
+            self.notify("timeout", {"op": f"0x{status.op:02x}", "lines": line_names(status.lines)})
             if status.op == Op.bus_reset:
                 held = Lines(status.lines) & (Lines.CLK | Lines.DATA)
                 what = f"{what}: {line_names(held)} held"

@@ -9,7 +9,7 @@ import dataclasses
 
 import numpy as np
 
-from xumer.constants import CLOCK_HZ, IEC, TRACE, Lines, Op, Status
+from xumer.constants import CLOCK_HZ, IEC, TRACE, UNPOWERED, Lines, Op, Status
 
 US = CLOCK_HZ // 1_000_000
 ATN, CLK, DATA = int(Lines.ATN), int(Lines.CLK), int(Lines.DATA)
@@ -29,6 +29,7 @@ KIND_SHIFT = 30
 EDGE_LINES_SHIFT = 16
 EDGE_OUTPUTS_SHIFT = 21
 DATA_FROM_BUS = 1 << 8
+TIME_EPSILON_S = 1e-9
 DATA_EOI = 1 << 9
 DATA_ATN = 1 << 10
 AFTER_TALKER, AFTER_TURN, AFTER_RELEASE = 0, 1, 2
@@ -43,6 +44,69 @@ class Result:
     count: int = 0
     eoi: bool = False
     script: list = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class FakeIec:
+    """The IEC bus as the adapter's inputs see it.
+
+    Unpowered (no drive), the lines in unpowered_lines read asserted whatever
+    the adapter does. held lines are asserted by other devices; hung lines
+    too, until a bus reset, which hangs the next stick entry, clears them.
+    talk_hold lines are held by a drive until UNTALK or a bus reset.
+    """
+
+    powered: bool = False
+    held: Lines = Lines(0)
+    hung: Lines = Lines(0)
+    talk_hold: Lines = Lines(0)
+    stick: list = dataclasses.field(default_factory=list)
+    unpowered_lines: Lines = UNPOWERED
+    boot_s: float = 1.2
+    boot_clk_s: float = 0.083
+    booted_at: float | None = None
+    release_clocks: int = 6
+    drives: bool = False
+    reset_answer: Lines = Lines(0)
+    crosstalk: Lines = Lines(0)
+    edges: list = dataclasses.field(default_factory=list)
+    devices: dict = dataclasses.field(default_factory=dict)
+
+    def read(self, outputs, now=None):
+        """Bus lines for the adapter outputs given, at time now.
+
+        Drives answer ATN with DATA and RESET with reset_answer; crosstalk too.
+        After RESET is released (booted_at) the drives hold CLK and DATA until
+        boot_clk_s, then DATA until boot_s.
+        """
+        lines = Lines(outputs) | self.held | self.hung | self.talk_hold | self.booting(now)
+        if not self.powered:
+            lines |= self.unpowered_lines
+        elif self.drives or self.devices:
+            lines |= Lines.DATA if outputs & Lines.ATN else Lines(0)
+            lines |= self.reset_answer if outputs & Lines.RESET else Lines(0)
+        if outputs:
+            lines |= self.crosstalk
+        return lines
+
+    def booting(self, now):
+        """The lines the drives hold while they boot, at time now."""
+        if now is None or self.booted_at is None or not self.powered:
+            return Lines(0)
+        if not (self.drives or self.devices):
+            return Lines(0)
+        since = now - self.booted_at + TIME_EPSILON_S
+        if since < self.boot_clk_s:
+            return Lines.CLK | Lines.DATA
+        return Lines.DATA if since < self.boot_s else Lines(0)
+
+    def changes(self, now):
+        """Times after now at which the boot changes the lines."""
+        if self.booted_at is None:
+            return []
+        return [
+            t for t in (self.booted_at + self.boot_clk_s, self.booted_at + self.boot_s) if t > now
+        ]
 
 
 class IecBus:
@@ -71,6 +135,7 @@ class IecBus:
             self.listeners = []
         elif byte == IEC["untalk"]:
             self.talker = None
+            self.iec.talk_hold = Lines(0)
         elif byte & ~DEVICE_MASK == IEC["listen"]:
             if self.drive(byte & DEVICE_MASK) is not None:
                 self.listeners = [(byte & DEVICE_MASK, None)]

@@ -17,7 +17,7 @@ from xumer.constants import IEC, ImageKind, Lines, line_names
 from xumer.dos import LOAD_SA, SECTOR_BYTES, d64_locations
 from xumer.errors import DriveError, ResetFailed, SafetyRefused, TransferError, XumerError
 from xumer.selftest import UNPOWERED_REASON, Selftest
-from xumer.verify import LONG_WAIT_S, RECOVERED, RETRIED, Skipped, Stage, StepFailed
+from xumer.verify import LONG_WAIT_S, NOTED, RECOVERED, RETRIED, Skipped, Stage, StepFailed
 
 DRIVE_RANGE = range(8, 31)
 HUNG = Lines.CLK | Lines.DATA | Lines.ATN
@@ -180,6 +180,10 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         except XumerError as err:
             self.record(step, "error", {"error": str(err), "type": type(err).__name__})
 
+    def event(self, kind, values):
+        """An adapter event (a timeout, a recovery), recorded at once under the running step."""
+        self.record(f"{self.current}: {kind}", RECOVERED if "recovered" in kind else NOTED, values)
+
     def devices(self):
         """Device numbers of the drives found in 2.2."""
         return [info.device for info in self.found]
@@ -189,6 +193,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         self.adapter = Adapter.open(
             self.config.serial, backend=self.counting, raw=True, clock=self.clock
         )
+        self.adapter.on_event = self.event
         if self.config.roms is not None:
             self.adapter.dos.roms = self.config.roms
         self.check_identity(self.adapter.identity)

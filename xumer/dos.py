@@ -13,7 +13,7 @@ from vagrant_moses.images.sector import SectorError
 from vagrant_moses.roms import DRIVE_ROMS
 
 from xumer import safety
-from xumer.constants import HOST
+from xumer.constants import HOST, Caps, Lines
 from xumer.errors import (
     DeviceNotPresent,
     DriveError,
@@ -21,6 +21,7 @@ from xumer.errors import (
     SafetyRefused,
     TransferError,
     XumerError,
+    XumerTimeout,
 )
 
 COMMAND_CHANNEL = 15
@@ -38,6 +39,8 @@ D64_SECTORS = int(track_offsets(D64_TRACKS)[-1])
 D64_ERRORS = {e.dos_code: e for e in SectorError if ERROR_MIN <= e.dos_code <= 29}
 PAGE = 256
 DOS_TIMEOUT_S = HOST["dos_command_timeout_s"]
+MEMORY_TIMEOUT_S = HOST["command_timeout_s"]
+TALKER_RELEASE_S = 0.1
 ROM_PREFIX = "dos"
 STATUS = re.compile(rb"^\s*(\d+)\s*,\s*([^,]*?)\s*,\s*(\d+)\s*,\s*(\d+)")
 MODEL = re.compile(r"(15[478]1)")
@@ -290,9 +293,35 @@ class Dos:
         return self._succeeded(dev, timeout)
 
     def _memory_read(self, dev, addr, count, timeout):
-        self._send(dev, b"M-R" + struct.pack("<HB", addr, count), timeout)
-        reply = self._read_channel(dev, COMMAND_CHANNEL, count + STATUS_MAX, timeout)
-        return reply[:count]
+        """One memory-read; a drive left holding CLK is cleared, and a failed read tried again."""
+        for attempt in range(2):
+            try:
+                self._send(dev, b"M-R" + struct.pack("<HB", addr, count), timeout)
+                reply = self._read_channel(dev, COMMAND_CHANNEL, count + STATUS_MAX, timeout)
+            except XumerError as err:
+                if attempt or not self._clear_talker(dev, addr, timeout, str(err)):
+                    raise
+                continue
+            self._clear_talker(dev, addr, timeout)
+            return reply[:count]
+        return b""
+
+    def _clear_talker(self, dev, addr, timeout, error=None):
+        """CLK still held after a memory-read: UNTALK, then a reset by state; whether it was."""
+        adapter = self.adapter
+        if not (adapter.raw and adapter.caps & Caps.raw) or not adapter.lines() & Lines.CLK:
+            return False
+        self._end_quietly(self.iec.untalk, timeout)
+        values = {"device": dev, "address": f"0x{addr:04x}", "held": "CLK", "error": error}
+        try:
+            adapter.wait_lines(Lines.CLK, Lines(0), timeout=TALKER_RELEASE_S)
+            values["cleared_by"] = "UNTALK"
+        except XumerTimeout:
+            result = adapter.reset_bus()
+            values["cleared_by"] = "reset by state"
+            values["reset"] = {"attempts": result.attempts, "settle_s": result.settle_s}
+        adapter.notify("talker recovered", values)
+        return True
 
     def read_memory(  # pylint: disable=too-many-arguments
         self, dev, addr, length, *, allow_io=False, progress=None, timeout=None
@@ -306,7 +335,7 @@ class Dos:
             raise ValueError("range outside 0x0000-0xFFFF")
         if not allow_io and io_refused(self.models.get(dev), addr, length):
             raise SafetyRefused(f"0x{addr:04x}+{length} touches I/O; needs allow_io=True")
-        timeout = timeout or DOS_TIMEOUT_S
+        timeout = timeout or MEMORY_TIMEOUT_S
         out = bytearray()
         while len(out) < length:
             at = addr + len(out)
@@ -339,7 +368,7 @@ class Dos:
             raise SafetyRefused(f"0x{addr:04x}+{len(data)} is not drive RAM; needs allow_io=True")
         queue = safety.touches_job_queue(addr, len(data))
         safety.check("writes to the job queue" if queue else None, allow_disk_write, confirm)
-        timeout = timeout or DOS_TIMEOUT_S
+        timeout = timeout or MEMORY_TIMEOUT_S
         start = 0
         while start < len(data):
             chunk = data[start : start + in_page(addr + start, MW_CHUNK)]

@@ -32,7 +32,6 @@ from xumer.constants import (
     TIMEOUT_MIN_MS,
     TIMING,
     TRACE,
-    UNPOWERED,
     UPSTREAM_PID,
     UPSTREAM_VID,
     VENDOR_IN,
@@ -46,7 +45,7 @@ from xumer.constants import (
 from xumer.dfu import COMMAND_FRAME, SUFFIX_BYTES, DfuState, DfuStatus, Request
 from xumer.spec import SPEC
 from xumer.errors import Busy, Disconnected, Stalled, XumerTimeout
-from xumer.fakebus import IecBus, Ops, Synth, duration, role_outputs
+from xumer.fakebus import FakeIec, IecBus, Ops, Synth, duration, role_outputs
 from xumer.fakebus import end as end_record
 
 SPEC_FLAGS = SPEC["status_flags"]
@@ -54,7 +53,6 @@ WDRF = 0x08
 PORF = 0x01
 COMMAND = struct.Struct("<HBBHBBIII")
 STATUS = struct.Struct("<HBBHBBII")
-TIME_EPSILON_S = 1e-9
 ENUMERATION_GUARD_S = TIMING["enumeration_guard_ms"] / 1000
 WRAP_S = 65536 / CLOCK_HZ
 RELEASE_TIMEOUT_CLOCKS = 65536
@@ -101,67 +99,6 @@ MODEL_CAPS = {
 }
 MODEL_OPS = {op for ops in MODEL_CAPS.values() for op in ops}
 STREAM = SPEC["stream"]
-
-
-@dataclasses.dataclass
-class FakeIec:
-    """The IEC bus as the adapter's inputs see it.
-
-    Unpowered (no drive), the lines in unpowered_lines read asserted whatever
-    the adapter does. held lines are asserted by other devices; hung lines
-    too, until a bus reset, which hangs the next stick entry, clears them.
-    """
-
-    powered: bool = False
-    held: Lines = Lines(0)
-    hung: Lines = Lines(0)
-    stick: list = dataclasses.field(default_factory=list)
-    unpowered_lines: Lines = UNPOWERED
-    boot_s: float = 1.2
-    boot_clk_s: float = 0.083
-    booted_at: float | None = None
-    release_clocks: int = 6
-    drives: bool = False
-    reset_answer: Lines = Lines(0)
-    crosstalk: Lines = Lines(0)
-    edges: list = dataclasses.field(default_factory=list)
-    devices: dict = dataclasses.field(default_factory=dict)
-
-    def read(self, outputs, now=None):
-        """Bus lines for the adapter outputs given, at time now.
-
-        Drives answer ATN with DATA and RESET with reset_answer; crosstalk too.
-        After RESET is released (booted_at) the drives hold CLK and DATA until
-        boot_clk_s, then DATA until boot_s.
-        """
-        lines = Lines(outputs) | self.held | self.hung | self.booting(now)
-        if not self.powered:
-            lines |= self.unpowered_lines
-        elif self.drives or self.devices:
-            lines |= Lines.DATA if outputs & Lines.ATN else Lines(0)
-            lines |= self.reset_answer if outputs & Lines.RESET else Lines(0)
-        if outputs:
-            lines |= self.crosstalk
-        return lines
-
-    def booting(self, now):
-        """The lines the drives hold while they boot, at time now."""
-        if now is None or self.booted_at is None or not self.powered:
-            return Lines(0)
-        if not (self.drives or self.devices):
-            return Lines(0)
-        since = now - self.booted_at + TIME_EPSILON_S
-        if since < self.boot_clk_s:
-            return Lines.CLK | Lines.DATA
-        return Lines.DATA if since < self.boot_s else Lines(0)
-
-    def changes(self, now):
-        """Times after now at which the boot changes the lines."""
-        if self.booted_at is None:
-            return []
-        return [
-            t for t in (self.booted_at + self.boot_clk_s, self.booted_at + self.boot_s) if t > now
-        ]
 
 
 @dataclasses.dataclass
@@ -563,7 +500,7 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         for drive in iec.devices.values():
             drive.reset()
         iec.hung = iec.stick.pop(0) if iec.stick else Lines(0)
-        iec.booted_at = end
+        iec.talk_hold, iec.booted_at = Lines(0), end
         self._bus = None
         if settle_ms == 0:
             self._status(Status.ok, due=end)
