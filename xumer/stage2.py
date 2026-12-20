@@ -21,7 +21,6 @@ from xumer.errors import (
     SafetyRefused,
     TransferError,
     XumerError,
-    XumerTimeout,
 )
 from xumer.selftest import UNPOWERED_REASON, Selftest
 from xumer.verify import (
@@ -209,11 +208,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             self.adapter.iec.untalk()
         except XumerError:
             pass
-        try:
-            self.adapter.wait_lines(HUNG, Lines(0), timeout=TALKER_RELEASE_S)
-        except XumerTimeout:
-            return False
-        return True
+        return self.adapter.released(HUNG, timeout=TALKER_RELEASE_S)
 
     def event(self, kind, values):
         """An adapter event (a timeout, a recovery), recorded at once under the running step."""

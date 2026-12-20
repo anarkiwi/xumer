@@ -674,6 +674,14 @@ class Adapter:  # pylint: disable=too-many-public-methods
         _, status = self.run(Op.lines_wait, params=bytes([int(mask), int(value)]), timeout=timeout)
         return Lines(status.lines)
 
+    def released(self, lines, *, timeout):
+        """Whether lines read released within timeout (lines_wait)."""
+        try:
+            self.wait_lines(lines, Lines(0), timeout=timeout)
+        except XumerTimeout:
+            return False
+        return True
+
     def release_time(self, line, *, hold_us=100, timeout=None):
         """Assert one line for hold_us, release it; µs until it reads released."""
         self.need(Caps.release_time, raw=True)
