@@ -8,7 +8,7 @@ import tqdm
 
 from xumer.adapter import unpowered
 from xumer.constants import BANK_BYTES, CLOCK_HZ, RISE_CLOCKS, TRACE, Lines, line_names
-from xumer.errors import XumerError, XumerTimeout
+from xumer.errors import ResetFailed, XumerError, XumerTimeout
 
 ECHO_MAX = 4096
 POWER_S = 1.0
@@ -19,6 +19,7 @@ ATN_ANSWER_S = 0.001
 SETTLE_S = 30.0
 RISE_US = RISE_CLOCKS * 1e6 / CLOCK_HZ
 LOOPBACK_ORDER = (Lines.CLK, Lines.DATA, Lines.SRQ, Lines.ATN, Lines.RESET)
+RESET_ANSWER = Lines.CLK | Lines.DATA
 UNPOWERED_REASON = "bus unpowered: no pull-ups"
 SEED = 0x58554D52
 
@@ -147,15 +148,36 @@ class Selftest:  # pylint: disable=too-many-instance-attributes
         if line == Lines.ATN and changed & Lines.DATA:
             self.drives_present = True
             changed &= ~Lines.DATA
+        answer = None
+        if line == Lines.RESET and self.drives_present:
+            answer = changed & RESET_ANSWER
+            changed &= ~RESET_ANSWER
         values = {"asserted": bool(seen & line), "crosstalk": line_names(changed)}
+        if answer is not None:
+            values["drives_answer"] = line_names(answer)
         try:
             values["release_us"] = round(adapter.release_time(line), 4)
         except XumerTimeout:
             values["release_us"] = None
-        if line == Lines.RESET and self.drives_present:
-            adapter.wait_lines(Lines.CLK | Lines.DATA, Lines(0), timeout=SETTLE_S)
+        reset_ok = True
+        if answer is not None:
+            reset_ok = self._reset_by_state(values)
         ok = values["asserted"] and not changed and values["release_us"] is not None
-        return ok and values["release_us"] <= RISE_US, values
+        return ok and reset_ok and values["release_us"] <= RISE_US, values
+
+    def _reset_by_state(self, values):
+        """After the RESET loopback with drives present: a reset by state; whether it settled."""
+        try:
+            result = self.adapter.reset_bus(settle=SETTLE_S)
+        except ResetFailed as err:
+            values["reset"] = {"error": str(err), "lines": line_names(Lines(err.lines or 0))}
+            return False
+        values["reset"] = {
+            "settle_s": round(result.settle_s, 3),
+            "attempts": result.attempts,
+            "lines": line_names(result.lines),
+        }
+        return True
 
     def loopback(self):
         """Step 4: per line loopback and release time within R."""

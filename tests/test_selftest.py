@@ -4,7 +4,7 @@ import pytest
 
 from tests.helpers import full_board
 from xumer.adapter import Adapter
-from xumer.constants import Lines
+from xumer.constants import Lines, line_names
 from xumer.fake import FakeBackend
 from xumer.selftest import Selftest, echo_sizes
 
@@ -46,6 +46,31 @@ def test_powered_bus_passes(clock):
     assert loop["drives_present"] is True
     assert loop["CLK"] == {"asserted": True, "crosstalk": "none", "release_us": 0.375}
     assert set(loop) >= {"CLK", "DATA", "SRQ", "ATN", "RESET"}
+
+
+def test_drives_answering_reset_pass(clock):
+    board = full_board(clock, powered=True, drives=True, reset_answer=Lines.DATA)
+    ok, _, checks = run(clock, board)
+    reset = checks["loopback"].values["RESET"]
+    assert ok and reset["drives_answer"] == "DATA" and reset["crosstalk"] == "none"
+    assert reset["reset"] == {"settle_s": 1.2, "attempts": 1, "lines": "none"}
+
+
+@pytest.mark.parametrize("answer", [Lines.ATN, Lines.SRQ | Lines.DATA])
+def test_reset_answer_on_atn_or_srq_fails(clock, answer):
+    board = full_board(clock, powered=True, drives=True, reset_answer=answer)
+    ok, _, checks = run(clock, board)
+    reset = checks["loopback"].values["RESET"]
+    assert not ok and checks["loopback"].values["failed"] == ["RESET"]
+    assert reset["crosstalk"] == line_names(answer & ~Lines.DATA)
+
+
+def test_reset_that_does_not_settle_fails(clock):
+    board = full_board(clock, powered=True, drives=True, stick=[Lines.CLK | Lines.DATA] * 20)
+    ok, _, checks = run(clock, board)
+    reset = checks["loopback"].values["RESET"]
+    assert not ok and "did not start" in reset["reset"]["error"]
+    assert reset["reset"]["lines"] == "CLK|DATA"
 
 
 def test_no_reset_skips_reset(clock):
