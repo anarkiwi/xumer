@@ -222,7 +222,7 @@ class Monitor:
         else:
             done = run(stream.entry)
         self.set_clock(1)
-        self._prep(prep, 0)
+        self._prep(prep, zone_1571(track) << 5)
         self.write(0x60, zero_page)
         self.write(0x1C0C, [pcr])
         self.write(PORT_A_1571, [port_a & ~CLOCK_BIT & 0xFF])

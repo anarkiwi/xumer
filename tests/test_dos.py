@@ -189,6 +189,21 @@ def test_read_sector_and_errors(clock, board):
             adapter.dos.read_sector(8, 36, 0)
 
 
+@pytest.mark.parametrize("dev", [8, 10])
+def test_dos_sets_density_only_when_it_seeks(clock, board, dev):
+    drive = board.iec.devices[dev]
+    with opened(clock, board) as adapter:
+        assert adapter.dos.read_sector(dev, 18, 0)[:2] == bytes([18, 1])
+        drive.memory[0x1C00] &= 0x93
+        with pytest.raises(DriveError) as err:
+            adapter.dos.read_sector(dev, 18, 0)
+        assert (err.value.code, err.value.track) == (21, 18)
+        adapter.dos.read_sector(dev, 1, 0)
+        assert drive.memory[0x1C00] & 0x60 == 3 << 5
+        adapter.dos.read_sector(dev, 18, 0)
+        assert drive.memory[0x1C00] & 0x60 == 2 << 5
+
+
 def test_read_d64(clock, board):
     board.iec.devices[10].errors[(1, 3)] = 21
     with opened(clock, board) as adapter:
@@ -222,7 +237,7 @@ def test_memory_rules(clock, board):
         with pytest.raises(SafetyRefused):
             dos.read_memory(10, 0x2800, 1)
         assert dos.read_memory(10, 0x2000, 1) == b"\x00"
-        assert dos.read_memory(10, 0x1C00, 1, allow_io=True) == b"\x10"
+        assert dos.read_memory(10, 0x1C00, 1, allow_io=True) == bytes([0x10 | 2 << 5])
         rom = synthetic_rom("1541")
         assert dos.read_memory(10, 0xFF00, 0x100) == rom[-0x100:].tobytes()
         with pytest.raises(ValueError):
