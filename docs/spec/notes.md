@@ -859,3 +859,49 @@ Raised while implementing fast_open, fast_close and XB.
      replaces the plain wait for CLK and DATA released. Its settle time,
      attempts and lines are recorded, and a reset that does not settle
      fails the loopback. The fake bus models the answer as its reset answer lines.
+131. **A 2.2 ROM read that stalled with no output, on hardware.** On
+     build 5cf1e97, 2.2 stopped at 79.1 kB of the drive ROMs. Nothing was
+     printed for 180 s before the run was killed, and afterwards a drive
+     held CLK alone. The session file was never written.
+     - **Session files** are written as the session runs. The header goes
+       first, and each exchange is one JSON line, flushed at once. close
+       rewrites the header with the identify block. A killed run leaves
+       every exchange up to the kill, with identify null in its header;
+       such a file still replays.
+     - **Output.** Step records were printed to stdout without a flush.
+       When stdout is a file or a pipe, finished records could therefore
+       sit in the buffer while only the progress bar, on stderr, showed.
+       Every printed result is now flushed.
+     - **Silent waits.** The memory-read and memory-write helpers used
+       dos_command_timeout_s (30 s) for each IEC op. One memory-read is
+       several ops (LISTEN, the command, UNLISTEN, TALK, reads, UNTALK). A
+       drive that stopped mid-talk could therefore keep the host silent
+       for a minute or more: 30 s for the read, then 30 s for the UNTALK
+       after it. The recovery's reset by state came on top of that. These
+       helpers now use command_timeout_s (5 s) per op. A memory-read of at
+       most 255 bytes takes well under a second at standard IEC speed. DOS
+       commands that move the disk keep the 30 s.
+     - **Events.** Every timeout status, every status not received in
+       time, and every talker recovery is passed to Adapter.on_event.
+       Stages 2 and 3 record them at once under the running step, as
+       "STEP: timeout" (result "noted") and "STEP: talker recovered"
+       (result "recovered"). passed_record accepts "noted".
+       The longest silent wait is now one op's timeout. That is 5 s for
+       memory reads, 30 s for DOS commands that move the disk, and a reset
+       by state's settle wait.
+     - **Talker left holding CLK.** After each memory-read (on an adapter
+       opened raw, whose image has the raw capability), the host reads the
+       lines. If CLK is asserted, it sends UNTALK and waits for CLK
+       released. If CLK stays held, it makes a reset by state. A
+       memory-read that failed and left CLK held is cleared this way and
+       tried once more.
+     - **How much 2.2 reads.** Once the 73 text names the model, only that
+       model's ROMs are candidates. So each drive gives exactly its ROM:
+       16 KiB for the 1541, 32 KiB each for the 1571 and the 1581. That is
+       80 KiB for the three drives, the full set and nothing more. The
+       progress counts 81 152 bytes, because each drive's last page is read
+       before the meter starts. The match is a SHA-256 over the whole ROM,
+       so no digest comes from fewer bytes. Two ways to read less: a
+       per-run cache keyed by the last page's digest (as Dos already keeps
+       within one adapter), or an on-disk cache of it. Either would also
+       spare 3.0c its second read of the same 80 KiB. Not done here.

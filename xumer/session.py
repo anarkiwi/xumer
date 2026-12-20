@@ -25,15 +25,24 @@ def _raise_named(name, message):
 
 
 class Recorder:
-    """Collects exchanges and writes them as JSON lines on close."""
+    """Writes exchanges as JSON lines, each flushed as it happens.
+
+    A killed run leaves its session up to the last exchange; close puts the
+    identify block, once seen, into the header.
+    """
 
     def __init__(self, path, clock=time.monotonic):
         self.path = path
         self._clock = clock
         self._start = clock()
         self._started = datetime.datetime.now(datetime.UTC).isoformat()
-        self._lines = []
         self.identify = None
+        self._file = open(path, "w", encoding="utf-8")  # pylint: disable=consider-using-with
+        self._write(self.header())
+
+    def _write(self, line):
+        self._file.write(json.dumps(line, sort_keys=True) + "\n")
+        self._file.flush()
 
     def add(self, kind, device, request, payload, result, extra=None):
         """Record one exchange; result is bytes, an int count, or an exception."""
@@ -51,7 +60,7 @@ class Recorder:
             line["result"] = result
         else:
             line["result"] = bytes(result).hex()
-        self._lines.append(line)
+        self._write(line)
 
     def header(self):
         """The first line of the session file."""
@@ -65,10 +74,17 @@ class Recorder:
         }
 
     def close(self):
-        """Write the session file."""
+        """Close the session file, with the identify block in its header."""
+        if self._file.closed:
+            return
+        self._file.close()
+        if self.identify is None:
+            return
+        with open(self.path, encoding="utf-8") as handle:
+            lines = handle.readlines()
+        lines[0] = json.dumps(self.header(), sort_keys=True) + "\n"
         with open(self.path, "w", encoding="utf-8") as handle:
-            for line in [self.header(), *self._lines]:
-                handle.write(json.dumps(line, sort_keys=True) + "\n")
+            handle.writelines(lines)
 
 
 class RecordingHandle(Handle):

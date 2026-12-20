@@ -165,6 +165,9 @@ def test_stage3_passes(clock, setup, tmp_path):
     board.iec.devices[8].memory[0x1801] = board.iec.devices[8].memory[0x180F] = 0x20
     stage, lines = make(clock, board, hex_path, code_dir, tmp_path)
     assert stage.run(), lines[-1]
+    noted = [line["step"] for line in lines if line["result"] == "noted"]
+    assert noted and all(step.startswith("3.6 timeouts: timeout") for step in noted)
+    lines = [line for line in lines if line["result"] != "noted"]
     steps = {line["step"]: line for line in lines}
     assert list(steps) == STEPS
     assert all(line["result"] == "pass" for line in lines), [
