@@ -1087,3 +1087,69 @@ Raised while implementing fast_open, fast_close and XB.
      and a listener that keeps its frame ack asserted until the next
      byte's ready.
 
+136. **The step list in firmware, and on emulated drives.** Implements
+     note 135.
+     - **Section.** Each bit of xu_iec_send_byte: CLK asserted with DATA
+       released for 1200 clocks (75 µs), DATA written 32 clocks (2 µs)
+       before the CLK release, CLK released for 320 clocks (20 µs). The
+       hold is 1232 clocks (77 µs).
+     - **C paths.** Talker start, for every op but iec_read, waits up to
+       2 ms (polled every 10 µs) for ATN and RESET not both asserted,
+       asserts CLK (and ATN) with DATA released, waits for DATA, then
+       `talker_ready_delay_us`; iec_write as talker does the same without
+       ATN. Each byte waits `between_bytes_us` after its frame ack, so the
+       end of an ATN phase follows that gap. The turnaround writes CLK and
+       DATA with ATN released, then DATA alone. An error in an IEC op
+       waits `frame_to_atn_release_us` before releasing the lines. The
+       listener fails `timeout` after `talker_ready_wait_max_ms` with CLK
+       held, keeps its frame ack until the next byte's ready and waits
+       `listener_ack_gap_us` after it. A wait longer than one wait section
+       (0x7000 clocks) runs as several; USB is still serviced every 1 ms
+       between the slices of an unbounded wait.
+     - **Cycle checker.** CLK assertion to DATA write, DATA released:
+       1200 clocks on every bit. DATA write to CLK release: 32. CLK
+       release to assertion: 320. CLK held per bit: 1232, against 1200 to
+       1440. Wait and byte: at most 24782 clocks; longest path 24816. 15
+       timed sections, 0 failures.
+     - **Build.** Commit ddb5ced80548196b4a8516658ee4dd2943c156e2 (the
+       build id), not dirty: full.hex sha256
+       b14285be2826153c4956ef8823408acce7f24f72b4fa2653d2e22932f617a63b,
+       minimal.hex sha256
+       1aa9613849dfd89d01109b67d0f333651ecb132b974c0218c0a7178ea79e9f31.
+       The commit adding this note changes only the build id.
+     - **Emulated drives.** xumer.emubus runs the step list, timed from
+       the toml, against vagrant-moses drives on one bus: a 1541 at 10, a
+       1571 at 8 and a 1581 at 9. Each wait acts 17 clocks after the
+       sample that sees its edge; ops are at least 1 ms apart, as USB
+       commands. After a bus reset, 102 rounds of LISTEN 15, M-R, UNLISTEN,
+       TALK 15, read to EOI, UNTALK on each unit (306 reads), then M-W with
+       EOI on each, read back. Every byte arrives and no line stays held,
+       with the stock DOS ROMs and with the bench's JiffyDOS ROMs. M-R
+       answers up to the end of its address's page, then CR (note 94),
+       and a count of 13 gave one byte (read as the command's CR, it
+       seems), so the test avoids it.
+     - **The earlier schedule fails there.** With the values before note
+       135 (65.6 µs with DATA released, 5 µs data set-up, 60 µs valid, no
+       ready delay, ATN released before DATA in the turnaround), the same
+       run fails on every transaction, not now and then as on the bench:
+       stock ROMs, frame or no_device on the 1541 and 1571 at the
+       secondary address byte and no_device on the 1581; JiffyDOS ROMs,
+       the first ATN byte's ready never comes and DATA stays held. Two
+       values each break it alone: the first bit's CLK hold, and the
+       ready delay. The stock 1541 and 1571 and the JiffyDOS 1571 first
+       look for CLK asserted some 70 µs after releasing DATA for a byte;
+       with a shorter first hold they miss bit 0 and take bit 1 for it.
+       They need a CLK hold of 76 µs or more here (a 74 µs set-up with the
+       2 µs data set-up; 72 fails), so 75 leaves about 1 µs. The 1581 and the JiffyDOS 1541 take any
+       set-up from 60 to 90 µs.
+     - **Read as ambiguous or in conflict.** "ATN and RESET not both
+       asserted" is read literally: one of them alone is not busy, where
+       the firmware before refused either. The 2 ms bus-free wait has no
+       toml key. iec_read has no bus-free check, as talker start is not
+       one of its steps. The listener's byte is not one timed section: it
+       is the C path of note 133 with a wait section per edge, and an
+       active trace writes records between the edges. Holding a byte's
+       records (up to about 40) until the byte ends took the full image's
+       RAM to about 90 bytes of stack. Its worst case, 400 + 70 + 2000 +
+       16 × 2000 µs, is 34.5 ms without USB service, over
+       `control_service_max_ms`.
