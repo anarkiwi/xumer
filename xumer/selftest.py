@@ -150,7 +150,7 @@ class Selftest:  # pylint: disable=too-many-instance-attributes
         return self.adapter.released(lines, timeout=IDLE_S)
 
     def _attention(self, *, probe):
-        """Hold CLK until DOS leaves ATN service and releases DATA."""
+        """Hold CLK through ATN release, then lines_wait releases CLK and waits for DATA."""
         adapter = self.adapter
         before = Lines(0)
         try:
