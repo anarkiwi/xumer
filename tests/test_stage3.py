@@ -363,3 +363,19 @@ def test_stage3_recovers_a_hung_drive_before_its_first_bus_step(clock, setup, tm
     recovery = lines[3]
     assert recovery["step"] == "recovery before 3.0c drives"
     assert recovery["result"] == "recovered" and recovery["values"]["held"] == "DATA"
+
+
+def test_stage3_finds_models_after_a_reset(clock, setup, tmp_path):
+    board, hub, hex_path, code_dir = setup
+    hub.overrun_streams = {3}
+    for drive in board.iec.devices.values():
+        drive.set_status(0)
+    stage, lines = make(clock, board, hex_path, code_dir, tmp_path)
+    stage.config.roms = rom_entries(seed=5)
+    assert stage.run(), lines[-1]
+    found = next(line for line in lines if line["step"] == "3.0c drives")["values"]
+    assert {dev: (v["rom"], v["model"]) for dev, v in found.items()} == {
+        "8": (None, "1571"),
+        "9": (None, "1581"),
+        "10": (None, "1541"),
+    }

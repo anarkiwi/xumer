@@ -11,6 +11,7 @@ from tests.helpers import BUILD_A, BUILD_B, drive_board, full_data, write_hex
 from xumer import cli
 from xumer.adapter import RESET_ATTEMPTS
 from xumer.constants import Lines
+from xumer.dos import Dos
 from xumer.errors import DriveError, XumerTimeout
 from xumer.fake import FakeBackend
 from xumer.fakedrive import FakeDrive, rom_entries, synthetic_disk, synthetic_rom
@@ -500,3 +501,25 @@ def test_stage2_fails_a_buffer_that_changes_on_the_bus(clock, full_hex, tmp_path
         " [{'track': 5, 'sector': 14, 'status': '00, OK,00,00'}]"
     )
     assert drive.block_reads[(5, 14)] == 3
+
+
+def test_stage2_records_both_reads_dos_codes(clock, full_hex, tmp_path, monkeypatch):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board = drive_board(clock, {8: "1571"})
+    board.iec.edges = [(1.5, Lines(0))]
+    drive = board.iec.devices[8]
+    drive.errors = {(5, 14): 23, (26, 4): 27}
+    real = Dos.read_d64
+
+    def then_clean(self, *args, **kwargs):
+        result = real(self, *args, **kwargs)
+        drive.errors = {(26, 4): 27}
+        return result
+
+    monkeypatch.setattr(Dos, "read_d64", then_clean)
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path, drives=[8])
+    assert stage.run(), lines[-1]
+    assert lines[-1]["values"]["error_sectors"] == [
+        {"track": 5, "sector": 14, "codes": [23, 0]},
+        {"track": 26, "sector": 4, "codes": [27, 27]},
+    ]
