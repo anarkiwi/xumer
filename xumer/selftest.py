@@ -153,12 +153,14 @@ class Selftest:  # pylint: disable=too-many-instance-attributes
         """ATN with CLK held: DOS holds DATA while CLK is held; then ATN, CLK released."""
         adapter = self.adapter
         values = {"idle": self._idle(ALL_LINES)}
-        adapter.set_lines(assert_=PRESENCE)
-        self.clock.sleep(ATN_ANSWER_S)
-        seen = adapter.lines()
-        adapter.set_lines(release=Lines.ATN)
-        values["released"] = self._idle(Lines.DATA)
-        adapter.set_lines(release=Lines.CLK)
+        try:
+            adapter.set_lines(assert_=PRESENCE)
+            self.clock.sleep(ATN_ANSWER_S)
+            seen = adapter.lines()
+            adapter.set_lines(release=Lines.ATN)
+            values["released"] = self._idle(Lines.DATA)
+        finally:
+            adapter.set_lines(release=PRESENCE)
         self.drives_present = values["idle"] and bool(seen & Lines.DATA)
         values["answer"] = line_names(seen & ~PRESENCE)
         return values
@@ -192,7 +194,7 @@ class Selftest:  # pylint: disable=too-many-instance-attributes
         reset_ok = True
         if answer is not None:
             reset_ok = self._reset_by_state(values)
-        ok = values["asserted"] and not changed and values["release_us"] is not None
+        ok = idle and values["asserted"] and not changed and values["release_us"] is not None
         return ok and reset_ok and values["release_us"] <= RISE_US, values
 
     def _reset_by_state(self, values):
@@ -214,7 +216,9 @@ class Selftest:  # pylint: disable=too-many-instance-attributes
         if not self.powered:
             return self.add("loopback", "skipped", {"reason": UNPOWERED_REASON})
         lines = [line for line in LOOPBACK_ORDER if not (self.no_reset and line == Lines.RESET)]
-        values, failed = {"presence": self.presence()}, []
+        presence = self.presence()
+        values = {"presence": presence}
+        failed = [] if presence["idle"] and presence["released"] else ["presence"]
         for line in lines:
             ok, values[line.name] = self.loop_line(line)
             if not ok:

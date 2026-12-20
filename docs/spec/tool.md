@@ -74,7 +74,9 @@ order that leaves powered drives in their DOS idle state:
    which is reported and is not an error. Release ATN, wait up to 0.1 s for
    DATA released (DOS leaves ATN service), then release CLK. Before each
    line's loopback, wait up to 0.1 s for every input to read released; a
-   bus still busy is reported with the lines held. CLK, DATA and SRQ
+   busy bus fails the check and the report names the held lines. A timeout
+   waiting for idle or DATA release during the presence probe also fails the check.
+   CLK, DATA and SRQ
    first: assert the output, the input reads asserted, and no other input
    changes; release, and the input reads released within R
    (release_time). SRQ is pulsed at most 4 times so idle fast-serial drives

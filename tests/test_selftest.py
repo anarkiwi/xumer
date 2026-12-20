@@ -138,3 +138,23 @@ def test_errors_are_reported(clock):
     board.faults.add("drop_status")
     ok, _, checks = run(clock, board)
     assert not ok and checks["error"].values["type"] == "XumerTimeout"
+
+
+def test_late_data_release_fails_probe(clock):
+    board = full_board(clock, powered=True, drives=True)
+    board.iec.atn_release_s = 0.15
+    ok, _, checks = run(clock, board, no_reset=True)
+    assert not ok and checks["loopback"].values["failed"] == ["presence"]
+
+
+def test_probe_releases_outputs_on_error(clock, monkeypatch):
+    board = full_board(clock, powered=True, drives=True)
+    with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
+
+        def fail_sample():
+            raise RuntimeError("sample failed")
+
+        monkeypatch.setattr(adapter, "lines", fail_sample)
+        with pytest.raises(RuntimeError, match="sample failed"):
+            Selftest(adapter, clock).presence()
+        assert not board.present().outputs
