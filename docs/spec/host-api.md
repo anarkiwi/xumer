@@ -143,7 +143,12 @@ class Dos:
 - `read_d64`: 1541 and 1571 single-sided images, 35 tracks / 683 sectors.
   Per-sector DOS status gives the error-info table. A 1581 raises
   `NotSupported`.
-- `read_memory`: memory-read in chunks. Refuses ranges that touch the
+- `read_memory`: memory-read in chunks, none of which crosses a 256-byte
+  page boundary: a DOS memory-read advances only the low byte of its
+  address, so a chunk that crosses a page reads the start of the same page
+  again (found at stage 3 on a 1541: an M-R of 0xC000 for more than 256
+  bytes returned page 0xC0 again at 0xC100, while the monitor's R read the
+  ROM). `write_memory` chunks follow the same rule. Refuses ranges that touch the
   drive's I/O space unless `allow_io=True`, because reading some I/O
   registers clears their flags:
 

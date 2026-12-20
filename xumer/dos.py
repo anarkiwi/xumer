@@ -64,6 +64,11 @@ def drive_roms():
     return DRIVE_ROMS
 
 
+def in_page(addr, count):
+    """count, cut so that [addr, addr + count) stays within addr's 256-byte page."""
+    return min(count, PAGE - (addr & (PAGE - 1)))
+
+
 def rom_model(name):
     """The drive model a ROM name gives: dos1541 is a 1541."""
     return name.removeprefix(ROM_PREFIX)
@@ -291,7 +296,11 @@ class Dos:
     def read_memory(  # pylint: disable=too-many-arguments
         self, dev, addr, length, *, allow_io=False, progress=None, timeout=None
     ):
-        """Memory-read in chunks; ranges in the drive's I/O space need allow_io."""
+        """Memory-read in chunks within one page each; I/O ranges need allow_io.
+
+        DOS advances only the low byte of a memory-read's address, so a chunk
+        never crosses a 256-byte page.
+        """
         if addr < 0 or length < 0 or addr + length > MEMORY_END:
             raise ValueError("range outside 0x0000-0xFFFF")
         if not allow_io and io_refused(self.models.get(dev), addr, length):
@@ -299,8 +308,9 @@ class Dos:
         timeout = timeout or DOS_TIMEOUT_S
         out = bytearray()
         while len(out) < length:
-            count = min(MR_CHUNK, length - len(out))
-            out += self._memory_read(dev, addr + len(out), count, timeout)[:count]
+            at = addr + len(out)
+            count = in_page(at, min(MR_CHUNK, length - len(out)))
+            out += self._memory_read(dev, at, count, timeout)[:count]
             if progress is not None:
                 progress(len(out), length)
         return bytes(out)
@@ -316,7 +326,10 @@ class Dos:
         confirm=False,
         timeout=None,
     ):
-        """Memory-write in chunks: RAM only without allow_io; the job queue needs both flags."""
+        """Memory-write in chunks within one page each: RAM only without allow_io.
+
+        The job queue needs both flags.
+        """
         data = bytes(data)
         if addr < 0 or addr + len(data) > MEMORY_END:
             raise ValueError("range outside 0x0000-0xFFFF")
@@ -326,10 +339,12 @@ class Dos:
         queue = safety.touches_job_queue(addr, len(data))
         safety.check("writes to the job queue" if queue else None, allow_disk_write, confirm)
         timeout = timeout or DOS_TIMEOUT_S
-        for start in range(0, len(data), MW_CHUNK):
-            chunk = data[start : start + MW_CHUNK]
+        start = 0
+        while start < len(data):
+            chunk = data[start : start + in_page(addr + start, MW_CHUNK)]
             cmd = b"M-W" + struct.pack("<HB", addr + start, len(chunk)) + chunk
             self._send(dev, cmd, timeout, allow_disk_write, confirm)
+            start += len(chunk)
 
     def execute(self, dev, addr, *, timeout=None):
         """Memory-execute at addr."""
