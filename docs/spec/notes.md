@@ -1390,3 +1390,30 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        29a85277c79ccef9d35fc18785e67fa9eb0b5ff0fa83c4fb3b20bd650a921e02.
        The commit adding this note changes only the build id.
+145. **Stage 3 on 72813e5: 3.3's stream overran because the recorded
+     session read it serially.** The 1571 stream of track 18 started
+     with START and ended overrun after 65
+     data units: the first 4096-byte read took 64 units, and the recording
+     handle did not queue the next read, so both banks filled while no IN
+     transfer was pending. The status was stream_end, detail 1 (overrun),
+     with DATA held. The adapter's ATN stop ran (the status came about
+     10 ms after the last unit). The J response then read 00 00 00 with
+     DATA held, and the next W (the clock program) timed out with go
+     retracted and DATA held, so the step failed on that srq_write. Every
+     byte of the response sampled DATA asserted, and ATN was released by
+     then, so the drive held DATA after its ATN end. The stop rule
+     ([transports](transports.md#stop)) has the drive leave DATA released
+     once ATN is released. The drive code's ATN end has not run on
+     hardware before (3.5 exercises it), so this is reported against the
+     drive code. The recording handle now passes queued reads to the live
+     handle and records each transfer as the serial read a replay makes.
+     Separately, a failed selftest's step record keeps every check's
+     result in its values, and its error names the failed checks, where
+     the error was JSON cut at 400 characters; 2.4 and 2.10 keep theirs
+     the same way.
+     - **Build.** Commit 48c81b65048381acbfe4733dbfdfe0290f151fd7 (the
+       build id), not dirty: full.hex sha256
+       7db79703bf63accb2fcc9978b363b92e504f57f628cf03ea13a05a1b4a1b0747,
+       minimal.hex sha256
+       eb7b1665243cb7b11d652121f00ad01994fcd803340036c2f124e8c3b8fa7777.
+       The commit adding this note changes only the build id.
