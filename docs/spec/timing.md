@@ -57,12 +57,10 @@ the value is stated.
 
 ### IEC values
 
-`[iec]` values follow one rule, with each row in
-[iec](iec.md#adapter-obligations): the adapter's own actions take the
-table's typical value where it gives one (what the C64 does, which drives
-are built for) and twice the minimum where it gives only a minimum; waits
-on another device take the table's maximum. Notes 4 and 5 of the table
-override this where they ask for more. `reset_hold_ms` = 500 and
+`[iec]` values are the reference ZoomFloppy firmware's, proven on 1541,
+1571 and 1581 drives alone and together; each row is in
+[iec](iec.md#adapter-obligations), and the sequences in
+[byte sequences](iec.md#byte-sequences). `reset_hold_ms` = 500 and
 `reset_settle_default_s` = 30 are derived in [IEC constants](#iec-constants).
 
 ### Host defaults (`[host.defaults]`)

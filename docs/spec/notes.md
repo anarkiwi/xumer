@@ -1073,3 +1073,17 @@ Raised while implementing fast_open, fast_close and XB.
        still says "DATA set to CLK release". The section and the trace
        analysis read it as the least CLK hold, as JiffyDOS detection
        says, and `talker_data_setup_us` as the DATA set-up.
+
+135. **Standard IEC follows the reference firmware.** The values derived
+     from the public table by rule (typical for own actions, twice the
+     minimum, table maxima for waits) gave a bit loop the drives did not
+     follow reliably on a bus of three: frame errors on different ops and
+     drives from run to run, and a JiffyDOS host detection when the hold
+     ran long. The adapter now copies the proven ZoomFloppy sequences and
+     timings ([iec](iec.md#byte-sequences)): 75 µs set-up with DATA
+     released, DATA 2 µs before the CLK release, 20 µs valid, 100 µs
+     between bytes, 40 µs after the first ATN acknowledge, EOI detected at
+     400 µs and acknowledged for 70 µs, 2 ms bounds on every edge wait,
+     and a listener that keeps its frame ack asserted until the next
+     byte's ready.
+
