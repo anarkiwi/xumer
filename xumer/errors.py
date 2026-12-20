@@ -102,5 +102,9 @@ class TransferError(XumerError):
         self.status = status
 
 
+class InDataLost(TransferError):
+    """IN packets the adapter sent never reached the host; its status came within the data."""
+
+
 class SafetyRefused(XumerError, PermissionError):
     """A disk-changing operation without allow_disk_write=True and confirm=True."""

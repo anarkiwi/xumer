@@ -148,6 +148,9 @@ The host computes the same two values and compares them with the
 response's first two bytes. nybulah does not check the third. On a
 mismatch nybulah repeats the whole command (command, data and response) up
 to 3 more times, then fails. A mismatched R block's data is discarded.
+xumer's monitor client treats an R whose IN data was lost (`InDataLost`)
+as a mismatch: it reads the rest of the block and the response, then
+repeats the command.
 
 ### Stage 3 transfers
 

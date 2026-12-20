@@ -273,6 +273,16 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
             self._command(data)
         return len(data)
 
+    def _maybe_lose_in(self):
+        """Slip the host's IN toggle once board.lose_in_after more IN packets have come."""
+        board = self.board
+        if board.lose_in_after is not None:
+            if board.lose_in_after == 0:
+                self.host_toggles[EP_IN] ^= 1
+                board.lose_in_after = None
+            else:
+                board.lose_in_after -= 1
+
     def _transfer_packet(self, endpoint):
         """One packet's DATA0/DATA1 handshake; whether the receiver keeps it."""
         kept = self.toggles[endpoint] == self.host_toggles[endpoint]
@@ -561,6 +571,7 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
                 self._wait_ended()
                 continue
             self.queue.pop(0)
+            self._maybe_lose_in()
             if not self._transfer_packet(EP_IN):
                 continue
             out += packet
@@ -732,6 +743,7 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
         if image is not None:
             self.flash[:] = image.data
         self.faults = set()
+        self.lose_in_after = None
         self.models = {}
         self._devices = {}
         self.dfu_delay = 1.0

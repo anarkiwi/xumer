@@ -11,7 +11,7 @@ import numpy as np
 from vagrant_moses.images.gcr import speed_zone
 
 from xumer.constants import Lines
-from xumer.errors import TransferError, XumerError, XumerTimeout
+from xumer.errors import InDataLost, TransferError, XumerError, XumerTimeout
 
 MONITOR_ADDRESS = 0x0500
 PORT_A_1571 = 0x1801
@@ -107,10 +107,10 @@ class Monitor:
         return self.link.read(RESPONSE_BYTES, timeout=TRANSFER_S)
 
     def _transact(self, addr, length, op, data=b""):
-        """One R or W with its check, repeated up to RETRIES more times on a mismatch."""
+        """One R or W with its check, sent up to RETRIES more times on a bad check or InDataLost."""
         for attempt in range(RETRIES + 1):
             command = self.send_command(addr, length, op)
-            moved = bytearray()
+            moved, lost = bytearray(), False
             if op == OP_W:
                 at = 0
                 for n in self._halves(addr, length):
@@ -119,10 +119,14 @@ class Monitor:
                 moved = data
             else:
                 for n in self._halves(addr, length):
-                    moved += self.link.read(n, timeout=TRANSFER_S)
+                    try:
+                        moved += self.link.read(n, timeout=TRANSFER_S)
+                    except InDataLost as err:
+                        moved += err.partial
+                        lost = True
             response = self.response()
             check = block_check(command, moved, op == OP_R and self.transport == "xb")
-            if tuple(response[:2]) == check:
+            if tuple(response[:2]) == check and not lost:
                 return bytes(moved)
             self.retries += 1
             if attempt == RETRIES:

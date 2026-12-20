@@ -6,10 +6,11 @@ from tests.helpers import FULL_CAPS, image_data
 from xumer import hexfile
 from xumer.adapter import Adapter
 from xumer.constants import Caps, Op, Status, StatusFlag
-from xumer.errors import NotSupported, ReplayMismatch, TransferError, XumerTimeout
+from xumer.errors import InDataLost, NotSupported, ReplayMismatch, TransferError, XumerTimeout
 from xumer.fake import FakeBackend, FakeBoard, Outcome
 from xumer.fakedrive import FakeDrive
 from xumer.fakefast import TRANSPORT_OPS, FastDrive
+from xumer.identity import STATUS, STATUS_MAGIC
 from xumer.models import Recording
 
 TX = bytes(range(256)) * 2
@@ -206,6 +207,49 @@ def test_srq_sync_lost(clock):
             srq.read(100, timeout=1.0)
     assert caught.value.status.code == Status.sync_lost
     assert caught.value.partial == TX[:70]
+
+
+@pytest.mark.parametrize("passed, n", [(0, 200), (3, 200), (1, 64), (129, 8128)])
+def test_srq_lost_in_packet(clock, passed, n):
+    tx = TX * 16 + TX
+    board, _ = srq_board(clock, FastDrive(tx=bytearray(tx)))
+    with opened(clock, board) as adapter:
+        events = []
+        adapter.on_event = lambda kind, values: events.append((kind, values))
+        srq = adapter.srq(2)
+        srq.open(timeout=1.0)
+        board.lose_in_after = passed
+        start = clock.now
+        with pytest.raises(InDataLost) as caught:
+            srq.read(n, timeout=2.0)
+        assert clock.now - start < 0.5
+        assert srq.read(32, timeout=2.0) == tx[n : n + 32]
+    at = passed * 32
+    assert caught.value.partial == tx[:at] + tx[at + 32 : n]
+    assert caught.value.status.count == n
+    assert events == [("in data lost", {"op": "0x40", "bytes": 32})]
+
+
+def test_command_lost_in_packet(clock):
+    board, _ = srq_board(clock)
+    with opened(clock, board) as adapter:
+        adapter.srq(2).open(timeout=1.0)
+        board.lose_in_after = 0
+        with pytest.raises(InDataLost) as caught:
+            adapter.command(Op.srq_read, in_len=64, timeout=1.0)
+    assert caught.value.partial == TX[32:64]
+
+
+def test_short_data_ending_like_another_status(clock):
+    tx = bytes(16) + STATUS.pack(STATUS_MAGIC, Op.srq_read, 0, 0xFFFF, 0, 0, 0, 0)
+    board, _ = srq_board(clock, FastDrive(tx=bytearray(tx), lose_after=32))
+    with opened(clock, board) as adapter:
+        srq = adapter.srq(2)
+        srq.open(timeout=1.0)
+        with pytest.raises(TransferError) as caught:
+            srq.read(100, timeout=1.0)
+    assert caught.value.status.code == Status.sync_lost
+    assert caught.value.partial == tx
 
 
 def test_client_models(clock):

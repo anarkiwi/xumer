@@ -49,6 +49,7 @@ from xumer.errors import (
     Busy,
     DeviceNotPresent,
     InBootloader,
+    InDataLost,
     NotSupported,
     ProtocolError,
     ResetFailed,
@@ -126,6 +127,18 @@ class Pending:
     op: int
     tag: int
     expires: float
+
+
+def _trailing_status(pending, data):
+    """The pending command's status block when data ends with one counting bytes not in data."""
+    if len(data) < STATUS_BYTES:
+        return None
+    try:
+        status = parse_status(data[-STATUS_BYTES:])
+    except ProtocolError:
+        return None
+    ours = (status.op, status.tag) == (pending.op, pending.tag)
+    return status if ours and status.count > len(data) - STATUS_BYTES else None
 
 
 def unpowered(lines):
@@ -438,10 +451,29 @@ class Adapter:  # pylint: disable=too-many-public-methods
                     progress.update(len(data))
                 if len(data) < want:
                     break
-            status = self.receive_status(pending)
+            data, status = self._in_status(pending, b"".join(chunks), total < in_len)
         except XumerTimeout as err:
             self._timed_out(pending, b"".join(chunks), err)
-        return b"".join(chunks), status, arrivals
+        return data, status, arrivals
+
+    def _in_status(self, pending, data, short):
+        """The IN data and status of a command; InDataLost when IN bytes it sent never came.
+
+        A lost IN packet can move the status block into the data, where no
+        later read would find it.
+        """
+        status = _trailing_status(pending, data) if short else None
+        if status is not None:
+            data = data[:-STATUS_BYTES]
+        if status is None:
+            status = self.receive_status(pending)
+        if status.count > len(data):
+            lost = status.count - len(data)
+            self.notify("in data lost", {"op": f"0x{pending.op:02x}", "bytes": lost})
+            raise InDataLost(
+                f"op 0x{pending.op:02x}: {lost} IN bytes lost", partial=data, status=status
+            )
+        return data, status
 
     def receive_queued(self, pending, in_len, *, progress=None):
         """IN data up to in_len in queued transfers (host stream defaults), then the status."""
@@ -496,7 +528,9 @@ class Adapter:  # pylint: disable=too-many-public-methods
                 self.handle.bulk_out(EP_OUT, bytes(out), self.left(pending))
             if in_len:
                 data = self.handle.bulk_in(EP_IN, in_len, self.left(pending))
-            status = self.receive_status(pending)
+                data, status = self._in_status(pending, data, len(data) < in_len)
+            else:
+                status = self.receive_status(pending)
         except XumerTimeout as err:
             self._timed_out(pending, data, err)
         return data, status

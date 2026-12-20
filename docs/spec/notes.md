@@ -1344,3 +1344,25 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        1709ba974cfef0aac134bdcc60d9b0431937f2ff17294fbb0e6a0e3546cab30a.
        The commit adding this note changes only the build id.
+143. **Stage 3 on 67a1ee6: an IN packet lost in 3.2 SRQ.** On the 110th
+     8128-byte R of the 1571 monitor at 2 MHz, the second 32-byte packet
+     of the host's second read never reached the host. The firmware
+     finished the op: its status, ok with count 8128 and 127 bursts,
+     ended the second read in place of the last 16 data bytes, where no
+     later read would find it, so the host waited out the command's bound
+     and the step failed. The drive sent every byte and the bus ops around
+     it are as before, so neither the drive code nor CLK held after ATN
+     phases is involved; the session alone does not say whether the
+     packet was lost on the device or the host side, and no other session
+     shows one. The host now raises `InDataLost` when IN data ends short
+     in its own command's status or a status counts IN bytes that never
+     came ([host-api](host-api.md#transports)); the monitor client reads
+     the rest of the block and its response and sends the R again.
+     FakeBoard's lose_in_after drops one IN packet by slipping the
+     host's toggle.
+     - **Build.** Commit 065900992bafdef5b22f6a3dac151643e8409738 (the
+       build id), not dirty: full.hex sha256
+       805b742a67ed77564420a240f5c77bd24ed280cb9d23898e8c14b500b8bf2d5a,
+       minimal.hex sha256
+       2ca2e9401592129794d0edcb2ef2a70555ae18fc21794ccae10d2fe7ca0b60bb.
+       The commit adding this note changes only the build id.

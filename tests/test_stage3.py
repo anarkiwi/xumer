@@ -249,6 +249,19 @@ def test_monitor_retries_a_bad_check(clock, setup):
     assert hub.session is None
 
 
+@pytest.mark.parametrize("model, dev", [("1541", 10), ("1571", 8)])
+def test_monitor_reads_again_after_a_lost_in_packet(clock, setup, model, dev):
+    board, hub, _, _ = setup
+    with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
+        monitor = Monitor(adapter, hub.code, dev, model)
+        monitor.start()
+        board.lose_in_after = 2
+        memory = board.iec.devices[dev].memory
+        assert monitor.read(0xC000, 200) == memory[0xC000:0xC0C8].tobytes()
+        assert monitor.retries == 1
+        monitor.stop()
+
+
 def test_monitor_upload_writes_a_lost_chunk_again(clock, setup):
     board, hub, _, _ = setup
     drive = board.iec.devices[10]
