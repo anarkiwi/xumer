@@ -230,7 +230,11 @@ Drive code comes from a nybulah build (`--drive-code DIR`, written by
 monitors for the 1571 and 1581, the 1571 clock switch, and its stream
 programs with their helpers. [drivecode](drivecode.md) gives the
 manifest, how each program is loaded and started, the monitor commands
-and block check, and how each stream is run and ended. Each transport is verified only on the drives it serves
+and block check, and how each stream is run and ended. Before its first transport step a stage 3 run finds the drives as 2.2
+does, after a reset by state ([iec](iec.md#reset-by-state)), so a drive
+whose ROM matches no `DRIVE_ROMS` entry still takes its model from its 73
+power-up message (found at stage 3: three JiffyDOS drives read `00, OK`
+without a reset and had no model). Each transport is verified only on the drives it serves
 ([transports](transports.md#one-transport-per-drive)): no XB step on the
 1571 or 1581, and no SRQ or stream step on the 1541.
 
