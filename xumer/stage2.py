@@ -471,9 +471,21 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             "clean_sectors": int(clean.sum()),
             "error_sectors": errors,
         }
-        if differ.size:
-            where = [list(map(int, locations[i])) for i in differ[:8]]
-            raise StepFailed(f"device {info.device}: error-free sectors differ: {where}")
+        unstable, bus = [], []
+        for i in differ:
+            track, sector = (int(v) for v in locations[i])
+            transfers, status = self.adapter.dos.buffer_transfers(info.device, track, sector)
+            where = {"track": track, "sector": sector, "status": str(status)}
+            if transfers[0] == transfers[1]:
+                positions = np.flatnonzero(sectors[0][i] != sectors[1][i])
+                unstable.append({**where, "positions": positions.tolist()})
+            else:
+                bus.append(where)
+        values["unstable_sectors"] = unstable
+        if bus:
+            raise StepFailed(
+                f"device {info.device}: one buffer transferred twice differs: {bus[:8]}"
+            )
         return values
 
     def steps(self):

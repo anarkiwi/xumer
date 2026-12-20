@@ -42,6 +42,8 @@ STATUS_TEXT = {
 }
 ENTRY_TEXT = 28
 BLOCK_READ = re.compile(rb"^(?:U1|UA|B-R)[: ]*(\d+)[ ,]+(\d+)[ ,]+(\d+)[ ,]+(\d+)")
+BUFFER_POINTER = re.compile(rb"^B-P[: ]*(\d+)[ ,]+(\d+)")
+FLIP_AT = 100
 
 
 @dataclasses.dataclass(frozen=True)
@@ -269,6 +271,10 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         self.reads = 0
         self.status = (73, self.model.power_on, 0, 0)
         self.reply = None
+        self.weak = {}
+        self.flips = set()
+        self.block_reads = {}
+        self.transfers = {}
         self._sense()
 
     def _sense(self):
@@ -373,6 +379,13 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         if match:
             self._block_read(*(int(group) for group in match.groups()))
             return
+        match = BUFFER_POINTER.match(cmd)
+        if match:
+            sa, pos = (int(group) for group in match.groups())
+            if sa in self.channels:
+                self.channels[sa]["pos"] = pos
+            self.set_status(0 if sa in self.channels else 70)
+            return
         if cmd in (b"UJ", b"UI", b"U:", b"U9"):
             self.reset()
             return
@@ -390,8 +403,13 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         if data is None:
             self.set_status(66, track, sector)
             return
-        code = self.errors.get((track, sector), 0)
-        self.channels[sa] = {"data": data, "pos": 0, "name": bytearray()}
+        key = (track, sector)
+        count = self.block_reads[key] = self.block_reads.get(key, 0) + 1
+        if key in self.weak:
+            variants = self.weak[key]
+            data = variants[(count - 1) % len(variants)]
+        code = self.errors.get(key, 0)
+        self.channels[sa] = {"data": data, "pos": 0, "name": bytearray(), "block": key}
         self.set_status(code, track if code else 0, sector if code else 0)
 
     def talk_bytes(self, sa, limit):
@@ -411,6 +429,15 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         channel = self.channels.get(sa)
         if channel is None or not channel["data"]:
             return None
+        block = channel.get("block")
+        if block is not None and channel["pos"] == 0:
+            nth = self.transfers[block] = self.transfers.get(block, 0) + 1
+            clean = channel.setdefault("clean", channel["data"])
+            channel["data"] = clean
+            if (block, nth) in self.flips and len(clean) > FLIP_AT:
+                channel["data"] = (
+                    clean[:FLIP_AT] + bytes([clean[FLIP_AT] ^ 0xFF]) + clean[FLIP_AT + 1 :]
+                )
         return self._channel_bytes(channel, limit)
 
     @staticmethod
