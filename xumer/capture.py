@@ -40,6 +40,8 @@ def _sync_spans(result):
     kinds = result.meta_values & 3
     ends = result.meta_positions[kinds == SYNC_END]
     starts = result.meta_positions[kinds == SYNC_START]
+    if not starts.size:
+        return [(end, -1) for end in ends.tolist()]
     nxt = np.searchsorted(starts, ends, side="right")
     stop = np.where(nxt < starts.size, starts[np.minimum(nxt, starts.size - 1)], -1)
     return list(zip(ends.tolist(), stop.tolist()))

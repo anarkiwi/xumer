@@ -271,6 +271,7 @@ def test_drive_code_errors(tmp_path):
     assert code.find("1571", "stream").params["revs"] == 0x60
     assert not code.has("1541", "stream")
     for change in (
+        {"programs": [dict(manifest["programs"][3], target_mhz=3)]},
         {"format": 2},
         {"programs": [{"file": "monitor_xb.bin"}]},
         {"programs": [dict(manifest["programs"][0], file="gone.bin")]},

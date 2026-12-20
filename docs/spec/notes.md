@@ -40,6 +40,7 @@ covers every entry, including decisions whose original wording is historical.
 | 101–104, 106, 108–109 | [Transports](transports.md) and [loop tables](timing.md#loop-tables). Release and assertion polls have separate bounds. Grace requires a release sample. |
 | 112 | [Drive code](drivecode.md) uses the manifest's **target_mhz** for each clock program. |
 | 129 (recovery) | [USB](usb.md#bulk-framing) defines dropping unconsumed OUT packets after completion. |
+| 131 | [Host API](host-api.md) specifies incremental recording, memory timeouts and talker recovery. |
 
 ## Fact or expression
 
