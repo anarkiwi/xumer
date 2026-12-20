@@ -224,7 +224,9 @@ def stream.parse(raw: np.ndarray | bytes) -> StreamResult: ...
 - For a stream end other than done, `srq_stream` raises `TransferError`
   with the parsed result as `.partial`. Drive end names are `done`,
   "no_index_or_timeout" and `atn`. Limit the length to stop early.
-  Live libusb queues reads. Recording, replay and simulation use serial reads.
+  Live libusb queues reads, and so does recording, which records each
+  transfer as the serial read a replay makes. Replay and simulation use
+  serial reads.
 - `StreamResult`: raw bytes, data bytes (`uint8` array), metadata
   positions and values, the terminal status name, the terminal unit's
   counts, and the drive end name. The parser follows

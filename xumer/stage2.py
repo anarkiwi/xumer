@@ -24,7 +24,16 @@ from xumer.errors import (
     XumerTimeout,
 )
 from xumer.selftest import UNPOWERED_REASON, Selftest
-from xumer.verify import LONG_WAIT_S, NOTED, RECOVERED, RETRIED, Skipped, Stage, StepFailed
+from xumer.verify import (
+    LONG_WAIT_S,
+    NOTED,
+    RECOVERED,
+    RETRIED,
+    Skipped,
+    Stage,
+    StepFailed,
+    selftest_failed,
+)
 
 DRIVE_RANGE = range(8, 31)
 HUNG = Lines.CLK | Lines.DATA | Lines.ATN
@@ -330,7 +339,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
                 continue
             entry, first, tried = self._first_readable(dev, listing.entries)
             if entry is None:
-                raise StepFailed(f"device {dev}: no PRG entry reads: {json.dumps(tried)[:400]}")
+                raise StepFailed(f"device {dev}: no PRG entry reads", {"tried": tried})
             second = self.adapter.dos.read_file(dev, entry.name)
             if second != first:
                 raise StepFailed(
@@ -458,7 +467,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             analysis = iectiming.analyse(log.ops, ["talk", "read", "untalk"])
             values[str(dev)] = analysis.report()
             if not analysis.ok or not analysis.bytes:
-                raise StepFailed(f"device {dev}: {json.dumps(values[str(dev)])[:400]}")
+                raise StepFailed(f"device {dev}: outside the adapter obligations", values)
         return values
 
     def loopback(self):
@@ -473,8 +482,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         ok = test.run()
         values = {check.name: {"result": check.result, **check.values} for check in test.checks}
         if not ok:
-            failed = {check.name: check.values for check in test.checks if check.result == "fail"}
-            raise StepFailed(f"selftest failed: {json.dumps(failed, default=str)[:400]}")
+            raise selftest_failed(values)
         return values
 
     def d64(self):

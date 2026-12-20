@@ -93,7 +93,10 @@ def test_stage2_passes_and_replays(clock, board, full_hex, tmp_path):
     replayed, replay_lines = make(clock, ReplayBackend(session), full_hex, tmp_path)
     assert not replayed.run()
     assert [line["values"] for line in replay_lines[:12]] == [line["values"] for line in lines[:12]]
-    assert replay_lines[12]["values"]["error"].startswith('selftest failed: {"timer"')
+    failed = replay_lines[12]["values"]
+    assert failed["error"] == "selftest failed: timer"
+    assert failed["selftest"]["timer"]["result"] == "fail"
+    assert failed["selftest"]["echo"] == lines[12]["values"]["echo"]
 
 
 def test_stage2_refuses_an_unpowered_bus(clock, full_hex, tmp_path):

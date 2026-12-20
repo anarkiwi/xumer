@@ -10,6 +10,7 @@ from xumer import cli
 from xumer.fake import FakeBackend, FakeBoard
 from xumer.errors import Disconnected
 from xumer.flash import APP_WAIT_S, Flasher
+from xumer.selftest import Check, Selftest
 from xumer.verify import Stage1, Stage1Config, StepFailed, passed_stage0
 
 
@@ -161,3 +162,24 @@ def test_cli_stage1(clock, minimal_board, full_hex, tmp_path):
     assert list((tmp_path / "art").glob("stage1-*.session.jsonl"))
     missing = ["verify", "--stage", "0", "--hex", str(full_hex), "--artifacts", str(tmp_path)]
     assert cli.main(missing, backend=backend, clock=clock, stdout=io.StringIO()) == 2
+
+
+def test_a_failed_selftest_keeps_every_result(
+    clock, minimal_board, full_hex, tmp_path, monkeypatch
+):
+    stage0_record(tmp_path / "art", BUILD_A)
+    loopback = {name: {"asserted": True, "crosstalk": "none"} for name in ("CLK", "DATA")}
+    loopback["SRQ"] = {"asserted": False, "crosstalk": "DATA"}
+
+    def failing(self):
+        self.checks = [Check("echo", "pass", {"sizes": 3}), Check("loopback", "fail", loopback)]
+        return False
+
+    monkeypatch.setattr(Selftest, "run", failing)
+    st, lines = make(clock, minimal_board, full_hex, tmp_path)
+    assert not st.run()
+    failed = lines[-1]["values"]
+    assert lines[-1]["step"] == "1.3 selftest"
+    assert failed["error"] == "selftest failed: loopback"
+    assert failed["selftest"]["loopback"] == {"result": "fail", **loopback}
+    assert failed["selftest"]["echo"] == {"result": "pass", "sizes": 3}
