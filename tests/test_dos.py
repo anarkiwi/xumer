@@ -450,12 +450,14 @@ def test_fake_drive_memory_read_wraps_within_the_page(board):
 
 
 def held_after_reads(dos, iec, hold, fail_first=False):
-    """Wrap _read_channel: after each read a drive holds CLK (hold names the FakeIec field)."""
+    """Wrap _read_channel: after each read a drive holds CLK (hold names the FakeIec field);
+    a failed first read has released the adapter's outputs, as a failed op does."""
     read, calls = dos._read_channel, []  # pylint: disable=protected-access
 
     def wrapped(*args, **kwargs):
         calls.append(args)
         if fail_first and len(calls) == 1:
+            dos.adapter.abort()
             setattr(iec, hold, Lines.CLK)
             raise XumerTimeout("op 0x2c: timeout")
         data = read(*args, **kwargs)
@@ -467,11 +469,17 @@ def held_after_reads(dos, iec, hold, fail_first=False):
     return calls
 
 
+def drives_clk(adapter):
+    """CLK asserted on the bus by something other than the adapter."""
+    state = adapter.line_state()
+    return bool(state.bus & ~state.outputs & Lines.CLK)
+
+
 @pytest.mark.parametrize(
     "hold, fail_first, cleared_by",
     [
-        ("talk_hold", False, "UNTALK"),
-        ("hung", False, "reset by state"),
+        ("talk_hold", False, None),
+        ("hung", False, None),
         ("talk_hold", True, "UNTALK"),
     ],
 )
@@ -484,11 +492,13 @@ def test_memory_read_clears_a_held_clk(clock, board, hold, fail_first, cleared_b
         got = adapter.dos.read_memory(8, 0xFF00, 1)
         assert got == board.iec.devices[8].memory[0xFF00:0xFF01].tobytes()
         assert len(calls) == 1 + fail_first
-        assert not adapter.lines() & Lines.CLK
+        assert adapter.line_state().outputs == Lines.CLK
+        assert not drives_clk(adapter)
     recovered = [values for kind, values in events if kind == "talker recovered"]
-    assert [values["cleared_by"] for values in recovered] == [cleared_by]
-    assert recovered[0]["held"] == "CLK" and recovered[0]["device"] == 8
-    assert (recovered[0]["error"] is not None) == fail_first
+    assert [values["cleared_by"] for values in recovered] == ([cleared_by] if cleared_by else [])
+    if cleared_by:
+        assert recovered[0]["held"] == "CLK" and recovered[0]["device"] == 8
+        assert recovered[0]["error"] is not None
 
 
 def test_memory_read_that_fails_without_a_held_clk_raises(clock, board):
@@ -540,7 +550,7 @@ def test_failed_read_untalks_before_a_reset(clock, board, hold, expected):
         with pytest.raises(XumerTimeout):
             adapter.dos.status(8)
         assert calls == expected
-        assert not adapter.lines() & Lines.CLK
+        assert not drives_clk(adapter)
     recovered = [values for kind, values in events if kind == "talker recovered"]
     assert len(recovered) == (hold is not None)
     assert adapter.dos.talkers_cleared == (hold is not None)

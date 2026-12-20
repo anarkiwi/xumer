@@ -355,13 +355,13 @@ within each ATN or data phase only.
 |---|---|
 | iec_listen dev sa | ATN: LISTEN dev, then 0x60+sa unless sa = 0xFF. Release ATN, stay talker (CLK asserted) |
 | iec_talk dev sa | ATN: TALK dev, 0x60+sa (unless 0xFF). Turnaround: wait up to turnaround_wait_max_us for CLK, else `no_device` |
-| iec_unlisten | ATN: UNLISTEN; release ATN and CLK |
-| iec_untalk | ATN: UNTALK; release ATN and CLK (the controller was the listener; it releases DATA too) |
-| iec_open dev sa name | ATN: LISTEN dev, 0xF0+sa; release ATN; send name with EOI on its last byte (none if empty); ATN: UNLISTEN |
-| iec_close dev sa | ATN: LISTEN dev, 0xE0+sa; ATN: UNLISTEN |
+| iec_unlisten | ATN: UNLISTEN; release ATN, stay talker (CLK asserted) |
+| iec_untalk | ATN: UNTALK (talker start released the listener's DATA); release ATN, stay talker (CLK asserted) |
+| iec_open dev sa name | ATN: LISTEN dev, 0xF0+sa; release ATN; send name with EOI on its last byte (none if empty); ATN: UNLISTEN; release ATN, stay talker |
+| iec_close dev sa | ATN: LISTEN dev, 0xE0+sa; ATN: UNLISTEN; release ATN, stay talker |
 | iec_write data | as talker, send data; EOI on the last byte if `eoi_last` |
 | iec_read | as listener, receive until EOI (status flag EOI) or in_len bytes |
-| iec_atn bytes after | ATN: the bytes; then stay talker (0), turn around (1) or release CLK (2) |
+| iec_atn bytes after | ATN: the bytes; then stay talker (0), turn around (1), or end the sequence (2): ATN released, CLK held as after 0 |
 
 ATN in the ops is controller-asserted; if ATN reads asserted before an op
 starts, the op fails with `bus_busy`. On a bus with no powered drive this
@@ -398,9 +398,11 @@ Two things leave an adapter output asserted after a command:
 1. lines_set, until the next command, abort, reboot, enter_dfu or a
    watchdog reset.
 2. The IEC role. After a successful iec op the adapter keeps CLK asserted
-   as talker (after LISTEN) or DATA asserted as listener (after TALK), so
-   that the next iec op continues the transaction; releasing it would let
-   the drive time out and take EOI. Only an iec op continues from it. Any
+   as talker (after every ATN phase but TALK's) or DATA asserted as
+   listener (after TALK), so that the next iec op continues the
+   transaction; releasing it would let the drive time out and take EOI.
+   While the adapter holds CLK a drive's CLK cannot be seen on the bus;
+   the next ATN phase ends a drive left talking. Only an iec op continues from it. Any
    other command, any error status, abort, reboot, enter_dfu and a
    watchdog reset release it first.
 

@@ -445,7 +445,10 @@ void xu_hw_recv_byte(xu_recv_t *r) {
   }
 }
 
-uint8_t xu_hw_lines(void) { return fake_bus(); }
+uint8_t xu_hw_lines(void) {
+  fake.read_outputs |= fake.outputs;
+  return fake_bus();
+}
 
 void xu_hw_outputs(uint8_t outputs) {
   fake.outputs = outputs;
@@ -479,6 +482,7 @@ uint8_t xu_hw_in_idle(void) {
 
 /* Whether the drive answers this go; counts the slice. */
 static uint8_t drive_sync(void) {
+  fake.read_outputs |= fake.outputs;
   fake.drive.slices++;
   if (!fake.drive.present ||
       (fake.drive.stop_after && fake.drive.bursts >= fake.drive.stop_after)) {
@@ -594,6 +598,7 @@ static void put24(uint8_t *p, uint32_t v) {
 }
 
 void xu_hw_sniff(xu_sniff_t *s) {
+  fake.read_outputs |= fake.outputs;
   uint32_t budget = get24(s->budget);
   uint32_t duration = get24(s->duration);
   uint32_t count = 0;

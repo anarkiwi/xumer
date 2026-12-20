@@ -211,7 +211,7 @@ class Ops:
             self.bus.role = "talker"
         else:
             result.script.append(("release",))
-            self.bus.role = None
+            self.bus.role = "talker"
         return True
 
     def _send(self, result, data, eoi):
@@ -402,13 +402,14 @@ class Synth:  # pylint: disable=too-many-instance-attributes
         self.wait(IEC["listener_ack_gap_us"])
 
     def end_atn(self, kind, ok=True):
-        """Leave ATN: stay talker, turn the bus around, or release."""
+        """Leave ATN: stay talker, turn the bus around, or end a sequence (ATN released,
+        CLK held, the devices letting go)."""
         if self.frame is not None:
             self.t = max(self.t, self.frame + IEC["between_bytes_us"] * US + 1)
         if kind == "stay":
             self.set(outputs=CLK)
         elif kind == "release":
-            self.set(outputs=0)
+            self.set(outputs=CLK)
             self.wait(DRIVE_HOLDOFF_US)
             self.set(device=0)
         else:
