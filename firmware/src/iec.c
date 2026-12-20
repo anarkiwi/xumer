@@ -6,7 +6,9 @@
 
 #define US(us) ((uint32_t)(us) * XU_CLOCKS_PER_US)
 #define MS(ms) ((uint32_t)(ms) * 1000UL * XU_CLOCKS_PER_US)
-#define SLICE US(XU_IEC_BIT_WAIT_MAX_US)
+/* A wait between USB service passes. */
+#define SLICE_US 1000
+#define SLICE US(SLICE_US)
 #define ATN XU_LINE(ATN)
 #define CLK XU_LINE(CLK)
 #define DATA XU_LINE(DATA)
@@ -25,11 +27,21 @@
 #define SEG_COUNT_SHIFT 4
 #define NO_SA 0xFF
 #define BITS 8
+#define BUS_FREE_WAIT_US 2000
+#define BUS_FREE_POLL_US 10
 
-_Static_assert(SLICE <= XU_WAIT_LIMIT_MAX, "a wait slice fits one wait");
-_Static_assert(US(XU_IEC_ATN_RESPONSE_MAX_US) <= XU_WAIT_LIMIT_MAX, "wait");
-_Static_assert(US(XU_IEC_FRAME_ACK_WAIT_MAX_US) <= XU_WAIT_LIMIT_MAX, "wait");
 _Static_assert(US(XU_IEC_EOI_DETECT_US) <= XU_WAIT_LIMIT_MAX, "wait");
+/* One listener poll: a slice for the talker's ready, then the byte with its
+ * EOI steps and ack gap, or its failure's release, inside the service bound
+ * with a service pass to spare. */
+_Static_assert(SLICE_US + XU_IEC_EOI_DETECT_US + XU_IEC_EOI_ACK_HOLD_US +
+                       XU_IEC_LISTENER_BYTE_MAX_US +
+                       XU_IEC_LISTENER_ACK_GAP_US +
+                       XU_IEC_FRAME_TO_ATN_RELEASE_US <=
+                   (XU_USB_TIMING_CONTROL_SERVICE_MAX_MS -
+                    XU_USB_TIMING_SERVICE_PASS_MAX_MS) *
+                       1000UL,
+               "a listener's byte fits the USB service bound");
 
 enum {
   PHASE_START,
@@ -158,6 +170,8 @@ static uint32_t out(xu_engine_t *e, uint8_t outputs) {
 static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
                     uint32_t clocks);
 
+static uint32_t since(uint32_t t) { return xu_hw_fine_now() - t; }
+
 /* Trace the edges a wait saw and keep its last sample. */
 static void waited(xu_engine_t *e, const xu_wait_t *w) {
   for (uint8_t i = 0; i < w->count; i++) {
@@ -181,16 +195,27 @@ static void settle(xu_engine_t *e, uint8_t mask) {
   }
 }
 
+/* Wait up to clocks for (lines & mask) == value, in waits of at most
+ * XU_WAIT_LIMIT_MAX; act is written at the match. */
 static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
                     uint32_t clocks) {
   settle(e, mask);
+  uint32_t start = xu_hw_fine_now();
+  uint32_t left = clocks;
   xu_wait_t w;
-  w.mask = mask;
-  w.value = value;
-  w.act = act;
-  w.limit = (uint16_t)(clocks > XU_WAIT_LIMIT_MAX ? XU_WAIT_LIMIT_MAX : clocks);
-  xu_hw_wait(&w);
-  waited(e, &w);
+  for (;;) {
+    w.mask = mask;
+    w.value = value;
+    w.act = act;
+    w.limit = (uint16_t)(left > XU_WAIT_LIMIT_MAX ? XU_WAIT_LIMIT_MAX : left);
+    xu_hw_wait(&w);
+    waited(e, &w);
+    uint32_t spent = since(start);
+    if (w.met || spent >= clocks) {
+      break;
+    }
+    left = clocks - spent;
+  }
   if (w.met && act != NONE) {
     e->outputs = act;
     trace_edge(e, w.t + XU_IECWAIT_ACT_CLOCKS, (uint8_t)(w.lines | act), act);
@@ -204,8 +229,6 @@ static void delay_to(xu_engine_t *e, uint32_t t) {
     wait(e, 0, 0, NONE, (uint32_t)left);
   }
 }
-
-static uint32_t since(uint32_t t) { return xu_hw_fine_now() - t; }
 
 /* Write the trace's END when a bank takes it, then the status. */
 static void close_out(xu_engine_t *e, uint32_t now) {
@@ -231,11 +254,21 @@ static void close_out(xu_engine_t *e, uint32_t now) {
   xu_engine_finish(e, e->code);
 }
 
+/* Coarse ticks now: the command's start plus its fine time. */
+static uint32_t coarse(const xu_engine_t *e) {
+  return e->start + xu_hw_fine_now() / XU_TIMER_DIVIDER;
+}
+
 static void done(xu_engine_t *e, uint32_t now, uint8_t code) {
   if (code != XU_STATUS_OK) {
+    if (xu_iec_op(e->cmd.op) && e->outputs) {
+      delay_to(e, xu_hw_fine_now() + US(XU_IEC_FRAME_TO_ATN_RELEASE_US));
+    }
     e->role = XU_ROLE_NONE;
     out(e, 0);
   }
+  e->bus_end = coarse(e);
+  e->bus_ended = 1;
   trace_time(e, xu_hw_fine_now());
   e->trace.on = 0;
   e->code = code;
@@ -529,13 +562,12 @@ static uint8_t send_eoi(xu_engine_t *e, uint8_t atn) {
   }
 }
 
+/* The listeners' frame ack, then the gap before the next byte. */
 static uint8_t frame_ack(xu_engine_t *e) {
-  xu_iec_t *s = &e->iec;
   if (!wait(e, DATA, DATA, NONE, US(XU_IEC_FRAME_ACK_WAIT_MAX_US))) {
     return XU_STATUS_FRAME;
   }
-  s->t_frame = s->t_seen;
-  s->framed = 1;
+  delay_to(e, e->iec.t_seen + US(XU_IEC_BETWEEN_BYTES_US));
   return XU_STATUS_OK;
 }
 
@@ -549,9 +581,6 @@ static uint8_t send_step(xu_engine_t *e, uint32_t now, uint8_t kind) {
       return got == SRC_END ? STEP_NEXT : STEP_YIELD;
     }
     s->eoi = kind == SEG_OUT_EOI && last;
-    if (s->framed) {
-      delay_to(e, s->t_frame + US(XU_IEC_BETWEEN_BYTES_US));
-    }
     settle(e, DATA);
     if (!(xu_hw_lines() & DATA)) {
       done(e, now, XU_STATUS_NO_DEVICE);
@@ -580,33 +609,48 @@ static uint8_t send_step(xu_engine_t *e, uint32_t now, uint8_t kind) {
 }
 
 /* One byte as listener once the talker is ready; 1 when it carried EOI. */
+/* A wait for CLK at value within bit_wait_max_us and before end. */
+static uint8_t clk_wait(xu_engine_t *e, uint8_t value, uint8_t act,
+                        uint32_t end) {
+  int32_t left = (int32_t)(end - xu_hw_fine_now());
+  if (left <= 0) {
+    return 0;
+  }
+  uint32_t edge = US(XU_IEC_BIT_WAIT_MAX_US);
+  return wait(e, CLK, value, act,
+              (uint32_t)left < edge ? (uint32_t)left : edge);
+}
+
 static uint8_t recv_bits(xu_engine_t *e, uint8_t *eoi) {
   xu_iec_t *s = &e->iec;
-  uint32_t edge = US(XU_IEC_BIT_WAIT_MAX_US);
   *eoi = 0;
   out(e, (uint8_t)(e->outputs & ~DATA));
-  if (!wait(e, CLK, CLK, NONE, US(XU_IEC_EOI_DETECT_US))) {
+  uint8_t ready = wait(e, CLK, CLK, NONE, US(XU_IEC_EOI_DETECT_US));
+  if (!ready) {
     *eoi = 1;
     uint32_t t = out(e, (uint8_t)(e->outputs | DATA));
     delay_to(e, t + US(XU_IEC_EOI_ACK_HOLD_US));
     out(e, (uint8_t)(e->outputs & ~DATA));
-    if (!wait(e, CLK, CLK, NONE, edge)) {
-      return XU_STATUS_FRAME;
-    }
+  }
+  uint32_t end = xu_hw_fine_now() + US(XU_IEC_LISTENER_BYTE_MAX_US);
+  if (!ready && !clk_wait(e, CLK, NONE, end)) {
+    return XU_STATUS_FRAME;
   }
   s->byte = 0;
   for (uint8_t i = 0; i < BITS; i++) {
-    if (!wait(e, CLK, 0, NONE, edge)) {
+    if (!clk_wait(e, 0, NONE, end)) {
       return XU_STATUS_FRAME;
     }
     if (!(s->seen & DATA)) {
       s->byte = (uint8_t)(s->byte | (1U << i));
     }
     uint8_t act = i == BITS - 1 ? (uint8_t)(e->outputs | DATA) : NONE;
-    if (!wait(e, CLK, CLK, act, edge)) {
+    if (!clk_wait(e, CLK, act, end)) {
       return XU_STATUS_FRAME;
     }
   }
+  delay_to(e,
+           s->t_seen + XU_IECWAIT_ACT_CLOCKS + US(XU_IEC_LISTENER_ACK_GAP_US));
   return XU_STATUS_OK;
 }
 
@@ -631,8 +675,13 @@ static uint8_t recv_step(xu_engine_t *e, uint32_t now) {
       }
     }
     s->holdoff = 1;
+    s->t_mark = xu_hw_fine_now();
   }
   if (!wait(e, CLK, 0, NONE, SLICE)) {
+    if (since(s->t_mark) >= MS(XU_IEC_TALKER_READY_WAIT_MAX_MS)) {
+      done(e, now, XU_STATUS_TIMEOUT);
+      return STEP_FAILED;
+    }
     return STEP_YIELD;
   }
   s->holdoff = 0;
@@ -658,10 +707,6 @@ static uint8_t recv_step(xu_engine_t *e, uint32_t now) {
 }
 
 static uint8_t atn_end(xu_engine_t *e, uint32_t now, uint8_t kind) {
-  xu_iec_t *s = &e->iec;
-  if (s->framed) {
-    delay_to(e, s->t_frame + US(XU_IEC_FRAME_TO_ATN_RELEASE_US));
-  }
   if (kind == SEG_STAY) {
     out(e, CLK);
     e->role = XU_ROLE_TALKER;
@@ -669,8 +714,7 @@ static uint8_t atn_end(xu_engine_t *e, uint32_t now, uint8_t kind) {
     out(e, 0);
     e->role = XU_ROLE_NONE;
   } else {
-    out(e, ATN | CLK | DATA);
-    out(e, ATN | DATA);
+    out(e, CLK | DATA);
     out(e, DATA);
     e->role = XU_ROLE_LISTENER;
     if (!wait(e, CLK, CLK, NONE, US(XU_IEC_TURNAROUND_WAIT_MAX_US))) {
@@ -678,20 +722,25 @@ static uint8_t atn_end(xu_engine_t *e, uint32_t now, uint8_t kind) {
       return STEP_FAILED;
     }
   }
-  s->framed = 0;
+  return STEP_NEXT;
+}
+
+/* CLK, and ATN for an ATN phase, asserted with DATA released; a device's
+ * DATA, then the ready delay. */
+static uint8_t talker_start(xu_engine_t *e, uint32_t now, uint8_t atn) {
+  out(e, (uint8_t)(atn | CLK));
+  if (!wait(e, DATA, DATA, NONE, US(XU_IEC_ATN_RESPONSE_MAX_US))) {
+    done(e, now, XU_STATUS_NO_DEVICE);
+    return STEP_FAILED;
+  }
+  delay_to(e, xu_hw_fine_now() + US(XU_IEC_TALKER_READY_DELAY_US));
   return STEP_NEXT;
 }
 
 static uint8_t step(xu_engine_t *e, uint32_t now, uint8_t kind) {
   switch (kind) {
   case SEG_ATN:
-    out(e, ATN | CLK);
-    e->iec.framed = 0;
-    if (!wait(e, DATA, DATA, NONE, US(XU_IEC_ATN_RESPONSE_MAX_US))) {
-      done(e, now, XU_STATUS_NO_DEVICE);
-      return STEP_FAILED;
-    }
-    return STEP_NEXT;
+    return talker_start(e, now, ATN);
   case SEG_CMD:
   case SEG_OUT:
   case SEG_OUT_EOI:
@@ -700,23 +749,50 @@ static uint8_t step(xu_engine_t *e, uint32_t now, uint8_t kind) {
   case SEG_RECV:
     return recv_step(e, now);
   case SEG_TALKER:
-    if (!(e->outputs & CLK)) {
-      out(e, CLK);
-    }
     e->role = XU_ROLE_TALKER;
-    return STEP_NEXT;
+    return talker_start(e, now, 0);
   default:
     return atn_end(e, now, kind);
   }
 }
 
+/* Whether ATN and RESET read not both asserted within the bus-free wait,
+ * polled every BUS_FREE_POLL_US. */
+static uint8_t bus_free(xu_engine_t *e) {
+  uint32_t start = xu_hw_fine_now();
+  while ((xu_hw_lines() & (ATN | RESET)) == (ATN | RESET)) {
+    if (since(start) >= US(BUS_FREE_WAIT_US)) {
+      return 0;
+    }
+    wait(e, 0, 0, NONE, US(BUS_FREE_POLL_US));
+  }
+  return 1;
+}
+
+/* At least atn_gap_min_us from the previous op's end to an ATN phase. */
+static void atn_gap(xu_engine_t *e) {
+  const int32_t need = XU_IEC_ATN_GAP_MIN_US / XU_US_PER_TICK;
+  if (!e->bus_ended) {
+    return;
+  }
+  int32_t gone = (int32_t)(coarse(e) - e->bus_end);
+  if (gone < need) {
+    gone = gone < 0 ? 0 : gone;
+    delay_to(e,
+             xu_hw_fine_now() + (uint32_t)(need - gone + 1) * XU_TIMER_DIVIDER);
+  }
+}
+
 static void run_iec(xu_engine_t *e, uint32_t now) {
   if (e->phase == PHASE_START) {
-    if (xu_hw_lines() & (ATN | RESET)) {
+    iec_prog(e);
+    if ((e->iec.prog[0] & SEG_KIND) == SEG_ATN) {
+      atn_gap(e);
+    }
+    if (e->cmd.op != XU_OPS_IEC_READ && !bus_free(e)) {
       done(e, now, XU_STATUS_BUS_BUSY);
       return;
     }
-    iec_prog(e);
     e->phase = PHASE_RUN;
   }
   for (;;) {

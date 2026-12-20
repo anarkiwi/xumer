@@ -192,6 +192,10 @@ static void dev_listen(fake_dev_t *d) {
   }
 }
 
+static uint32_t bit_step(const fake_dev_t *d) {
+  return d->bit_step_us ? d->bit_step_us : DEV_STEP_US;
+}
+
 static void dev_send(fake_dev_t *d) {
   uint8_t bit = (uint8_t)((d->tx[d->tx_i] >> d->bit) & 1);
   switch (d->state) {
@@ -234,14 +238,14 @@ static void dev_send(fake_dev_t *d) {
     }
     return;
   case D_T_SET:
-    if (d->timer >= DEV_STEP_US && !d->stall_bits) {
+    if (d->timer >= bit_step(d) && !d->stall_bits) {
       d->lines = (uint8_t)(bit ? CLK : (CLK | DATA));
       d->timer = 0;
       d->state = D_T_REL;
     }
     return;
   case D_T_REL:
-    if (d->timer >= DEV_STEP_US) {
+    if (d->timer >= bit_step(d)) {
       d->lines &= (uint8_t)~CLK;
       d->timer = 0;
       d->state = D_T_HOLD;

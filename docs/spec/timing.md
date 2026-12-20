@@ -57,12 +57,10 @@ the value is stated.
 
 ### IEC values
 
-`[iec]` values follow one rule, with each row in
-[iec](iec.md#adapter-obligations): the adapter's own actions take the
-table's typical value where it gives one (what the C64 does, which drives
-are built for) and twice the minimum where it gives only a minimum; waits
-on another device take the table's maximum. Notes 4 and 5 of the table
-override this where they ask for more. `reset_hold_ms` = 500 and
+`[iec]` values are the reference ZoomFloppy firmware's, proven on 1541,
+1571 and 1581 drives alone and together; each row is in
+[iec](iec.md#adapter-obligations), and the sequences in
+[byte sequences](iec.md#byte-sequences). `reset_hold_ms` = 500 and
 `reset_settle_default_s` = 30 are derived in [IEC constants](#iec-constants).
 
 ### Host defaults (`[host.defaults]`)
@@ -260,7 +258,7 @@ and in CI.
 | any | SYNC release poll period | ≤ | 2 × `poll_clocks` |
 | sniff | loop period; event or overflow → next sample | =, = | `sniff_sample_max_clocks`, `sniff_after_event_max_clocks` |
 | iec | ready seen → CLK asserted; 8th bit → frame ack; EOI ack → CLK | ≤ (in clocks) | `[iec]` maxima × 16 |
-| iecsend | CLK asserted (DATA released) → DATA write; DATA write → CLK release; CLK release → CLK assertion; CLK held per bit, from the first bit's CLK assertion (the wait's act) or the previous bit's release → assertion | =, =, =, between | `talker_bit_setup_us` × 16 + 10 − `talker_data_setup_us` × 16, `talker_data_setup_us` × 16, `talker_data_valid_us` × 16; `talker_bit_setup_us` × 16 and `talker_bit_hold_max_us` × 16 |
+| iecsend | CLK asserted (DATA released) → DATA write; DATA write → CLK release; CLK release → CLK assertion; CLK held per bit, from the first bit's CLK assertion (the wait's act) or the previous bit's release → assertion | =, =, =, between | `talker_bit_setup_us` × 16, `talker_data_setup_us` × 16, `talker_data_valid_us` × 16; `talker_bit_setup_us` × 16 and `talker_bit_hold_max_us` × 16 |
 
 ### Rules
 

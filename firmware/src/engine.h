@@ -53,10 +53,8 @@ typedef struct {
   uint8_t holdoff;
   uint8_t byte;
   uint8_t eoi;
-  uint8_t framed;
   uint8_t seen;
   uint32_t t_seen;
-  uint32_t t_frame;
   uint32_t t_mark;
   uint32_t t_rise;
   uint8_t rising;
@@ -113,6 +111,8 @@ typedef struct {
   uint32_t aux;
   xu_session_t session;
   uint8_t role;
+  uint8_t bus_ended;
+  uint32_t bus_end;
   xu_trace_t trace;
   xu_iec_t iec;
   uint8_t burst[XU_BUDGETS_BURST_BYTES];

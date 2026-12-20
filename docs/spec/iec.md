@@ -158,29 +158,119 @@ external device to be a listener.
 
 ### Adapter obligations
 
-The adapter's own values (`[iec]`), by one rule: for its own actions the
-adapter takes the table's typical value where there is one (what the C64
-does, and so what drives are built for) and twice the minimum where there
-is only a minimum; for waits on another device it takes the table's
-maximum. Notes 4 and 5 override where they ask for more.
+The adapter's standard serial bus follows the reference ZoomFloppy
+firmware's sequences and timings exactly, because they are proven on
+1541, 1571 and 1581 drives, alone and several on one bus. Where the
+reference differs from the public table, the reference wins: the table's
+typical bit set-up (70 µs) is too short for a 1541, which needs 72 µs or
+more, so the reference uses 75 µs; its data valid time is 20 µs.
 
-| Constant | Value | Rule | Derivation |
-|---|---|---|---|
-| atn_response_max_us | 1000 | wait for DATA after asserting ATN, else `no_device` | T_AT |
-| talker_bit_setup_us | 70 | DATA set to CLK release | T_S typical |
-| talker_bit_hold_max_us | 90 | CLK asserted to CLK released, for every bit the adapter sends, under ATN or not | below every JiffyDOS drive's host-detection wait with margin (see [JiffyDOS detection](#jiffydos-detection)) |
-| talker_data_setup_us | 5 | a bit's DATA written to its CLK release, at least and at most this (± one poll); DATA is released while CLK is asserted until then | listeners sample DATA released (ready-for-data done, no EOI) after CLK is asserted; DATA must not change early in the hold |
-| talker_data_valid_us | 60 | CLK released time per bit | T_V typical is 20, but note 4 asks 60 µs of a talker other than the computer, which the adapter is |
-| between_bytes_us | 200 | frame handshake to next ready | 2 × T_BB |
-| frame_to_atn_release_us | 40 | last frame handshake to ATN release | 2 × T_R |
-| ready_to_clk_max_us | 40 | as talker, DATA released to CLK asserted (non-EOI) | T_NE typical, well under 200 |
-| frame_ack_wait_max_us | 1000 | as talker, wait for the frame handshake, else `frame` | T_F max |
-| eoi_detect_us | 250 | as listener, no CLK for this long after ready = EOI | above T_NE max 200, at T_YE typical |
-| eoi_ack_hold_us | 120 | as listener, DATA asserted to acknowledge EOI | 2 × T_EI, and above note 5's 80 µs |
-| eoi_talker_resume_max_us | 30 | as talker, EOI acknowledge to CLK asserted | T_RY typical |
-| turnaround_wait_max_us | 100 | after turnaround, wait for the device's CLK, else `no_device` | T_TK max |
-| listener_frame_ack_max_us | 20 | as listener, 8th bit to DATA asserted | T_F typical |
-| bit_wait_max_us | 1000 | longest wait for any edge inside a byte, else `frame` | the table gives no maximum for a talker's bit edges; its largest maximum (T_AT, T_F) |
+| Constant | Value | Use |
+|---|---|---|
+| atn_response_max_us | 2000 | after asserting CLK (and ATN), wait for any device's DATA, else `no_device` |
+| talker_ready_delay_us | 40 | after that DATA, wait this long before the first ready (T_NE typical; below about 10 µs transfers become unreliable) |
+| talker_bit_setup_us | 80 | per bit, CLK asserted with DATA released before the bit's DATA is written; see the window below |
+| talker_data_setup_us | 2 | the bit's DATA written to CLK release |
+| talker_bit_hold_max_us | 90 | most CLK held per bit, set-up plus data set-up plus poll slack ([JiffyDOS detection](#jiffydos-detection)) |
+| talker_data_valid_us | 20 | CLK released per bit |
+| frame_ack_wait_max_us | 2000 | after the 8th bit, wait for the listener's DATA, else `frame` |
+| between_bytes_us | 100 | after a frame ack, before the next ready |
+| frame_to_atn_release_us | 20 | on an error, before releasing CLK and ATN |
+| ready_to_clk_max_us | 40 | as talker, DATA released (ready for data) to CLK asserted, non-EOI (T_NE max is 200) |
+| turnaround_wait_max_us | 2000 | after the turnaround, wait for the device's CLK, else `no_device` |
+| talker_ready_wait_max_ms | 1000 | as listener, wait for the talker to release CLK (ready to send), else `timeout` |
+| eoi_detect_us | 400 | as listener, after releasing DATA: no CLK this long means EOI |
+| eoi_ack_hold_us | 70 | as listener, DATA asserted to acknowledge EOI |
+| bit_wait_max_us | 2000 | as listener, longest wait for any CLK edge inside a byte, else `frame` |
+| listener_frame_ack_max_us | 20 | as listener, 8th bit to DATA asserted |
+| listener_byte_max_us | 10000 | as listener, step 4 to the 8th bit of one byte, in all; past it `frame`. Keeps a failing byte inside `control_service_max_ms` |
+| atn_gap_min_us | 1000 | from the end of one op's bus activity to the next ATN assertion |
+| listener_ack_gap_us | 50 | as listener, after the frame ack, before looking for the next byte |
+| eoi_talker_resume_max_us | 30 | as talker, EOI acknowledge released to CLK asserted |
+
+### The bit set-up window
+
+The set-up (CLK held with DATA released, before the bit's DATA) has a
+floor and a ceiling set by the drives' ROM loops:
+
+- Floor, about 74 µs (with the 2 µs data set-up): after releasing DATA
+  for ready-for-data, the stock 1541 and 1571 and the JiffyDOS 1571 take
+  about 70 µs before they first look for CLK released; a first bit
+  released before that is missed and bit 1 is taken for bit 0. Found
+  with the emulated drives running the real ROMs (72 µs fails, 74 µs
+  passes). The reference firmware's comments report the same on a real
+  1541: 70 µs too short, 72 µs works, 75 µs chosen.
+- Ceiling, about 96 µs: the JiffyDOS 1571 at 2 MHz takes a host for a
+  JiffyDOS host past that hold ([JiffyDOS detection](#jiffydos-detection));
+  about 192 µs at 1 MHz.
+
+80 µs set-up (82 µs hold) sits well inside both, with about 6 µs of
+margin at the floor and 14 µs at the ceiling, more than crystal and
+poll tolerances.
+
+### Byte sequences
+
+These are the bus sequences, step by step; the ops below are built from
+them. "Wait" is bounded by the named constant or, where none is named, by
+the command's timeout, with USB serviced between polls. Each byte's bits
+and the listener's receive of a byte are timed sections with no USB
+service, trace write or interrupt inside.
+
+**Talker start (iec_listen, iec_talk, iec_atn, iec_open, iec_close, and
+iec_write as talker):**
+
+0. For an ATN phase: at least `atn_gap_min_us` since the previous op's
+   last bus change (found with the emulated drives: back-to-back ATN
+   phases with no gap hang a drive still leaving the previous one).
+1. Wait up to 2 ms for ATN and RESET not both asserted, else `bus_busy`.
+2. Release DATA; assert CLK, and ATN for an ATN phase.
+3. Wait up to `atn_response_max_us` for DATA asserted, else release CLK
+   and ATN and fail `no_device`.
+4. Wait `talker_ready_delay_us`.
+
+**Each byte as talker:**
+
+1. DATA must read asserted (a listener is there), else `no_device`.
+2. Release CLK (ready to send). Wait for DATA released by every listener
+   (no bound but the command's timeout: T_H has no maximum).
+3. For the last byte of a data phase with EOI: wait up to 2 ms for the
+   listener to assert DATA (its EOI acknowledge), then up to 2 ms for it
+   to release DATA.
+4. Assert CLK at once: within `ready_to_clk_max_us` of seeing DATA
+   released, so no listener takes a non-EOI byte for EOI.
+5. Eight bits, least significant first, each: CLK held with DATA
+   released for `talker_bit_setup_us`; DATA written to the bit (asserted
+   for 0) and held `talker_data_setup_us`; CLK released for
+   `talker_data_valid_us`; CLK asserted and DATA released together.
+6. Wait up to `frame_ack_wait_max_us` for DATA asserted (frame ack), else
+   `frame`.
+7. Wait `between_bytes_us`.
+
+**End of an ATN phase:**
+
+- Listen (and every ATN phase that does not turn around): release ATN;
+  CLK stays asserted (the adapter stays talker).
+- Talk turnaround: assert DATA and release ATN together; release CLK;
+  wait up to `turnaround_wait_max_us` for the device to assert CLK, else
+  `no_device`.
+- UNLISTEN and UNTALK: release ATN and CLK (and DATA after UNTALK).
+- On any error: wait `frame_to_atn_release_us`, release CLK and ATN.
+
+**Each byte as listener (iec_read):**
+
+1. Wait up to `talker_ready_wait_max_ms` for CLK released (talker ready
+   to send), else `timeout`. If the previous byte was EOI, end.
+2. Release DATA (ready for data).
+3. Wait up to `eoi_detect_us` for CLK asserted. If CLK is still released,
+   the byte is EOI: assert DATA for `eoi_ack_hold_us`, release it.
+4. Wait up to `bit_wait_max_us` for CLK asserted.
+5. Eight bits, each: wait up to `bit_wait_max_us` for CLK released, read
+   DATA (released is 1), wait up to `bit_wait_max_us` for CLK asserted.
+   Any wait that runs out, or the byte passing `listener_byte_max_us`
+   from step 4, gives `frame`.
+6. Assert DATA (frame ack) within `listener_frame_ack_max_us` of the 8th
+   bit. DATA stays asserted until step 2 of the next byte.
+7. Wait `listener_ack_gap_us`. End at in_len bytes or after the EOI byte.
 
 ### JiffyDOS detection
 
@@ -268,7 +358,7 @@ holds DATA. Report `no_device` if DATA is released, including at the
 secondary address after an unaddressed primary.
 
 A device is present if, after iec_talk dev 15, it asserts CLK within
-`turnaround_wait_max_us` (100 µs, T_TK max). The host probe reads the
+`turnaround_wait_max_us`. The host probe reads the
 status channel to EOI and sends UNTALK
 ([host-api](host-api.md#dos-helpers)).
 

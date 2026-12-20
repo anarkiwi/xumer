@@ -1073,3 +1073,124 @@ Raised while implementing fast_open, fast_close and XB.
        still says "DATA set to CLK release". The section and the trace
        analysis read it as the least CLK hold, as JiffyDOS detection
        says, and `talker_data_setup_us` as the DATA set-up.
+
+135. **Standard IEC follows the reference firmware.** The values derived
+     from the public table by rule (typical for own actions, twice the
+     minimum, table maxima for waits) gave a bit loop the drives did not
+     follow reliably on a bus of three: frame errors on different ops and
+     drives from run to run, and a JiffyDOS host detection when the hold
+     ran long. The adapter now copies the proven ZoomFloppy sequences and
+     timings ([iec](iec.md#byte-sequences)): 75 µs set-up with DATA
+     released, DATA 2 µs before the CLK release, 20 µs valid, 100 µs
+     between bytes, 40 µs after the first ATN acknowledge, EOI detected at
+     400 µs and acknowledged for 70 µs, 2 ms bounds on every edge wait,
+     and a listener that keeps its frame ack asserted until the next
+     byte's ready.
+
+136. **The step list in firmware, and on emulated drives.** Implements
+     note 135.
+     - **Section.** Each bit of xu_iec_send_byte: CLK asserted with DATA
+       released for 1200 clocks (75 µs), DATA written 32 clocks (2 µs)
+       before the CLK release, CLK released for 320 clocks (20 µs). The
+       hold is 1232 clocks (77 µs).
+     - **C paths.** Talker start, for every op but iec_read, waits up to
+       2 ms (polled every 10 µs) for ATN and RESET not both asserted,
+       asserts CLK (and ATN) with DATA released, waits for DATA, then
+       `talker_ready_delay_us`; iec_write as talker does the same without
+       ATN. Each byte waits `between_bytes_us` after its frame ack, so the
+       end of an ATN phase follows that gap. The turnaround writes CLK and
+       DATA with ATN released, then DATA alone. An error in an IEC op
+       waits `frame_to_atn_release_us` before releasing the lines. The
+       listener fails `timeout` after `talker_ready_wait_max_ms` with CLK
+       held, keeps its frame ack until the next byte's ready and waits
+       `listener_ack_gap_us` after it. A wait longer than one wait section
+       (0x7000 clocks) runs as several; USB is still serviced every 1 ms
+       between the slices of an unbounded wait.
+     - **Cycle checker.** CLK assertion to DATA write, DATA released:
+       1200 clocks on every bit. DATA write to CLK release: 32. CLK
+       release to assertion: 320. CLK held per bit: 1232, against 1200 to
+       1440. Wait and byte: at most 24782 clocks; longest path 24816. 15
+       timed sections, 0 failures.
+     - **Build.** Commit ddb5ced80548196b4a8516658ee4dd2943c156e2 (the
+       build id), not dirty: full.hex sha256
+       b14285be2826153c4956ef8823408acce7f24f72b4fa2653d2e22932f617a63b,
+       minimal.hex sha256
+       1aa9613849dfd89d01109b67d0f333651ecb132b974c0218c0a7178ea79e9f31.
+       The commit adding this note changes only the build id.
+     - **Emulated drives.** xumer.emubus runs the step list, timed from
+       the toml, against vagrant-moses drives on one bus: a 1541 at 10, a
+       1571 at 8 and a 1581 at 9. Each wait acts 17 clocks after the
+       sample that sees its edge; ops are at least 1 ms apart, as USB
+       commands. After a bus reset, 102 rounds of LISTEN 15, M-R, UNLISTEN,
+       TALK 15, read to EOI, UNTALK on each unit (306 reads), then M-W with
+       EOI on each, read back. Every byte arrives and no line stays held,
+       with the stock DOS ROMs and with the bench's JiffyDOS ROMs. M-R
+       answers up to the end of its address's page, then CR (note 94),
+       and a count of 13 gave one byte (read as the command's CR, it
+       seems), so the test avoids it.
+     - **The earlier schedule fails there.** With the values before note
+       135 (65.6 µs with DATA released, 5 µs data set-up, 60 µs valid, no
+       ready delay, ATN released before DATA in the turnaround), the same
+       run fails on every transaction, not now and then as on the bench:
+       stock ROMs, frame or no_device on the 1541 and 1571 at the
+       secondary address byte and no_device on the 1581; JiffyDOS ROMs,
+       the first ATN byte's ready never comes and DATA stays held. Two
+       values each break it alone: the first bit's CLK hold, and the
+       ready delay. The stock 1541 and 1571 and the JiffyDOS 1571 first
+       look for CLK asserted some 70 µs after releasing DATA for a byte;
+       with a shorter first hold they miss bit 0 and take bit 1 for it.
+       They need a CLK hold of 76 µs or more here (a 74 µs set-up with the
+       2 µs data set-up; 72 fails), so 75 leaves about 1 µs. The 1581 and the JiffyDOS 1541 take any
+       set-up from 60 to 90 µs.
+     - **Read as ambiguous or in conflict.** "ATN and RESET not both
+       asserted" is read literally: one of them alone is not busy, where
+       the firmware before refused either. The 2 ms bus-free wait has no
+       toml key. iec_read has no bus-free check, as talker start is not
+       one of its steps. The listener's byte is not one timed section: it
+       is the C path of note 133 with a wait section per edge, and an
+       active trace writes records between the edges. Holding a byte's
+       records (up to about 40) until the byte ends took the full image's
+       RAM to about 90 bytes of stack. Its worst case, 400 + 70 + 2000 +
+       16 × 2000 µs, is 34.5 ms without USB service, over
+       `control_service_max_ms`.
+
+137. **The set-up window, the listener byte bound and the ATN gap.**
+     Implements the spec changes after note 136.
+     - **Section.** CLK asserted with DATA released for 1280 clocks
+       (80 µs), DATA written 32 clocks before the release, 320 clocks
+       released; hold 1312 clocks (82 µs), against 1280 to 1440. Wait and
+       byte: at most 25422 clocks; longest path 25456. 15 timed sections,
+       0 failures.
+     - **Listener byte.** From step 4, every edge wait is cut to what is
+       left of `listener_byte_max_us`; past it, `frame`. A static assert in
+       iec.c holds one listener poll (a 1 ms slice for the ready, the EOI
+       detect and acknowledge, the byte, the ack gap and a failure's
+       release: 11.54 ms) under 21 ms, `control_service_max_ms` less
+       `service_pass_max_ms`. A fake_hw talker holding CLK about
+       1.9 ms per bit gets `frame`, the longest poll at least 10 ms and at
+       most 21 ms; without the bound it read the byte.
+     - **ATN gap.** The engine keeps the coarse time each op ends; an op
+       whose first segment is an ATN phase waits until
+       `atn_gap_min_us` has passed (a whole 4 µs tick more) before talker
+       start. The first ATN phase after power-up does not wait.
+     - **Count 13.** read_memory and write_memory split a 13-byte chunk
+       into 12 + 1; the fake drive reads a count byte of 13 as none.
+     - **Build.** Commit d8b86be8765fffe58cdfcf85180ec95523b2436e (the
+       build id), not dirty: full.hex sha256
+       d100fef3f868929ff78ccc7f40f6217b3b7e50ee8c8abcdda7d6ff615751b7e2,
+       minimal.hex sha256
+       6c67e13aafdd19660c6436e8ba7c44b85955b1a11d62134d86a59610e690256c.
+       The commits adding this note change only the build id.
+     - **Emulated drives.** The shared-bus run, with no host gap between
+       ops, now reads in Dos.read_memory's chunks: 321 TALK transactions
+       per ROM set (306 reads, 12 more where a count of 13 split, 3 M-W
+       read-backs), every byte right and no line held, stock and
+       JiffyDOS. Set-up sweep, each drive alone, 66 to 98 µs: the stock
+       1541 needs 74, the stock and JiffyDOS 1571 need 76 (74 fails
+       there), the 1581s and the JiffyDOS 1541 pass from 66. So 80 leaves
+       4 µs at the 1571, not the 6 of iec.md's floor of 74. With no ATN
+       gap and no host gap, every drive alone fails the TALK after a
+       command's UNLISTEN: the stock 1541, 1571 and 1581 and the JiffyDOS
+       1571 never get ready (`timeout`, on its TALK byte; the JiffyDOS
+       1581 on its secondary address), and the JiffyDOS 1541 answers with
+       a reply that does not end in CR.

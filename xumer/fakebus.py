@@ -332,6 +332,7 @@ class Synth:  # pylint: disable=too-many-instance-attributes
         self.set(outputs=ATN | CLK)
         self.wait(DRIVE_ATN_US)
         self.set(device=self.device | DATA)
+        self.wait(IEC["talker_ready_delay_us"])
         self.frame = None
 
     def send(self, byte, eoi, atn):
@@ -367,14 +368,14 @@ class Synth:  # pylint: disable=too-many-instance-attributes
     ):  # pylint: disable=too-many-arguments
         """Eight bit cells driven on field (outputs: the adapter; device: a drive).
 
-        With data_us, CLK is asserted with DATA released and DATA is written
-        data_us before the CLK release.
+        With data_us, CLK is asserted with DATA released for setup_us, then
+        DATA is written data_us before the CLK release.
         """
         for bit in range(8):
             value = base | CLK | (0 if byte >> bit & 1 else DATA)
             if data_us is not None:
                 self.set(**{field: base | CLK})
-                self.wait(setup_us - data_us)
+                self.wait(setup_us)
             self.set(**{field: value})
             self.wait(setup_us if data_us is None else data_us)
             self.set(**{field: getattr(self, field) & ~CLK})
@@ -398,11 +399,12 @@ class Synth:  # pylint: disable=too-many-instance-attributes
         self.t += ACT_CLOCKS
         self.set(outputs=self.outputs | DATA)
         self.data(byte, True, eoi, False)
+        self.wait(IEC["listener_ack_gap_us"])
 
     def end_atn(self, kind, ok=True):
         """Leave ATN: stay talker, turn the bus around, or release."""
         if self.frame is not None:
-            self.t = max(self.t, self.frame + IEC["frame_to_atn_release_us"] * US + 1)
+            self.t = max(self.t, self.frame + IEC["between_bytes_us"] * US + 1)
         if kind == "stay":
             self.set(outputs=CLK)
         elif kind == "release":
@@ -410,8 +412,7 @@ class Synth:  # pylint: disable=too-many-instance-attributes
             self.wait(DRIVE_HOLDOFF_US)
             self.set(device=0)
         else:
-            self.set(outputs=ATN | CLK | DATA)
-            self.set(outputs=ATN | DATA)
+            self.set(outputs=CLK | DATA)
             self.set(outputs=DATA)
             self.wait(DRIVE_TURN_US if ok else IEC["turnaround_wait_max_us"])
             self.set(device=CLK if ok else 0)

@@ -194,10 +194,13 @@ class Analysis:
         release = int(atn_release[0])
         if frame is not None:
             self.rules["frame_to_atn_release"].add(int(edges.t[release]) - frame, where)
-        if edges.outputs[release] & DATA and not edges.outputs[release] & CLK:
-            talker = edges.first_after(release, CLK, True)
+        if edges.outputs[release] & DATA:
+            turn = release
+            if edges.outputs[release] & CLK:
+                turn = edges.first_after(release, CLK, False, field="outputs")
+            talker = None if turn is None else edges.first_after(turn, CLK, True)
             if talker is not None:
-                self.rules["turnaround"].add(int(edges.t[talker] - edges.t[release]), where)
+                self.rules["turnaround"].add(int(edges.t[talker] - edges.t[turn]), where)
 
     @property
     def ok(self):

@@ -43,16 +43,16 @@
 #define XU_IECSEND_BYTE 30
 #define XU_IECSEND_CLK 31
 /* Clocks of the byte's fixed schedule: the sample that saw DATA released to
- * the first CLK assertion; each CLK assertion, with DATA released, to its
- * release (the hold); the bit's DATA write to that release (the data
- * set-up); each release to the next assertion, which releases DATA too.
+ * the first CLK assertion; each CLK assertion to the bit's DATA write, DATA
+ * released (the bit set-up); that write to the CLK release (the data
+ * set-up), the two together the hold; each release to the next assertion,
+ * which releases DATA too.
  * tools/cyclecheck.py checks them in the linked ELF. */
 #define XU_IECSEND_ACT_CLOCKS 17
 #define XU_IECSEND_PER_US (XU_BOARD_CPU_HZ / 1000000)
-#define XU_IECSEND_HOLD_CLOCKS                                                 \
-  (XU_IEC_TALKER_BIT_SETUP_US * XU_IECSEND_PER_US + 10)
+#define XU_IECSEND_FREE_CLOCKS (XU_IEC_TALKER_BIT_SETUP_US * XU_IECSEND_PER_US)
 #define XU_IECSEND_DATA_CLOCKS (XU_IEC_TALKER_DATA_SETUP_US * XU_IECSEND_PER_US)
-#define XU_IECSEND_FREE_CLOCKS (XU_IECSEND_HOLD_CLOCKS - XU_IECSEND_DATA_CLOCKS)
+#define XU_IECSEND_HOLD_CLOCKS (XU_IECSEND_FREE_CLOCKS + XU_IECSEND_DATA_CLOCKS)
 #define XU_IECSEND_VALID_CLOCKS                                                \
   (XU_IEC_TALKER_DATA_VALID_US * XU_IECSEND_PER_US)
 #define XU_IECSEND_PERIOD_CLOCKS                                               \

@@ -38,6 +38,7 @@ D64_TRACKS = 35
 D64_SECTORS = int(track_offsets(D64_TRACKS)[-1])
 D64_ERRORS = {e.dos_code: e for e in SectorError if ERROR_MIN <= e.dos_code <= 29}
 PAGE = 256
+CR = 0x0D
 DOS_TIMEOUT_S = HOST["dos_command_timeout_s"]
 MEMORY_TIMEOUT_S = HOST["command_timeout_s"]
 TALKER_RELEASE_S = 0.1
@@ -71,6 +72,12 @@ def drive_roms():
 def in_page(addr, count):
     """count, cut so that [addr, addr + count) stays within addr's 256-byte page."""
     return min(count, PAGE - (addr & (PAGE - 1)))
+
+
+def memory_chunk(addr, count):
+    """in_page's count, never 13: DOS ends a command at a CR, so 13 becomes 12."""
+    count = in_page(addr, count)
+    return count - 1 if count == CR else count
 
 
 def rom_model(name):
@@ -344,7 +351,7 @@ class Dos:
         """Memory-read in chunks within one page each; I/O ranges need allow_io.
 
         DOS advances only the low byte of a memory-read's address, so a chunk
-        never crosses a 256-byte page.
+        never crosses a 256-byte page; nor is a count 13 (memory_chunk).
         """
         if addr < 0 or length < 0 or addr + length > MEMORY_END:
             raise ValueError("range outside 0x0000-0xFFFF")
@@ -354,7 +361,7 @@ class Dos:
         out = bytearray()
         while len(out) < length:
             at = addr + len(out)
-            count = in_page(at, min(MR_CHUNK, length - len(out)))
+            count = memory_chunk(at, min(MR_CHUNK, length - len(out)))
             out += self._memory_read(dev, at, count, timeout)[:count]
             if progress is not None:
                 progress(len(out), length)
@@ -386,7 +393,8 @@ class Dos:
         timeout = timeout or MEMORY_TIMEOUT_S
         start = 0
         while start < len(data):
-            chunk = data[start : start + in_page(addr + start, MW_CHUNK)]
+            size = memory_chunk(addr + start, min(MW_CHUNK, len(data) - start))
+            chunk = data[start : start + size]
             cmd = b"M-W" + struct.pack("<HB", addr + start, len(chunk)) + chunk
             self._send(dev, cmd, timeout, allow_disk_write, confirm)
             start += len(chunk)
