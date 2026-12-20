@@ -259,11 +259,11 @@ def test_cyclecheck_iecsend_bounds_every_bit_hold():
     lines, failures = check_iecsend()
     assert not failures
     assert "iecsend | sample -> act write | = 17 | [17] | ok" in lines
-    assert "iecsend | CLK asserted -> DATA write, DATA released | = 1200 | [1200] | ok" in lines
+    assert "iecsend | CLK asserted -> DATA write, DATA released | = 1280 | [1280] | ok" in lines
     assert "iecsend | DATA write -> CLK released | = 32 | [32] | ok" in lines
-    assert "iecsend | CLK held, every bit as traced | = 1232 | [1232] | ok" in lines
-    assert "iecsend | CLK held per bit | 1200 to 1440 | [1232] | ok" in lines
-    assert "iecsend | DATA released from CLK asserted | >= hold - 32 | [1200] | ok" in lines
+    assert "iecsend | CLK held, every bit as traced | = 1312 | [1312] | ok" in lines
+    assert "iecsend | CLK held per bit | 1280 to 1440 | [1312] | ok" in lines
+    assert "iecsend | DATA released from CLK asserted | >= hold - 32 | [1280] | ok" in lines
 
 
 def test_cyclecheck_iecsend_catches_changes(monkeypatch):
@@ -272,7 +272,7 @@ def test_cyclecheck_iecsend_catches_changes(monkeypatch):
         return IECSEND.replace(old, new)
 
     long_setup = changed(
-        "4750:\t2a e0       \tldi\tr18, 0x0A", "4750:\t2a e0       \tldi\tr18, 0x8A"
+        "48b8:\t2a e0       \tldi\tr18, 0x0A", "48b8:\t2a e0       \tldi\tr18, 0x8A"
     )
     assert failing(check_iecsend(long_setup)) == {
         "DATA write -> CLK released",
@@ -282,7 +282,7 @@ def test_cyclecheck_iecsend_catches_changes(monkeypatch):
     }
     bits = changed("ldi\tr25, 0x08", "ldi\tr25, 0x09")
     assert failing(check_iecsend(bits)) == {"bits loaded"}
-    assert failing(check_iecsend(xc_iecsend_hold_clocks=1231)) == {
+    assert failing(check_iecsend(xc_iecsend_hold_clocks=1311)) == {
         "CLK asserted -> DATA write, DATA released",
         "CLK held, every bit as traced",
     }

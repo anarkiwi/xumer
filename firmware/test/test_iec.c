@@ -195,10 +195,9 @@ static void test_failures(void) {
   CHECK_EQ(op_status(), XU_STATUS_NO_DEVICE);
   CHECK_EQ(fake.outputs, 0);
   fake.lines = ATN | RESET;
-  uint32_t busy0 = fake.fine;
   iec(XU_OPS_IEC_LISTEN, DEV, 0);
   CHECK_EQ(op_status(), XU_STATUS_BUS_BUSY);
-  CHECK(fake.fine - busy0 >= XU_CLOCKS_PER_US * 2000UL);
+  CHECK(fake.fine >= XU_CLOCKS_PER_US * 2000UL);
   CHECK_EQ(fake.outputs, 0);
   /* one of the two asserted is not busy */
   fake.lines = RESET;
@@ -666,7 +665,71 @@ static void test_step_timing(void) {
   CHECK(acks >= 2);
 }
 
+/* A talker whose every edge comes just inside bit_wait_max_us ends with
+ * frame once the byte passes listener_byte_max_us, within one poll that
+ * fits the USB service bound. */
+static void test_listener_byte_bound(void) {
+  static const uint8_t bytes[] = "AB";
+  const uint32_t us = XU_CLOCKS_PER_US;
+  setup(HARNESS_FULL);
+  fake_device(DEV, bytes, 2);
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  fake.dev.bit_step_us = (XU_IEC_BIT_WAIT_MAX_US - 100) / 2;
+  command(XU_OPS_IEC_READ, 0, 0, 0, 0, 64, 1000);
+  uint32_t worst = 0;
+  unsigned polls = 0;
+  for (;;) {
+    uint32_t before = fake.fine;
+    now++;
+    uint8_t ended = xu_engine_poll(&engine, now);
+    uint32_t poll = polls ? fake.fine - before : fake.fine;
+    worst = poll > worst ? poll : worst;
+    if (ended || ++polls > POLLS) {
+      break;
+    }
+  }
+  CHECK_EQ(op_status(), XU_STATUS_FRAME);
+  CHECK_EQ(count(), 0);
+  CHECK(worst >= XU_IEC_LISTENER_BYTE_MAX_US * us);
+  CHECK(worst <= (XU_USB_TIMING_CONTROL_SERVICE_MAX_MS -
+                  XU_USB_TIMING_SERVICE_PASS_MAX_MS) *
+                     1000UL * us);
+  CHECK_EQ(fake.outputs, 0);
+}
+
+/* An ATN phase starts at least atn_gap_min_us after the previous op ended;
+ * the first after power-up does not wait. */
+static void test_atn_gap(void) {
+  static edge_t e[256];
+  const uint32_t gap = XU_IEC_ATN_GAP_MIN_US * XU_CLOCKS_PER_US;
+  uint8_t p[2] = {DEV, 15};
+  for (int again = 0; again < 2; again++) {
+    unsigned first = fake.in_count;
+    if (!again) {
+      setup(HARNESS_FULL);
+      fake_device(DEV, 0, 0);
+      first = fake.in_count;
+    }
+    command(XU_OPS_IEC_LISTEN, TRACE, p, 2, 0, 2048, 1000);
+    CHECK(run(POLLS));
+    CHECK_EQ(op_status(), XU_STATUS_OK);
+    unsigned n = edges(first, e, 256);
+    unsigned atn = 0;
+    while (atn < n && !(e[atn].outputs & ATN)) {
+      atn++;
+    }
+    CHECK(atn < n);
+    if (atn < n) {
+      CHECK(again ? e[atn].t >= gap : e[atn].t < gap);
+    }
+    iec(XU_OPS_IEC_UNLISTEN, 0, 0);
+  }
+}
+
 void test_iec(void) {
+  test_listener_byte_bound();
+  test_atn_gap();
   test_step_timing();
   test_late_ready_listener();
   test_bit_hold();

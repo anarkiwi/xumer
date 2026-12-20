@@ -31,6 +31,17 @@
 #define BUS_FREE_POLL_US 10
 
 _Static_assert(US(XU_IEC_EOI_DETECT_US) <= XU_WAIT_LIMIT_MAX, "wait");
+/* One listener poll: a slice for the talker's ready, then the byte with its
+ * EOI steps and ack gap, or its failure's release, inside the service bound
+ * with a service pass to spare. */
+_Static_assert(SLICE_US + XU_IEC_EOI_DETECT_US + XU_IEC_EOI_ACK_HOLD_US +
+                       XU_IEC_LISTENER_BYTE_MAX_US +
+                       XU_IEC_LISTENER_ACK_GAP_US +
+                       XU_IEC_FRAME_TO_ATN_RELEASE_US <=
+                   (XU_USB_TIMING_CONTROL_SERVICE_MAX_MS -
+                    XU_USB_TIMING_SERVICE_PASS_MAX_MS) *
+                       1000UL,
+               "a listener's byte fits the USB service bound");
 
 enum {
   PHASE_START,
@@ -243,6 +254,11 @@ static void close_out(xu_engine_t *e, uint32_t now) {
   xu_engine_finish(e, e->code);
 }
 
+/* Coarse ticks now: the command's start plus its fine time. */
+static uint32_t coarse(const xu_engine_t *e) {
+  return e->start + xu_hw_fine_now() / XU_TIMER_DIVIDER;
+}
+
 static void done(xu_engine_t *e, uint32_t now, uint8_t code) {
   if (code != XU_STATUS_OK) {
     if (xu_iec_op(e->cmd.op) && e->outputs) {
@@ -251,6 +267,8 @@ static void done(xu_engine_t *e, uint32_t now, uint8_t code) {
     e->role = XU_ROLE_NONE;
     out(e, 0);
   }
+  e->bus_end = coarse(e);
+  e->bus_ended = 1;
   trace_time(e, xu_hw_fine_now());
   e->trace.on = 0;
   e->code = code;
@@ -591,30 +609,43 @@ static uint8_t send_step(xu_engine_t *e, uint32_t now, uint8_t kind) {
 }
 
 /* One byte as listener once the talker is ready; 1 when it carried EOI. */
+/* A wait for CLK at value within bit_wait_max_us and before end. */
+static uint8_t clk_wait(xu_engine_t *e, uint8_t value, uint8_t act,
+                        uint32_t end) {
+  int32_t left = (int32_t)(end - xu_hw_fine_now());
+  if (left <= 0) {
+    return 0;
+  }
+  uint32_t edge = US(XU_IEC_BIT_WAIT_MAX_US);
+  return wait(e, CLK, value, act,
+              (uint32_t)left < edge ? (uint32_t)left : edge);
+}
+
 static uint8_t recv_bits(xu_engine_t *e, uint8_t *eoi) {
   xu_iec_t *s = &e->iec;
-  uint32_t edge = US(XU_IEC_BIT_WAIT_MAX_US);
   *eoi = 0;
   out(e, (uint8_t)(e->outputs & ~DATA));
-  if (!wait(e, CLK, CLK, NONE, US(XU_IEC_EOI_DETECT_US))) {
+  uint8_t ready = wait(e, CLK, CLK, NONE, US(XU_IEC_EOI_DETECT_US));
+  if (!ready) {
     *eoi = 1;
     uint32_t t = out(e, (uint8_t)(e->outputs | DATA));
     delay_to(e, t + US(XU_IEC_EOI_ACK_HOLD_US));
     out(e, (uint8_t)(e->outputs & ~DATA));
-    if (!wait(e, CLK, CLK, NONE, edge)) {
-      return XU_STATUS_FRAME;
-    }
+  }
+  uint32_t end = xu_hw_fine_now() + US(XU_IEC_LISTENER_BYTE_MAX_US);
+  if (!ready && !clk_wait(e, CLK, NONE, end)) {
+    return XU_STATUS_FRAME;
   }
   s->byte = 0;
   for (uint8_t i = 0; i < BITS; i++) {
-    if (!wait(e, CLK, 0, NONE, edge)) {
+    if (!clk_wait(e, 0, NONE, end)) {
       return XU_STATUS_FRAME;
     }
     if (!(s->seen & DATA)) {
       s->byte = (uint8_t)(s->byte | (1U << i));
     }
     uint8_t act = i == BITS - 1 ? (uint8_t)(e->outputs | DATA) : NONE;
-    if (!wait(e, CLK, CLK, act, edge)) {
+    if (!clk_wait(e, CLK, act, end)) {
       return XU_STATUS_FRAME;
     }
   }
@@ -738,13 +769,30 @@ static uint8_t bus_free(xu_engine_t *e) {
   return 1;
 }
 
+/* At least atn_gap_min_us from the previous op's end to an ATN phase. */
+static void atn_gap(xu_engine_t *e) {
+  const int32_t need = XU_IEC_ATN_GAP_MIN_US / XU_US_PER_TICK;
+  if (!e->bus_ended) {
+    return;
+  }
+  int32_t gone = (int32_t)(coarse(e) - e->bus_end);
+  if (gone < need) {
+    gone = gone < 0 ? 0 : gone;
+    delay_to(e,
+             xu_hw_fine_now() + (uint32_t)(need - gone + 1) * XU_TIMER_DIVIDER);
+  }
+}
+
 static void run_iec(xu_engine_t *e, uint32_t now) {
   if (e->phase == PHASE_START) {
+    iec_prog(e);
+    if ((e->iec.prog[0] & SEG_KIND) == SEG_ATN) {
+      atn_gap(e);
+    }
     if (e->cmd.op != XU_OPS_IEC_READ && !bus_free(e)) {
       done(e, now, XU_STATUS_BUS_BUSY);
       return;
     }
-    iec_prog(e);
     e->phase = PHASE_RUN;
   }
   for (;;) {

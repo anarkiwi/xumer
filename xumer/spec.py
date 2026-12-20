@@ -2,7 +2,7 @@
 
 # pylint: disable=line-too-long
 
-SPEC_DIGEST = bytes.fromhex("4185f453734d74ad")
+SPEC_DIGEST = bytes.fromhex("ac25a3f09ce6691e")
 
 SPEC = {
     "spec": {
@@ -195,7 +195,7 @@ SPEC = {
         "reset_hold_ms": 500,
         "reset_settle_default_s": 30,
         "atn_response_max_us": 2000,
-        "talker_bit_setup_us": 75,
+        "talker_bit_setup_us": 80,
         "talker_bit_hold_max_us": 90,
         "talker_data_setup_us": 2,
         "talker_data_valid_us": 20,
@@ -211,6 +211,8 @@ SPEC = {
         "talker_ready_delay_us": 40,
         "listener_ack_gap_us": 50,
         "talker_ready_wait_max_ms": 1000,
+        "listener_byte_max_us": 10000,
+        "atn_gap_min_us": 1000,
         "bit_wait_max_us": 2000,
         "listen": 32,
         "unlisten": 63,

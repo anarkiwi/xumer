@@ -418,6 +418,27 @@ def test_memory_chunks_stay_within_a_page(clock, board):
     assert (b"M-W", 0x05F0, 16) in spans and (b"M-W", 0x0600, 32) in spans
 
 
+def test_memory_chunks_never_count_13(clock, board):
+    drive = board.iec.devices[10]
+    drive.command(b"M-R\x00\xc0\x0d")
+    assert drive.reply == drive.memory[0xC000:0xC001].tobytes() + b"\r"
+    with opened(clock, board) as adapter:
+        dos = adapter.dos
+        dos.models[10] = "1541"
+        assert dos.read_memory(10, 0xC000, 13) == drive.memory[0xC000:0xC00D].tobytes()
+        dos.write_memory(10, 0x0500, bytes(range(1, 14)))
+        assert drive.memory[0x0500:0x050D].tobytes() == bytes(range(1, 14))
+    spans = [
+        (c[:3], c[3] | c[4] << 8, c[5]) for c in drive.commands[1:] if c[:3] in (b"M-R", b"M-W")
+    ]
+    assert spans == [
+        (b"M-R", 0xC000, 12),
+        (b"M-R", 0xC00C, 1),
+        (b"M-W", 0x0500, 12),
+        (b"M-W", 0x050C, 1),
+    ]
+
+
 def test_fake_drive_memory_read_wraps_within_the_page(board):
     drive = board.iec.devices[10]
     drive.command(b"M-R" + bytes([0xF0, 0xC0, 32]))

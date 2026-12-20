@@ -22,7 +22,8 @@ typedef struct {
  * ATN, listens and talks with the bus timing of docs/spec/iec.md. As a
  * listener it keeps how long each bit held CLK asserted, in clocks; with
  * free_sample_us it first sees DATA released (every listener ready) only
- * from that long after releasing it. */
+ * from that long after releasing it. As talker it holds each bit's CLK
+ * CLK asserted 2 x bit_step_us per bit when set. */
 typedef struct {
   uint8_t present;
   uint8_t addr;
@@ -48,6 +49,7 @@ typedef struct {
   uint8_t no_turnaround;
   uint8_t deaf;
   uint8_t stall_bits;
+  uint32_t bit_step_us;
   uint8_t no_eoi_ack;
   uint8_t eoi_ack_stuck;
   uint8_t silent_talker;
