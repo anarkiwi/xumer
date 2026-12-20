@@ -37,6 +37,19 @@ def test_shared_bus(roms):
         assert adapter.line_state().outputs == 0
 
 
+def test_reset_and_dos_recovery():
+    bus = EmuBus.build(stock_roms())
+    with PortableBoard.connect(bus) as adapter:
+        result = adapter.reset_bus(settle=2)
+        assert result.attempts == 1 and not result.failed
+        assert 0.08 < result.clk_s < 0.09
+        assert result.clk_s < result.settle_s <= 2
+        assert result.lines == 0 and adapter.lines() == 0
+        for unit in UNITS:
+            assert adapter.dos.status(unit).code == 73
+            assert adapter.dos.status(unit).ok
+
+
 def test_blocked_echo():
     packet = bytes(range(BANK_BYTES))
     banks = USB["banks"]

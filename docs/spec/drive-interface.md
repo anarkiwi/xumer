@@ -70,8 +70,8 @@ register at $AF37. PB1 and PB3 are clear and PB4 enables attention.
 These initializations explain a possible DATA hold during boot. They
 do not account for the full startup signature. In isolated boot traces
 up to 1.5 s the native models showed DATA holds on the 1541 and 1571
-and no corresponding CLK hold on any of the three. The initial CLK
-state is a gap in the model.
+and no corresponding CLK hold on any of the three. A bare native reset starts the ROM immediately. It skips the
+interval during which the board holds the CPU in reset.
 
 ## Electrical and timing constraints
 
@@ -86,7 +86,9 @@ from an adapter poll alone.
 The connector RESET line and each board's internal reset are different
 nodes. The 1571 uses R32 (4.7 kΩ), C28 (47 µF) and Schmitt logic.
 The 1581 uses RP2-2 (2.7 kΩ), C20 (47 µF) and Schmitt logic. The
-251748 has a 555 circuit. The nominal RC products on the 1571 and
+251748 routes serial reset through R57 to R25 and C46
+([1541 reset circuit](https://www.zimmers.net/anonftp/pub/cbm/schematics/drives/new/1541/service/Page_06.html)).
+The separate 555 is outside that path. The nominal RC products on the 1571 and
 1581 are about 221 and 127 ms. Neither is a specified reset duration.
 Keep the reset circuitry, port state before initialization and DOS boot
 separate from the wire rise time.
@@ -116,10 +118,46 @@ release measurements and detail microseconds for line waits.
   timed out at 500.582 ms with both lines low. The following retry
   succeeded. The failed attempt's eventual release time is unknown.
 
-Start with the native shared bus and its existing CLK, DATA and SRQ
-rise delay. Check the first-poll bound and ownership across ATN release.
-For RESET, test a separate board-local reset interval and explicit
-pre-initialization pin states before handing control to each ROM.
-Use the two timeout records as censored observations. Do not inject
-a random failure rate, assign the delay to a particular drive, or
-introduce capacitive coupling to reproduce these observations.
+## Offline RESET model
+
+The shared bus starts with charged capacitors and booted drives.
+Connector RESET changes the target voltage of each board's timing node.
+For elapsed time t in microseconds, resistance R in ohms and capacitance
+C in microfarads, the voltage is
+
+    V(t) = Vfinal + (Vinitial - Vfinal) exp(-t / (R C))
+
+On release, Vfinal is 5 V and R is the pull-up. The model solves for
+the next threshold crossing directly. Reversing RESET cancels pending
+crossings and starts from the current voltage. Short pulses can therefore
+accumulate. A bus snapshot includes that state.
+
+| Reference board | Pull-up | Capacitance | Discharge path | Falling / rising assumptions |
+|---|---:|---:|---|---|
+| 1541-II 340503 | 4.7 kΩ | 10 µF | 220 Ω to ground | 1.4 / 1.4 V |
+| 1571 310420 | 4.7 kΩ | 47 µF | direct sink | 0.8 / 1.6 V |
+| 1581 250471 | 2.7 kΩ | 47 µF | direct sink | 0.8 / 1.6 V |
+
+The 1541 profile assumes the 1541-II drawing. Discharge uses the
+parallel resistance and divider voltage. For a direct sink the model
+subtracts the sink current times the pull-up resistance from 5 V and
+clamps the result of the exponential at ground. The assumed 40 mA
+comes from the [7406 rating](https://www.ti.com/lit/ds/symlink/sn7406.pdf).
+It approximates the discharge and does not describe the transistor's
+current curve. Neither the thresholds nor the installed components
+were measured. See the [LS14 characteristics](https://www.ti.com/lit/ds/symlink/sn74ls14.pdf).
+
+At the falling threshold the native reset clears the direction registers
+and the CPU stays halted. The native VIA and CIA models already resolve
+the input pins high, making the inverters sink CLK and DATA. On the
+rising threshold that CPU resumes at its reset vector. Each ROM controls
+when its own outputs release. The shared bus resolves overlapping holds.
+
+With these profiles and the three identified ROMs, the 1571 releases CLK
+last and the 1541 releases DATA last. The simulated raw adapter CLK wait
+was 85.217 ms and the following wait 944.350 ms. The respective medians
+of the 38 successful recordings were 82.704 ms and 945.153 ms.
+This comparison checks the sequence and quantifies the timing error.
+The measurements do not identify the physical owners. The nominal model
+does not reproduce the two exceptional timeouts. An explicit slow circuit
+tests that timeout path without assigning a cause or failure probability.

@@ -25,9 +25,6 @@ class RawApp(FakeApp):
         bus.idle(max(0, now - self.board.sampled) * 1e6)
         self.board.sampled = now
         if bus.out != self.outputs:
-            if bus.out & R and not self.outputs & R:
-                for drive in bus.drives.values():
-                    drive.reset()
             bus.put(int(self.outputs))
         return bus
 

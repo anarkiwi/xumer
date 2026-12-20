@@ -16,7 +16,7 @@ from xumer.constants import (
     VENDOR_IN,
     Caps,
 )
-from xumer.emubus import CLOCKS_PER_US, R
+from xumer.emubus import CLOCKS_PER_US
 from xumer.errors import Stalled, XumerTimeout
 from xumer.fake import PORF, FakeApp, FakeBackend, FakeBoard, full_identity
 from xumer.models import FakeClock
@@ -66,9 +66,6 @@ class PortableApp(FakeApp):  # pylint: disable=too-many-instance-attributes
                 bus = self.emu
                 bus.t = self.start_us + clocks / CLOCKS_PER_US
                 if bus.out != outputs:
-                    if bus.out & R and not outputs & R:
-                        for drive in bus.drives.values():
-                            drive.reset()
                     bus.put(outputs)
                 return bus.lines() if read else 0
             except BaseException as error:  # pylint: disable=broad-exception-caught

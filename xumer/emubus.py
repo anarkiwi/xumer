@@ -11,6 +11,7 @@ from vagrant_moses.drive import Drive, Drives
 from vagrant_moses.iec import ATN, CLK, DATA, RESET
 
 from xumer.constants import CLOCK_HZ, HOST, IEC, RISE_CLOCKS
+from xumer.emureset import REFERENCE, SUPPLY, ResetState
 from xumer.fakebus import ACT_CLOCKS
 
 A, C, D, R = 1 << ATN, 1 << CLK, 1 << DATA, 1 << RESET
@@ -78,12 +79,13 @@ class Snapshot:
     out: int
     frame: float | None
     edges: tuple
+    reset_state: ResetState
 
 
 class EmuBus:  # pylint: disable=too-many-public-methods
     """The adapter's host side on one bus of emulated drives."""
 
-    def __init__(self, drives, timing=Timing(), host_gap_us=0.0):
+    def __init__(self, drives, timing=Timing(), host_gap_us=0.0, *, reset_circuits=None):
         self.drives = drives
         self.bus = Drives(list(drives.values()))
         self.timing = timing
@@ -94,18 +96,36 @@ class EmuBus:  # pylint: disable=too-many-public-methods
         self.out = 0
         self.frame = None
         self.edges = []
+        overrides = reset_circuits or {}
+        if overrides.keys() - drives.keys():
+            raise ValueError("reset circuit for absent drive")
+        self.circuits = {
+            unit: overrides.get(unit, REFERENCE[drive.model]) for unit, drive in drives.items()
+        }
+        self.reset_state = ResetState(self.t, (SUPPLY,) * len(drives))
 
     @classmethod
-    def build(cls, roms, timing=Timing(), models=None, host_gap_us=0.0, *, options=None):
+    def build(
+        cls,
+        roms,
+        timing=Timing(),
+        models=None,
+        host_gap_us=0.0,
+        *,
+        options=None,
+        reset_circuits=None,
+    ):
         """Drives of models ({unit: model}) with roms ({model: bytes}), booted;
-        host_gap_us between ops and optional Drive keyword arguments per unit."""
+        host_gap_us between ops and optional Drive keyword arguments per unit.
+        reset_circuits overrides the board by unit.
+        """
         models = models or MODELS
         options = options or {}
         drives = {
             unit: Drive(model, unit, rom=roms[model], **options.get(unit, {}))
             for unit, model in models.items()
         }
-        bus = cls(drives, timing, host_gap_us)
+        bus = cls(drives, timing, host_gap_us, reset_circuits=reset_circuits)
         bus.idle(BOOT_US)
         return bus
 
@@ -122,6 +142,7 @@ class EmuBus:  # pylint: disable=too-many-public-methods
             self.out,
             self.frame,
             tuple(self.edges),
+            self.reset_state,
         )
 
     def load(self, snapshot):
@@ -133,6 +154,7 @@ class EmuBus:  # pylint: disable=too-many-public-methods
         self.bus_end, self.talks = snapshot.bus_end, snapshot.talks
         self.t, self.out, self.frame = snapshot.t, snapshot.out, snapshot.frame
         self.edges[:] = snapshot.edges
+        self.reset_state = snapshot.reset_state
 
     def idle(self, us):
         """Run the drives us microseconds with the host's lines as they are."""
@@ -143,19 +165,31 @@ class EmuBus:  # pylint: disable=too-many-public-methods
         """bus_reset: RESET held reset_hold_ms, every drive reset, then booted."""
         self.put(R)
         self.idle(IEC["reset_hold_ms"] * 1000)
-        for drive in self.drives.values():
-            drive.reset()
         self.put(0)
         self.idle(BOOT_US)
 
     def go(self, until=None):
         """Run the drives up to the host's time, or until, every access before it made."""
         until = self.t if until is None else until
-        if until > self.bus.now_us:
+        while self.reset_state.events and self.reset_state.events[0][0] <= until:
+            self._advance(self.reset_state.events[0][0])
+            self.reset_state = self.reset_state.trip(self.drives)
+        self._advance(until)
+
+    def _advance(self, until):
+        if until <= self.bus.now_us:
+            return
+        if len(self.reset_state.held) == len(self.drives):
+            cycles = (until - self.bus.now_us) * self.bus[0].hz / 1e6
+            self.bus.run(int(cycles))
+        else:
             self.bus.run_until((), until_us=until)
 
     def put(self, low):
         """The adapter's outputs (lines held low) from now."""
+        if (low ^ self.out) & R:
+            self.go()
+            self.reset_state = self.reset_state.switch(self.circuits, self.t, bool(low & R))
         self.bus.set_host_low(low, at_us=self.t)
         self.out = low
 
@@ -189,8 +223,10 @@ class EmuBus:  # pylint: disable=too-many-public-methods
             if self.t >= deadline:
                 return None
             self.go()
-            why = self.bus.run_until(mask, until_us=deadline)[0]
-            now = min(self.bus.now_us, deadline) if why == "changed" else deadline
+            events = self.reset_state.events
+            stop = min(events[0][0], deadline) if events else deadline
+            why = self.bus.run_until(mask, until_us=stop)[0]
+            now = min(self.bus.now_us, stop) if why == "changed" else stop
             seen = self.lines(now)
             if (seen & mask) == low:
                 now = self.edge(self.t, now, mask, low)
