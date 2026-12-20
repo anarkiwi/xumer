@@ -20,6 +20,13 @@ from xumer.verify import LONG_WAIT_S, RECOVERED, RETRIED, Skipped, Stage, StepFa
 
 DRIVE_RANGE = range(8, 31)
 HUNG = Lines.CLK | Lines.DATA | Lines.ATN
+
+
+def dos_code(error):
+    """The DOS status code a D64 error-info byte stands for: 0 for no error, else 20-29."""
+    return 0 if int(error) == D64_NO_ERROR else int(error) + D64_ERROR_BASE
+
+
 DOS_SPECIAL = re.compile(rb"[,:*?=]")
 STAGE2_SNIFF_S = 10.0
 RAM_PROBE = 0x0600
@@ -457,10 +464,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             {
                 "track": int(locations[i][0]),
                 "sector": int(locations[i][1]),
-                "codes": [
-                    int(first.errors[i]) + D64_ERROR_BASE,
-                    int(second.errors[i]) + D64_ERROR_BASE,
-                ],
+                "codes": [dos_code(first.errors[i]), dos_code(second.errors[i])],
             }
             for i in np.flatnonzero(~clean)
         ]

@@ -55,6 +55,11 @@ class Stage3(Stage2):
         self.code = None
         self.streams = 0
 
+    def find_drives(self):
+        """3.0c: the drives found as 2.2 does, after a reset by state, so each gives its 73 text."""
+        self.settled_reset("3.0c drives")
+        return super().find_drives()
+
     def drive_code(self):
         """3.0b: the drive code directory matches its manifest."""
         if self.config.drive_code is None:

@@ -772,3 +772,13 @@ Raised while implementing fast_open, fast_close and XB.
      The status is recorded even when the re-read gives an error (20-29),
      since the buffer still holds what the drive read. When the transfers
      differ, the step fails.
+127. **Stage 3 drive detection, and the 2.12 error codes.**
+     - **Step 3.0c** makes a reset by state, recorded like 2.1's attempts,
+       and then runs 2.2's drive detection. Every drive then answers with
+       its 73 power-up message, so a drive whose ROM matches no
+       `DRIVE_ROMS` entry still gets its model from that text.
+     - **Step 2.12 codes:** the D64 error-info byte is the DOS code less
+       18, and 1 means no error. The record turned that byte back into a
+       code by adding 18, so a clean read came out as 19. Each read's
+       entry is now its DOS status code: 20-29 for an error sector, and 0
+       for a read that had no error.
