@@ -169,7 +169,7 @@ more, so the reference uses 75 µs; its data valid time is 20 µs.
 |---|---|---|
 | atn_response_max_us | 2000 | after asserting CLK (and ATN), wait for any device's DATA, else `no_device` |
 | talker_ready_delay_us | 40 | after that DATA, wait this long before the first ready (T_NE typical; below about 10 µs transfers become unreliable) |
-| talker_bit_setup_us | 75 | per bit, CLK asserted with DATA released before the bit's DATA is written |
+| talker_bit_setup_us | 80 | per bit, CLK asserted with DATA released before the bit's DATA is written; see the window below |
 | talker_data_setup_us | 2 | the bit's DATA written to CLK release |
 | talker_bit_hold_max_us | 90 | most CLK held per bit, set-up plus data set-up plus poll slack ([JiffyDOS detection](#jiffydos-detection)) |
 | talker_data_valid_us | 20 | CLK released per bit |
@@ -183,8 +183,30 @@ more, so the reference uses 75 µs; its data valid time is 20 µs.
 | eoi_ack_hold_us | 70 | as listener, DATA asserted to acknowledge EOI |
 | bit_wait_max_us | 2000 | as listener, longest wait for any CLK edge inside a byte, else `frame` |
 | listener_frame_ack_max_us | 20 | as listener, 8th bit to DATA asserted |
+| listener_byte_max_us | 10000 | as listener, step 4 to the 8th bit of one byte, in all; past it `frame`. Keeps a failing byte inside `control_service_max_ms` |
+| atn_gap_min_us | 1000 | from the end of one op's bus activity to the next ATN assertion |
 | listener_ack_gap_us | 50 | as listener, after the frame ack, before looking for the next byte |
 | eoi_talker_resume_max_us | 30 | as talker, EOI acknowledge released to CLK asserted |
+
+### The bit set-up window
+
+The set-up (CLK held with DATA released, before the bit's DATA) has a
+floor and a ceiling set by the drives' ROM loops:
+
+- Floor, about 74 µs (with the 2 µs data set-up): after releasing DATA
+  for ready-for-data, the stock 1541 and 1571 and the JiffyDOS 1571 take
+  about 70 µs before they first look for CLK released; a first bit
+  released before that is missed and bit 1 is taken for bit 0. Found
+  with the emulated drives running the real ROMs (72 µs fails, 74 µs
+  passes). The reference firmware's comments report the same on a real
+  1541: 70 µs too short, 72 µs works, 75 µs chosen.
+- Ceiling, about 96 µs: the JiffyDOS 1571 at 2 MHz takes a host for a
+  JiffyDOS host past that hold ([JiffyDOS detection](#jiffydos-detection));
+  about 192 µs at 1 MHz.
+
+80 µs set-up (82 µs hold) sits well inside both, with about 6 µs of
+margin at the floor and 14 µs at the ceiling, more than crystal and
+poll tolerances.
 
 ### Byte sequences
 
@@ -197,6 +219,9 @@ service, trace write or interrupt inside.
 **Talker start (iec_listen, iec_talk, iec_atn, iec_open, iec_close, and
 iec_write as talker):**
 
+0. For an ATN phase: at least `atn_gap_min_us` since the previous op's
+   last bus change (found with the emulated drives: back-to-back ATN
+   phases with no gap hang a drive still leaving the previous one).
 1. Wait up to 2 ms for ATN and RESET not both asserted, else `bus_busy`.
 2. Release DATA; assert CLK, and ATN for an ATN phase.
 3. Wait up to `atn_response_max_us` for DATA asserted, else release CLK
@@ -241,7 +266,8 @@ iec_write as talker):**
 4. Wait up to `bit_wait_max_us` for CLK asserted.
 5. Eight bits, each: wait up to `bit_wait_max_us` for CLK released, read
    DATA (released is 1), wait up to `bit_wait_max_us` for CLK asserted.
-   Any wait that runs out gives `frame`.
+   Any wait that runs out, or the byte passing `listener_byte_max_us`
+   from step 4, gives `frame`.
 6. Assert DATA (frame ack) within `listener_frame_ack_max_us` of the 8th
    bit. DATA stays asserted until step 2 of the next byte.
 7. Wait `listener_ack_gap_us`. End at in_len bytes or after the EOI byte.

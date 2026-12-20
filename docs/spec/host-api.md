@@ -150,6 +150,7 @@ class Dos:
 - `read_d64`: 1541 and 1571 single-sided images, 35 tracks / 683 sectors.
   Per-sector DOS status gives the error-info table. A 1581 raises
   `NotSupported`.
+- `read_memory` and `write_memory` never send a count byte of 13 (0x0D): DOS ends a command string at a carriage return, so `M-R lo hi 13` is read as `M-R lo hi` with the count defaulting to 1. A 13-byte chunk is split (12 + 1).
 - `read_memory`: memory-read in chunks, none of which crosses a 256-byte
   page boundary: a DOS memory-read advances only the low byte of its
   address, so a chunk that crosses a page reads the start of the same page
