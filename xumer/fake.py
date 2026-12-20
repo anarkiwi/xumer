@@ -736,6 +736,8 @@ class FakeUpstream(FakeBootloader):
 class FakeBoard:  # pylint: disable=too-many-instance-attributes
     """One adapter: its flash, and which program is on the bus."""
 
+    app_type = FakeApp
+
     def __init__(self, clock, *, mode="app", image=None, serial="0123456789ABCDEF0123", bus=1):
         self.clock = clock
         self.serial = serial
@@ -798,7 +800,7 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
             if identify is None or "app_hangs" in self.faults:
                 self.device = None
                 return
-            self.device = FakeApp(self, identify[:IDENTIFY_BYTES], reset_cause)
+            self.device = self.app_type(self, identify[:IDENTIFY_BYTES], reset_cause)
             if not self.port_enabled:
                 self._guard = (self.clock.now if at is None else at) + ENUMERATION_GUARD_S
         elif mode == "bootloader":

@@ -71,8 +71,9 @@ order that leaves powered drives in their DOS idle state:
    (lines_wait) for every input to read released, assert ATN and CLK
    together, and read the lines after 1 ms. DOS answers ATN with DATA and
    holds it while CLK is held, so DATA asserted means drives are present,
-   which is reported and is not an error. Release ATN, wait up to 0.1 s for
-   DATA released (DOS leaves ATN service), then release CLK. Before each
+   which is reported and is not an error. Release ATN with CLK still held.
+   The following lines_wait releases CLK on entry and waits up to 0.1 s
+   for DATA released (DOS leaves ATN service). Before each
    line's loopback, wait up to 0.1 s for every input to read released; a
    busy bus fails the check and the report names the held lines. A timeout
    waiting for idle or DATA release during the presence probe also fails the check.
@@ -82,7 +83,7 @@ order that leaves powered drives in their DOS idle state:
    (release_time). SRQ is pulsed at most 4 times so idle fast-serial drives
    do not take it as a byte. With drives present, hold CLK
    before asserting ATN, compare the inputs against that baseline, and
-   release ATN and wait for DATA release before releasing CLK. This
+   release ATN, then use the same lines_wait as the presence probe. This
    checks ATN against SRQ and RESET. CLK is already asserted, so a
    one-way ATN-to-CLK fault requires a drive-free check. Use zero extra
    hold for the separate ATN release-time pulse so it ends before DOS
