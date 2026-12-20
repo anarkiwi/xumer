@@ -47,7 +47,7 @@ class Result:
 
 
 @dataclasses.dataclass
-class FakeIec:
+class FakeIec:  # pylint: disable=too-many-instance-attributes
     """The IEC bus as the adapter's inputs see it.
 
     Unpowered (no drive), the lines in unpowered_lines read asserted whatever
@@ -68,6 +68,10 @@ class FakeIec:
     release_clocks: int = 6
     drives: bool = False
     reset_answer: Lines = Lines(0)
+    atn_at: float | None = None
+    atn_free_s: float = 0.0005
+    atn_released_at: float | None = None
+    atn_release_s: float = 0.0002
     crosstalk: Lines = Lines(0)
     edges: list = dataclasses.field(default_factory=list)
     devices: dict = dataclasses.field(default_factory=dict)
@@ -75,19 +79,46 @@ class FakeIec:
     def read(self, outputs, now=None):
         """Bus lines for the adapter outputs given, at time now.
 
-        Drives answer ATN with DATA and RESET with reset_answer; crosstalk too.
-        After RESET is released (booted_at) the drives hold CLK and DATA until
-        boot_clk_s, then DATA until boot_s.
+        Drives answer ATN with DATA (atn_data) and RESET with reset_answer;
+        crosstalk too. After RESET is released (booted_at) the drives hold CLK
+        and DATA until boot_clk_s, then DATA until boot_s.
         """
         lines = Lines(outputs) | self.held | self.hung | self.talk_hold | self.booting(now)
         if not self.powered:
             lines |= self.unpowered_lines
         elif self.drives or self.devices:
-            lines |= Lines.DATA if outputs & Lines.ATN else Lines(0)
+            lines |= self.atn_data(outputs, now)
             lines |= self.reset_answer if outputs & Lines.RESET else Lines(0)
         if outputs:
             lines |= self.crosstalk
         return lines
+
+    def atn_edge(self, asserted, now):
+        """The adapter asserted or released ATN at now."""
+        if asserted:
+            self.atn_at, self.atn_released_at = now, None
+        else:
+            self.atn_at, self.atn_released_at = None, now
+
+    def atn_data(self, outputs, now):
+        """DATA as DOS's ATN service holds it.
+
+        Under ATN a drive holds DATA while CLK is held and releases it
+        atn_free_s after the answer when CLK is free; it leaves ATN service
+        atn_release_s after ATN is released.
+        """
+        if outputs & Lines.ATN:
+            since, hold_s = self._since(self.atn_at, now), self.atn_free_s
+            if outputs & Lines.CLK:
+                return Lines.DATA
+        else:
+            since, hold_s = self._since(self.atn_released_at, now), self.atn_release_s
+        return Lines.DATA if since is not None and since < hold_s else Lines(0)
+
+    @staticmethod
+    def _since(at, now):
+        """Seconds from at to now, None when either is unknown."""
+        return None if None in (at, now) else now - at + TIME_EPSILON_S
 
     def booting(self, now):
         """The lines the drives hold while they boot, at time now."""
@@ -102,11 +133,14 @@ class FakeIec:
 
     def changes(self, now):
         """Times after now at which the boot changes the lines."""
-        if self.booted_at is None:
-            return []
-        return [
-            t for t in (self.booted_at + self.boot_clk_s, self.booted_at + self.boot_s) if t > now
-        ]
+        times = []
+        if self.booted_at is not None:
+            times += [self.booted_at + self.boot_clk_s, self.booted_at + self.boot_s]
+        if self.atn_at is not None:
+            times.append(self.atn_at + self.atn_free_s)
+        if self.atn_released_at is not None:
+            times.append(self.atn_released_at + self.atn_release_s)
+        return sorted(t for t in times if t > now)
 
 
 class IecBus:

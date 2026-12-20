@@ -472,7 +472,10 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
 
     def _op_lines_set(self, params):
         mask, value = params
+        before = self.outputs
         self.outputs = Lines((int(self.outputs) & ~mask | value & mask) & int(ALL_LINES))
+        if (before ^ self.outputs) & Lines.ATN:
+            self.board.iec.atn_edge(bool(self.outputs & Lines.ATN), self.clock.now)
         self._status(Status.ok, detail=int(self.outputs))
 
     def _op_lines_wait(self, params):

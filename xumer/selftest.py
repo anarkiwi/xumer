@@ -7,7 +7,15 @@ import numpy as np
 import tqdm
 
 from xumer.adapter import unpowered
-from xumer.constants import BANK_BYTES, CLOCK_HZ, RISE_CLOCKS, TRACE, Lines, line_names
+from xumer.constants import (
+    ALL_LINES,
+    BANK_BYTES,
+    CLOCK_HZ,
+    RISE_CLOCKS,
+    TRACE,
+    Lines,
+    line_names,
+)
 from xumer.errors import ResetFailed, XumerError, XumerTimeout
 
 ECHO_MAX = 4096
@@ -16,6 +24,8 @@ POWER_POLL_S = 0.01
 SNIFF_S = 10.0
 CLOCK_PPM = 200.0
 ATN_ANSWER_S = 0.001
+IDLE_S = 0.1
+PRESENCE = Lines.ATN | Lines.CLK
 SETTLE_S = 30.0
 RISE_US = RISE_CLOCKS * 1e6 / CLOCK_HZ
 LOOPBACK_ORDER = (Lines.CLK, Lines.DATA, Lines.SRQ, Lines.ATN, Lines.RESET)
@@ -135,9 +145,28 @@ class Selftest:  # pylint: disable=too-many-instance-attributes
             return self.add("stuck lines", "fail", {"stuck": line_names(always)})
         return self.add("stuck lines", "pass", {})
 
-    def loop_line(self, line):
-        """Assert one line, check only it changed, release, time the release."""
+    def _idle(self, lines):
+        """Wait up to IDLE_S for lines to read released; whether they did."""
+        return self.adapter.released(lines, timeout=IDLE_S)
+
+    def presence(self):
+        """ATN with CLK held: DOS holds DATA while CLK is held; then ATN, CLK released."""
         adapter = self.adapter
+        values = {"idle": self._idle(ALL_LINES)}
+        adapter.set_lines(assert_=PRESENCE)
+        self.clock.sleep(ATN_ANSWER_S)
+        seen = adapter.lines()
+        adapter.set_lines(release=Lines.ATN)
+        values["released"] = self._idle(Lines.DATA)
+        adapter.set_lines(release=Lines.CLK)
+        self.drives_present = values["idle"] and bool(seen & Lines.DATA)
+        values["answer"] = line_names(seen & ~PRESENCE)
+        return values
+
+    def loop_line(self, line):
+        """Assert one line on an idle bus, check only it changed, release, time the release."""
+        adapter = self.adapter
+        idle = self._idle(ALL_LINES)
         before = adapter.lines()
         adapter.set_lines(assert_=line)
         if line == Lines.ATN:
@@ -145,14 +174,15 @@ class Selftest:  # pylint: disable=too-many-instance-attributes
         seen = adapter.lines()
         adapter.set_lines(release=line)
         changed = (seen ^ before) & ~line
-        if line == Lines.ATN and changed & Lines.DATA:
-            self.drives_present = True
+        if line == Lines.ATN and self.drives_present:
             changed &= ~Lines.DATA
         answer = None
         if line == Lines.RESET and self.drives_present:
             answer = changed & RESET_ANSWER
             changed &= ~RESET_ANSWER
         values = {"asserted": bool(seen & line), "crosstalk": line_names(changed)}
+        if not idle:
+            values["busy_before"] = line_names(before)
         if answer is not None:
             values["drives_answer"] = line_names(answer)
         try:
@@ -184,7 +214,7 @@ class Selftest:  # pylint: disable=too-many-instance-attributes
         if not self.powered:
             return self.add("loopback", "skipped", {"reason": UNPOWERED_REASON})
         lines = [line for line in LOOPBACK_ORDER if not (self.no_reset and line == Lines.RESET)]
-        values, failed = {}, []
+        values, failed = {"presence": self.presence()}, []
         for line in lines:
             ok, values[line.name] = self.loop_line(line)
             if not ok:

@@ -1484,3 +1484,25 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        e24aed00d24f5dbed7a2150bdf34a328b458d79bc894f906033b496679ff3a9c.
        The commit adding this note changes only the build id.
+149. **Stage 2 on host c995361: 2.11 saw no drives, then DATA as RESET
+     cross-talk.** Three drives were on the bus and had passed 2.1-2.10.
+     The ATN loopback asserted ATN alone: the lines_set status already read
+     ATN and DATA, but the read 1.35 ms later read ATN only, so
+     drives_present stayed false. After ATN was released DATA was still
+     held, the RESET loopback started with it, and RESET's release of it
+     counted as cross-talk because the answer to RESET is excused only with
+     drives present. DOS's ATN service (JiffyDOS 1541 0xE85B: 0x1800 = 0x12,
+     DATA and ATN acknowledge) goes straight to byte receive (0xE9C9), which
+     waits only while CLK is held (0xE9CD) and releases DATA as soon as CLK
+     reads released (0xE9D2). With CLK released, every drive drops DATA
+     within its ATN service time, so the 1 ms read was a race. Emulated
+     1541, 1571 and 1581 drives, stock and JiffyDOS, drop it between 0.3 and
+     1 ms. With ATN and CLK held together they hold DATA as long as CLK is
+     held, and release it within 0.5 ms of ATN's release. The adapter
+     holding CLK after ATN phases (PR 61) is not involved:
+     selftest drives the lines itself. Presence is now a probe of ATN with
+     CLK, each loopback line starts on a bus read released (lines_wait),
+     and FakeIec models DOS's answer by line state: DATA while ATN and CLK
+     are held, for atn_free_s under ATN alone, and for atn_release_s after
+     ATN's release. The stage 1 1.3 loopback failure on 72813e5 is likely
+     the same race; its record is cut short, so that is not shown.

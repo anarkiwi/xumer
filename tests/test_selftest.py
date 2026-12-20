@@ -48,6 +48,32 @@ def test_powered_bus_passes(clock):
     assert set(loop) >= {"CLK", "DATA", "SRQ", "ATN", "RESET"}
 
 
+@pytest.mark.parametrize("free_s, release_s", [(0.0, 0.0), (0.0005, 0.0002), (0.0003, 0.003)])
+def test_presence_by_line_state(clock, free_s, release_s):
+    board = full_board(clock, powered=True, drives=True, reset_answer=Lines.DATA, atn_free_s=free_s)
+    board.iec.atn_release_s = release_s
+    ok, test, checks = run(clock, board)
+    loop = checks["loopback"].values
+    assert ok and test.drives_present
+    assert loop["presence"] == {"idle": True, "released": True, "answer": "DATA"}
+    assert loop["RESET"]["crosstalk"] == "none" and "busy_before" not in loop["RESET"]
+
+
+def test_no_drives_no_presence(clock):
+    ok, test, checks = run(clock, full_board(clock, powered=True))
+    loop = checks["loopback"].values
+    assert ok and not test.drives_present and loop["presence"]["answer"] == "none"
+    assert "drives_answer" not in loop["RESET"]
+
+
+def test_held_data_is_not_presence(clock):
+    board = full_board(clock, powered=True, held=Lines.DATA)
+    ok, test, checks = run(clock, board)
+    loop = checks["loopback"].values
+    assert not ok and not test.drives_present and loop["presence"]["idle"] is False
+    assert loop["CLK"]["busy_before"] == "DATA"
+
+
 def test_drives_answering_reset_pass(clock):
     board = full_board(clock, powered=True, drives=True, reset_answer=Lines.DATA)
     ok, _, checks = run(clock, board)

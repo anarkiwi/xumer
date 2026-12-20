@@ -160,8 +160,7 @@ def alone(roms, timing, unit):
 
 
 def test_bit_setup_window(roms):
-    """docs/spec/iec.md#the-bit-set-up-window: 72 us is under some drive's
-    floor; the spec's set-up passes on every drive."""
+    """Check a setup below the listener floor and the specified setup."""
     below = {unit: alone(roms, Timing(bit_setup_us=72), unit) for unit in UNITS}
     assert any(below.values()), below
     at = {unit: alone(roms, Timing(), unit) for unit in UNITS}
@@ -221,3 +220,21 @@ def test_errors_and_bus_states():
     bus.put(0)
     assert bus.settled() & D == 0
     assert memory_read(bus, 10, 0x8000, 4) == expected(bus, 10, 0x8000, 4)
+
+
+def lines_after(bus, low, us):
+    """Put low, run us microseconds, and read the lines."""
+    bus.put(low)
+    bus.idle(us)
+    return bus.lines()
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_dos_answers_atn_with_data_only_while_clk_is_held(roms, unit):
+    bus = EmuBus.build(roms, models={unit: emubus.MODELS[unit]})
+    assert lines_after(bus, A, 1000) == A
+    assert lines_after(bus, 0, 20_000) == 0
+    assert lines_after(bus, A | C, 1000) == A | C | D
+    assert lines_after(bus, A | C, 10_000) == A | C | D
+    assert lines_after(bus, C, 1000) == C
+    assert lines_after(bus, 0, 1000) == 0

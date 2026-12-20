@@ -67,12 +67,20 @@ order that leaves powered drives in their DOS idle state:
    reason. This is not a failure.
 3. Stuck lines: with all outputs released, every input must read released.
    A line held asserted longer than 1 s fails and is named.
-4. Loopback per line, CLK, DATA and SRQ first: assert the output, the
-   input reads asserted, and no other input changes; release, and the
-   input reads released within R (release_time). SRQ is pulsed at most 4
-   times so idle fast-serial drives do not take it as a byte. ATN next: if
-   DATA answers within 1 ms, drives are present, which is reported and is
-   not an error. RESET last, skipped with `--no-reset`. While RESET is
+4. Presence, then loopback per line. Presence: wait up to 0.1 s
+   (lines_wait) for every input to read released, assert ATN and CLK
+   together, and read the lines after 1 ms. DOS answers ATN with DATA and
+   holds it while CLK is held, so DATA asserted means drives are present,
+   which is reported and is not an error. Release ATN, wait up to 0.1 s for
+   DATA released (DOS leaves ATN service), then release CLK. Before each
+   line's loopback, wait up to 0.1 s for every input to read released; a
+   bus still busy is reported with the lines held. CLK, DATA and SRQ
+   first: assert the output, the input reads asserted, and no other input
+   changes; release, and the input reads released within R
+   (release_time). SRQ is pulsed at most 4 times so idle fast-serial drives
+   do not take it as a byte. ATN next: alone, with CLK released, DOS pulls
+   DATA and lets it go again within about 1 ms, so with drives present a
+   DATA change is not judged. RESET last, skipped with `--no-reset`. While RESET is
    asserted, drives may assert CLK or DATA as part of their reset; that is
    the drives, not cross-talk, so with drives present a change on CLK or
    DATA is reported as the drives' answer and not judged (found at stage 1:
