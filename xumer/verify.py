@@ -117,6 +117,7 @@ class Sysfs:
 
 RECOVERED = "recovered"
 RETRIED = "retried"
+NOTED = "noted"
 
 
 class Stage:
@@ -134,6 +135,7 @@ class Stage:
         self.progress = progress
         self.target = hexfile.load(config.hex).identity()
         self.lines = []
+        self.current = None
 
     def flasher(self):
         """A Flasher on this stage's backend."""
@@ -205,6 +207,7 @@ class Stage:
     def run(self):
         """Run every step until one fails; True when all passed or were skipped."""
         for name, func in self.steps():
+            self.current = name
             if name == self.first_bus_step:
                 self.recover(f"before {name}")
             try:
@@ -480,6 +483,7 @@ def passed_record(artifacts, number, build_id, last):
             "skipped",
             RECOVERED,
             RETRIED,
+            NOTED,
         }:
             return path
     return None

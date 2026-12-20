@@ -200,3 +200,4 @@ its source is not needed.
 | 2026-12-20 | `docs/spec/host-api.md` read_memory/write_memory (spec-mr-pages 307cd7b) | xumer | memory chunks within one page (note 128) |
 | 2026-12-20 | `docs/spec/usb.md`, `errors.md`, `transports.md`, `drivecode.md` (watchdog); xumer's own log `stage3-hang.log` | xumer; build b62402d | bounded srq_write, dropped OUT data of ended commands, host transfer bounds and resync (note 129) |
 | 2026-12-20 | `docs/spec/tool.md` selftest step 4 (spec-reset-loopback c2257b2) | xumer | drives' RESET answer is not cross-talk; reset by state after the RESET loopback (note 130) |
+| 2026-12-20 | `docs/spec/host-api.md` record and replay, DOS helpers; vagrant-moses DRIVE_ROMS sizes | xumer; vagrant-moses (data) | incremental session files, short memory-op timeouts, talker recovery, events (note 131) |

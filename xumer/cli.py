@@ -43,7 +43,9 @@ class Output:
 
     def emit(self, obj, text):
         """Print one result."""
-        print(json.dumps(obj, sort_keys=True) if self.as_json else text, file=self.stream)
+        print(
+            json.dumps(obj, sort_keys=True) if self.as_json else text, file=self.stream, flush=True
+        )
 
 
 def _common(suppress):
