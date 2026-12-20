@@ -103,6 +103,7 @@ typedef struct {
   uint8_t bank_fill;
   uint32_t caps;
   uint32_t out_left;
+  uint32_t drop;
   uint32_t in_sent;
   uint32_t count;
   uint32_t detail;

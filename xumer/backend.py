@@ -3,6 +3,7 @@
 import abc
 import collections
 import dataclasses
+import time
 
 from xumer.errors import (
     AccessDenied,
@@ -117,6 +118,8 @@ class Backend(abc.ABC):
 
 
 EVENT_WAIT_S = 0.05
+CANCEL_AFTER_S = 0.1
+RETURN_WAIT_S = 1.0
 
 
 def _ms(timeout):
@@ -144,11 +147,15 @@ def call(usb1, ident, func, *args):
 class LibusbHandle(Handle):
     """A device opened through python-libusb1."""
 
-    def __init__(self, usb1, info, handle, context=None):
+    def __init__(
+        self, usb1, info, handle, context=None, clock=time.monotonic
+    ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self._usb1 = usb1
         self.info = info
         self._handle = handle
         self._context = context
+        self._clock = clock
+        self.lost = []
 
     def _call(self, func, *args):
         return call(self._usb1, self.info.ident, func, *args)
@@ -175,11 +182,18 @@ class LibusbHandle(Handle):
         args = (request_type, request, value, index, bytes(data), _ms(timeout))
         return self._call(handle.controlWrite, *args)
 
+    def _submit(self, endpoint, size_or_data, timeout):
+        """A submitted bulk transfer and the time by which libusb must have ended it."""
+        transfer = self._call(self._handle.getTransfer)
+        transfer.setBulk(endpoint, size_or_data, timeout=_ms(timeout))
+        self._call(transfer.submit)
+        return transfer, self._clock() + timeout
+
     def bulk_in(self, endpoint, length, timeout):
-        return bytes(self._call(self._handle.bulkRead, endpoint, length, _ms(timeout)))
+        return self._completed(*self._submit(endpoint, length, timeout))
 
     def bulk_out(self, endpoint, data, timeout):
-        return self._call(self._handle.bulkWrite, endpoint, bytes(data), _ms(timeout))
+        return len(self._completed(*self._submit(endpoint, bytes(data), timeout)))
 
     def bulk_in_queued(self, endpoint, sizes, after_size, *, inflight, timeout, on_data=None):
         plan = iter([(size, False) for size in sizes] + [(after_size, True)])
@@ -188,18 +202,16 @@ class LibusbHandle(Handle):
         def submit():
             entry = next(plan, None)
             if entry is not None:
-                transfer = self._call(self._handle.getTransfer)
-                transfer.setBulk(endpoint, entry[0], timeout=_ms(timeout))
-                self._call(transfer.submit)
-                queue.append((transfer, *entry))
+                transfer, due = self._submit(endpoint, entry[0], timeout)
+                queue.append((transfer, due, *entry))
 
         for _ in range(inflight):
             submit()
         parts, ended = [], False
         try:
             while queue:
-                transfer, size, is_after = queue.popleft()
-                part = self._completed(transfer)
+                transfer, due, size, is_after = queue.popleft()
+                part = self._completed(transfer, due)
                 if ended or is_after:
                     return b"".join(parts), part
                 parts.append(part)
@@ -212,18 +224,40 @@ class LibusbHandle(Handle):
         finally:
             self._cancel(queue)
 
-    def _events(self):
-        self._call(self._context.handleEventsTimeout, EVENT_WAIT_S)
+    def _events(self, until):
+        left = until - self._clock()
+        self._call(self._context.handleEventsTimeout, min(EVENT_WAIT_S, max(left, 1e-3)))
 
-    def _completed(self, transfer):
-        """The bytes of a submitted transfer once it completes; raises for a failed one."""
+    def _back(self, transfer, until):
+        """Wait until libusb gives the transfer back, at most until then; whether it did."""
         while transfer.isSubmitted():
-            self._events()
+            if self._clock() >= until:
+                return False
+            self._events(until)
+        return True
+
+    def _try_cancel(self, transfer):
+        try:
+            transfer.cancel()
+        except self._usb1.USBError:
+            pass
+
+    def _completed(self, transfer, due):
+        """The bytes of a submitted transfer once it completes; raises for a failed one.
+
+        libusb ends the transfer at due. Should it not, the transfer is
+        cancelled, and XumerTimeout is raised once RETURN_WAIT_S more pass.
+        """
+        ident = self.info.ident
+        if not self._back(transfer, due + CANCEL_AFTER_S):
+            self._try_cancel(transfer)
+            if not self._back(transfer, due + RETURN_WAIT_S):
+                self.lost.append(transfer)
+                raise XumerTimeout(f"{ident}: transfer not ended by libusb")
         usb1, status = self._usb1, transfer.getStatus()
         if status == usb1.TRANSFER_COMPLETED:
             return bytes(transfer.getBuffer()[: transfer.getActualLength()])
-        ident = self.info.ident
-        if status == usb1.TRANSFER_TIMED_OUT:
+        if status in (usb1.TRANSFER_TIMED_OUT, usb1.TRANSFER_CANCELLED):
             raise XumerTimeout(f"{ident}: timeout")
         if status == usb1.TRANSFER_NO_DEVICE:
             raise Disconnected(f"{ident}: device left the bus")
@@ -232,15 +266,13 @@ class LibusbHandle(Handle):
         raise XumerError(f"{ident}: transfer status {status}")
 
     def _cancel(self, queue):
-        """Cancel queued transfers and wait until libusb gives them back."""
-        for transfer, _, _ in queue:
-            try:
-                transfer.cancel()
-            except self._usb1.USBError:
-                pass
-        for transfer, _, _ in queue:
-            while transfer.isSubmitted():
-                self._events()
+        """Cancel queued transfers and wait, at most RETURN_WAIT_S, until libusb gives them back."""
+        for entry in queue:
+            self._try_cancel(entry[0])
+        until = self._clock() + RETURN_WAIT_S
+        for entry in queue:
+            if not self._back(entry[0], until):
+                self.lost.append(entry[0])
 
     def clear_halt(self, endpoint, timeout):
         del timeout
@@ -264,10 +296,11 @@ class LibusbBackend(Backend):
     that appeared after the backend was made (for example in a container).
     """
 
-    def __init__(self, usb1=None):
+    def __init__(self, usb1=None, clock=time.monotonic):
         if usb1 is None:
             import usb1  # pylint: disable=import-outside-toplevel,redefined-outer-name
         self._usb1 = usb1
+        self._clock = clock
 
     def _context(self):
         context = self._usb1.USBContext()
@@ -298,7 +331,7 @@ class LibusbBackend(Backend):
             for found, device in self._iterate(context):
                 if found == info:
                     handle = call(self._usb1, info.ident, device.open)
-                    return LibusbHandle(self._usb1, info, handle, context)
+                    return LibusbHandle(self._usb1, info, handle, context, self._clock)
         except BaseException:
             context.close()
             raise

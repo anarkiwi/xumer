@@ -312,11 +312,15 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         raise Stalled(f"request 0x{request:02x} stalled")
 
     def abort(self):
-        """The abort request: end what runs, empty the IN queue, release outputs."""
+        """The abort request: end what runs and empty its IN queue, release outputs.
+
+        With nothing running, IN packets already sent to the banks stay there.
+        """
         now = self.clock.now
         running = self.running is not None or any(due > now for due, _ in self.queue)
         tag, op, count = self.last if running else (0, 0, 0)
-        self.queue.clear()
+        if running:
+            self.queue.clear()
         self.running = None
         self.release()
         return struct.pack("<HBBI", tag, op, int(running), count)
@@ -605,6 +609,8 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
     def _op_sniff(self, params):
         (ms,) = struct.unpack("<I", params)
         run = self.running
+        code = Status.ok if ms / 1000 <= run.timeout_s else Status.timeout
+        ms = min(ms, int(round(run.timeout_s * 1000)))
         start = self.clock.now
         scale = 1.0 + self.board.clock_ppm * 1e-6
         first = self.lines()
@@ -620,7 +626,6 @@ class FakeApp:  # pylint: disable=too-many-instance-attributes
         run.sent = len(data)
         if run.sent % BANK_BYTES == 0 and run.sent < run.in_len:
             self._push(b"", due[-1])
-        code = Status.ok if ms / 1000 <= run.timeout_s else Status.timeout
         self._status(code, count=len(data), detail=len(records), due=due[-1])
 
     def bulk_in(self, endpoint, length, timeout):

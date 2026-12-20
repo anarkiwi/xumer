@@ -120,9 +120,12 @@ def test_xb_transfer_errors(clock):
     board.models[Op.xb_read] = lambda *args: (b"ab", Status.timeout)
     with opened(clock, board) as adapter:
         xb = adapter.xb()
+        resyncs = []
+        adapter.resync = lambda: resyncs.append(clock.now)
         with pytest.raises(TransferError) as caught:
             xb.write(b"abc", timeout=1.0)
         assert caught.value.status.code == Status.out_underrun
+        assert len(resyncs) == 1
         with pytest.raises(XumerTimeout) as caught:
             xb.read(4, timeout=1.0)
     assert caught.value.partial == b"ab"
