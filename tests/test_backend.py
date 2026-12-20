@@ -4,9 +4,12 @@ import types
 
 import pytest
 
-from tests.helpers import USB1, USBError, Wire
+from tests.helpers import FULL_CAPS, USB1, USBError, Wire, identify_bytes
 from xumer import errors
-from xumer.backend import RETURN_WAIT_S, DeviceInfo, LibusbBackend, LibusbHandle
+from xumer.adapter import STALE_WAIT_S, Adapter
+from xumer.backend import EVENT_WAIT_S, RETURN_WAIT_S, DeviceInfo, LibusbBackend, LibusbHandle
+from xumer.constants import Op
+from xumer.identity import ABORT, parse_identify
 
 
 def make_usb1(raise_on=None):
@@ -130,6 +133,25 @@ def test_transfer_libusb_never_ends(stuck):
     assert len(handle.lost) == int(stuck)
     with pytest.raises(errors.XumerTimeout):
         handle.bulk_out(0x04, b"abc", 0.5)
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_iec_read_from_a_silent_adapter_times_out(stuck):
+    """The header goes out, then neither IN data nor a status comes; libusb may never end it."""
+    wire = Wire(mute=True, stuck=stuck, control=ABORT.pack(1, Op.iec_read, 1, 0))
+    handle = LibusbHandle(USB1, DeviceInfo(1, 2, 3, 4), wire, wire, wire.clock)
+    identity = parse_identify(identify_bytes(caps=FULL_CAPS))
+    adapter = Adapter(handle, identity, clock=types.SimpleNamespace(monotonic=wire.clock))
+    events = []
+    adapter.on_event = lambda kind, values: events.append(kind)
+    timeout = 5.0
+    with pytest.raises(errors.XumerTimeout):
+        adapter.iec.read(0x1FF, timeout=timeout)
+    overdue = timeout + adapter.timeout
+    given_up = RETURN_WAIT_S if stuck else 0.0
+    assert overdue <= wire.now <= overdue + STALE_WAIT_S + 2 * given_up + 4 * EVENT_WAIT_S
+    assert events == ["timeout"]
+    assert len(handle.lost) == 2 * int(stuck)
 
 
 def test_queued_cancel_is_bounded():

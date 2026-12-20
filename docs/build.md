@@ -95,7 +95,7 @@ xumer lines                  # --watch, --set LINE, --release LINE
 xumer reset                  # bus reset; --adapter for abort, --adapter --reboot
 xumer sniff 10 --out t.npz   # same as: xumer trace --sniff 10
 xumer verify --stage 1 --hex artifacts/firmware/full.hex
-xumer trace --active -- status 8   # one traced op: status DEV, dir DEV or reset
+xumer trace --active -- status 8   # one traced op: status DEV, dir DEV, mr DEV ADDR N or reset
 xumer verify --stage 2 --hex artifacts/firmware/full.hex --drives 8,9,10
 xumer verify --stage 3 --hex artifacts/firmware/full.hex --drives 8,9,10 \
   --drive-code DIR           # DIR from: nybulah drivecode --out DIR

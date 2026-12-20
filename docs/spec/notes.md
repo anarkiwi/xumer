@@ -941,3 +941,61 @@ Raised while implementing fast_open, fast_close and XB.
        per-run cache keyed by the last page's digest (as Dos already keeps
        within one adapter), or an on-disk cache of it. Either would also
        spare 3.0c its second read of the same 80 KiB. Not done here.
+
+132. **A second 2.2 stall: an iec_read that got neither data nor a
+     status.** On build 5cf1e97 with the host of note 131, 2.2 stopped
+     again at 79.1 kB, this time with a session file. The last exchange
+     sends the iec_read header (count 0x1FF, timeout 5000 ms) after
+     M-R $F900 255 to device 10, a 1541. No bulk_in record follows: no
+     data, no zero-length packet, no status, no error. The run was killed
+     180 s later, and the drive held CLK alone.
+     - **Firmware.** iec_read waits for the talker's ready to send in
+       slices of bit_wait_max_us. After each slice it returns to the main
+       loop, which checks the command timeout on every poll. Every wait
+       inside a byte is bounded by bit_wait_max_us or eoi_detect_us. A
+       fake_hw test now runs this case with the hardware's numbers: a
+       talker that holds CLK and never becomes ready, a 0x1FF read and a
+       5000 ms timeout, with the poll time taken from the fine clock. Each
+       poll returns within one slice, and the read ends with timeout at
+       its limit, all lines released. No unbounded wait was found, and the
+       firmware is unchanged.
+     - **Host.** Iec.read goes through Adapter.command: one bulk_in for
+       the data, then one for the status, both bounded by the host clock
+       (note 129). A test now runs this read through the real
+       LibusbHandle code, with a libusb stand-in where the device sends
+       nothing. It covers a libusb that times the transfer out and one that
+       never ends it and ignores the cancel. Both raise XumerTimeout
+       within timeout + control_timeout_s, plus return_wait for each
+       transfer given up, and pass a "timeout" event on. So the Python
+       waits are bounded whenever libusb's calls return.
+     - **What the record rules out.** Had the firmware ended the read,
+       with any status, its zero-length packet would have ended the host's
+       bulk_in. That would have left a record, data or error. Had libusb
+       timed the transfer out, an error record would follow. Neither
+       happened, so the process did not come back from one call inside
+       bulk_in: the submit, the event handling with its short timeout, or
+       the cancel. All three are libusb calls, and which one hung, and why,
+       is not known. The next open's stale-packet drain tells whether the
+       firmware ended the read: a status left in the IN endpoint is
+       dropped there and shows as a bulk_in record with data.
+     - **Stall stacks.** To catch the place next time, a recorded session
+       now writes every thread's stack to SESSION.stacks when no exchange
+       ends for 60 s, and every 60 s after that (Python's faulthandler,
+       which works even while a C call holds the interpreter). The 60 s is
+       above the longest single wait (a 30 s DOS command or a reset by
+       state's settle wait), and below the 180 s the stage watchdog allows.
+       close removes an empty stacks file.
+     - **Why the 1541 stopped.** The read was the 117th memory-read to
+       device 10 since the bus reset. Both stalled runs stopped at the
+       same byte count, and every earlier 1541 read returned 256 bytes
+       (the 255 asked for, then a CR) with all lines released afterwards.
+       So the stop repeats, and the CLK held alone afterwards fits a drive
+       that turned the bus around as talker and never became ready to
+       send. The session has no line trace to tell more. The two likely
+       causes differ in what they depend on: the address (something the
+       1541 does on a memory-read of that page), or the history (some state
+       built up by the earlier commands). `xumer trace --active -- mr 10
+       0xF900 255` right after a bus reset repeats only that read, with
+       the trace on. If it stops, the cause is the address, and smaller
+       counts at $F900 narrow it down. If it does not, the cause is the
+       history.

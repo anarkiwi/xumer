@@ -1,7 +1,9 @@
 """Record and replay of USB sessions (docs/spec/host-api.md#record-and-replay)."""
 
 import datetime
+import faulthandler
 import json
+import os
 import time
 
 from xumer import __version__, errors
@@ -11,6 +13,7 @@ from xumer.spec import SPEC_DIGEST
 
 FORMAT = "xumer-session"
 FORMAT_VERSION = 1
+STALL_STACKS_S = 60.0
 
 
 def _error_name(err):
@@ -28,21 +31,28 @@ class Recorder:
     """Writes exchanges as JSON lines, each flushed as it happens.
 
     A killed run leaves its session up to the last exchange; close puts the
-    identify block, once seen, into the header.
+    identify block, once seen, into the header. While no exchange ends for
+    stall_s, every thread's stack goes to the stacks file beside the session.
     """
 
-    def __init__(self, path, clock=time.monotonic):
+    def __init__(self, path, clock=time.monotonic, stall_s=STALL_STACKS_S):
         self.path = path
+        self.stacks_path = os.fspath(path) + ".stacks"
         self._clock = clock
         self._start = clock()
         self._started = datetime.datetime.now(datetime.UTC).isoformat()
+        self._stall_s = stall_s
         self.identify = None
         self._file = open(path, "w", encoding="utf-8")  # pylint: disable=consider-using-with
+        self._stacks = open(  # pylint: disable=consider-using-with
+            self.stacks_path, "w", encoding="utf-8"
+        )
         self._write(self.header())
 
     def _write(self, line):
         self._file.write(json.dumps(line, sort_keys=True) + "\n")
         self._file.flush()
+        faulthandler.dump_traceback_later(self._stall_s, repeat=True, file=self._stacks)
 
     def add(self, kind, device, request, payload, result, extra=None):
         """Record one exchange; result is bytes, an int count, or an exception."""
@@ -77,7 +87,11 @@ class Recorder:
         """Close the session file, with the identify block in its header."""
         if self._file.closed:
             return
+        faulthandler.cancel_dump_traceback_later()
         self._file.close()
+        self._stacks.close()
+        if not os.path.getsize(self.stacks_path):
+            os.remove(self.stacks_path)
         if self.identify is None:
             return
         with open(self.path, encoding="utf-8") as handle:

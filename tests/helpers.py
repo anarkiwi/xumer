@@ -91,11 +91,15 @@ class Wire:
 
     Without a reply an OUT transfer sends all its bytes and an IN transfer
     gets default. hang leaves transfers pending; stuck also ignores cancels.
+    mute leaves only IN transfers pending, timed out at their libusb timeout
+    unless stuck; control reads get control.
     """
 
-    def __init__(self, replies=(), *, default=None, hang=False, stuck=False):
-        self.replies, self.default = list(replies), default
-        self.hang, self.stuck = hang or stuck, stuck
+    def __init__(
+        self, replies=(), *, default=None, hang=False, stuck=False, mute=False, control=b""
+    ):  # pylint: disable=too-many-arguments
+        self.replies, self.default, self.control = list(replies), default, control
+        self.hang, self.stuck, self.mute = hang or (stuck and not mute), stuck, mute
         self.pending, self.cancelled, self.most, self.now = [], 0, 0, 0.0
 
     def clock(self):
@@ -105,12 +109,25 @@ class Wire:
     def getTransfer(self):  # pylint: disable=invalid-name
         return Transfer(self)
 
+    def controlRead(self, *args):  # pylint: disable=invalid-name
+        del args
+        return self.control
+
+    def clearHalt(self, endpoint):  # pylint: disable=invalid-name
+        del endpoint
+
     def handleEventsTimeout(self, tv):  # pylint: disable=invalid-name
         assert tv > 0
         self.now += tv
         if self.hang or not self.pending:
             return
-        transfer = self.pending.pop(0)
+        transfer = self.pending[0]
+        if self.mute and transfer.out is None:
+            if not self.stuck and self.now >= transfer.due:
+                self.pending.pop(0)
+                transfer.status, transfer.submitted = USB1.TRANSFER_TIMED_OUT, False
+            return
+        self.pending.pop(0)
         if self.replies:
             transfer.status, data = self.replies.pop(0)
         elif transfer.out is not None:
@@ -126,17 +143,17 @@ class Transfer:
 
     def __init__(self, wire):
         self.wire, self.size, self.submitted, self.status, self.data = wire, 0, False, None, b""
-        self.endpoint, self.out = None, None
+        self.endpoint, self.out, self.timeout, self.due = None, None, 0.0, 0.0
 
     def setBulk(self, endpoint, size, timeout):  # pylint: disable=invalid-name
         assert timeout > 0
-        self.endpoint = endpoint
+        self.endpoint, self.timeout = endpoint, timeout / 1000
         if isinstance(size, bytes):
             self.out, size = size, len(size)
         self.size = size
 
     def submit(self):
-        self.submitted = True
+        self.submitted, self.due = True, self.wire.now + self.timeout
         self.wire.pending.append(self)
         self.wire.most = max(self.wire.most, len(self.wire.pending))
 

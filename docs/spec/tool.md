@@ -19,7 +19,7 @@ progress on stderr with count and rate.
 | `xumer selftest` | [selftest](#selftest) |
 | `xumer lines` | read the lines once; `--watch` prints each change (lines_wait for the opposite level of each line in turn, 20 ms slices) until interrupted; `--set`/`--release LINE` (raw) |
 | `xumer trace --sniff S` | sniff for S seconds; writes records to `--out FILE` (`.npz`: records and decoded events) and prints a summary |
-| `xumer trace --active -- OP ARGS` | run one IEC op (for example `status 8`, `dir 8`, `reset`) with the trace flag and print or save the events |
+| `xumer trace --active -- OP ARGS` | run one IEC op (for example `status 8`, `dir 8`, `mr 10 0xF900 255` for one memory-read, `reset`) with the trace flag and print or save the events |
 | `xumer verify --stage N` | run a hardware checklist stage ([verification](verification.md)) |
 | `xumer udev` | [udev](#udev) |
 
