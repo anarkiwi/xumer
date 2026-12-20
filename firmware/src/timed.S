@@ -7,14 +7,14 @@
  * the linked ELF. */
 #include <avr/io.h>
 
+#include "in_bank.h"
+
 #include "timed.h"
 
 #define IO(reg) _SFR_IO_ADDR(reg)
 #define MEM(reg) _SFR_MEM_ADDR(reg)
 
-/* UEINTX with FIFOCON and TXINI written 0 and every other flag 1: hands the
- * current IN bank to USB and leaves the other flags as they are. */
-#define UEINTX_SEND 0x7E
+#define UEINTX_SEND XU_UEINTX_SEND
 #define SNIFF_PREV_NONE 0x01
 #define SNIFF_STAMP_OFFSET 7
 #define SNIFF_SYNC_CLOCKS 8

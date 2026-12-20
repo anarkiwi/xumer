@@ -1366,3 +1366,27 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        2ca2e9401592129794d0edcb2ef2a70555ae18fc21794ccae10d2fe7ca0b60bb.
        The commit adding this note changes only the build id.
+144. **Lost IN packets: the bank hand-over set KILLBK.** Stage 3 on host
+     238580a with firmware 67a1ee6 lost 28 of 67 SRQ R blocks at 2 MHz and
+     none of 100 at 1 MHz. Every loss was the same packet: bytes 4128 to
+     4159, the second bank of the first burst after the host's first
+     4096-byte read. The fourth loss in a row of one block exhausted the
+     monitor's repeats, which is the check failure that ended the step. The
+     timed sections handed a bank to USB by writing 0x7E to UEINTX,
+     meaning to clear FIFOCON and TXINI and leave the rest. On an IN
+     endpoint bit 2 is KILLBK (datasheet §21.18.15), and 1 kills the last
+     loaded bank. Between host reads no IN transfer is pending, so the
+     first bank of the next burst is still loaded when the second is
+     handed over, and the second is killed. At 1 MHz a burst takes long
+     enough that the host's next read has taken the first bank by then.
+     The value is now 0x7A, built from the bit names
+     ([usb](usb.md#in-banks)), and tools/portcheck.py rejects a UEINTX
+     store that may write bit 2 as 1 unless it writes back what UEINTX
+     read. On the previous firmware's ELF it flags the seven hand-overs
+     (sniff, XB read, both SRQ reads and the capture stream).
+     - **Build.** Commit ba26c4a7ff03e6a96a98b7197148d1736acc8164 (the
+       build id), not dirty: full.hex sha256
+       f9de6aab01f1748d0bdce93067162eceb99cc952afcae62580e31a9c60da4552,
+       minimal.hex sha256
+       29a85277c79ccef9d35fc18785e67fa9eb0b5ff0fa83c4fb3b20bd650a921e02.
+       The commit adding this note changes only the build id.
