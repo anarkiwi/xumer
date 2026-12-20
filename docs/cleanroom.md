@@ -116,6 +116,11 @@ read only:
 
 It did not read OpenCBM, xum1541 or the fork.
 
+For the [IEC interface analysis](spec/drive-interface.md), the specification
+side read Commodore circuit diagrams and 1571 gate-array pin assignments,
+the local JiffyDOS ROMs, sessionA loopbacks and the vagrant-moses 0.45.0
+drive interface and timing tests.
+
 ## Implementation side
 
 ### Allowed sources
