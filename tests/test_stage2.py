@@ -5,13 +5,11 @@ import hashlib
 import io
 import json
 
-import numpy as np
 import pytest
 
 from tests.helpers import BUILD_A, BUILD_B, drive_board, full_data, write_hex
 from xumer import cli
 from xumer.constants import Lines
-from xumer.dos import D64Result
 from xumer.errors import DriveError, XumerTimeout
 from xumer.fake import FakeBackend
 from xumer.fakedrive import FakeDrive, rom_entries, synthetic_disk, synthetic_rom
@@ -307,20 +305,6 @@ def test_stage2_fails_an_unreadable_header_sector(clock, board, full_hex, tmp_pa
     assert lines[-1]["step"] == "2.5 sector" and "18/0" in lines[-1]["values"]["error"]
 
 
-def test_stage2_fails_when_clean_sectors_differ(clock, board, full_hex, tmp_path, monkeypatch):
-    stage1_record(tmp_path / "art", BUILD_A)
-    errors = np.full(683, 1, dtype=np.uint8)
-    images = iter([bytes(683 * 256), bytes(256) + b"\x01" + bytes(682 * 256 - 1)])
-    monkeypatch.setattr(
-        "xumer.dos.Dos.read_d64",
-        lambda *args, **kwargs: D64Result(next(images), errors.copy(), []),
-    )
-    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
-    assert not stage.run()
-    assert lines[-1]["step"] == "2.12 read_d64"
-    assert "error-free sectors differ: [[1, 1]]" in lines[-1]["values"]["error"]
-
-
 def test_stage2_header_padded_with_spaces(clock, full_hex, tmp_path):
     stage1_record(tmp_path / "art", BUILD_A)
     board = odd_board(clock)
@@ -476,3 +460,42 @@ def test_stage2_fails_after_three_hung_boots(clock, board, full_hex, tmp_path):
     }
     assert lines[-1]["step"] == "recovery after 2.1 bus reset"
     assert lines[-1]["result"] == "recovered"
+
+
+def weak_board(clock, **drive):
+    board = drive_board(clock, {8: "1571"})
+    board.iec.edges = [(1.5, Lines(0))]
+    target = board.iec.devices[8]
+    for name, value in drive.items():
+        setattr(target, name, value)
+    return board, target
+
+
+def test_stage2_records_a_sector_unstable_on_disk(clock, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board, drive = weak_board(clock)
+    good = drive.disk.sector(5, 14)
+    variants = [good, good[:99] + b"\x1b\x01" + good[101:], good[:104] + b"\xff" + good[105:]]
+    drive.weak = {(5, 14): variants}
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path, drives=[8])
+    assert stage.run(), lines[-1]
+    d64 = lines[-1]["values"]
+    assert d64["unstable_sectors"] == [
+        {"track": 5, "sector": 14, "status": "00, OK,00,00", "positions": [99, 100]}
+    ]
+    assert drive.block_reads[(5, 14)] == 3 and drive.transfers[(5, 14)] == 4
+    assert b"B-P:2 0" in drive.commands
+
+
+def test_stage2_fails_a_buffer_that_changes_on_the_bus(clock, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board, drive = weak_board(clock, flips={((5, 14), 2), ((5, 14), 4)})
+    stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path, drives=[8])
+    assert not stage.run()
+    failed = next(line for line in lines if line["result"] == "fail")
+    assert failed["step"] == "2.12 read_d64"
+    assert failed["values"]["error"] == (
+        "device 8: one buffer transferred twice differs:"
+        " [{'track': 5, 'sector': 14, 'status': '00, OK,00,00'}]"
+    )
+    assert drive.block_reads[(5, 14)] == 3

@@ -755,3 +755,20 @@ Raised while implementing fast_open, fast_close and XB.
        up to three times.
      - **Docs:** host-api.md's `reset_bus` signature now shows the 500 ms
        default and no `timeout` argument.
+126. **How step 2.12 tells a weak sector from a bus fault.** dos.py had no
+     buffer re-read, so `Dos.buffer_transfers` adds one, using the
+     block-read path `read_sector` already uses:
+     - open a `#` buffer on secondary 2, then `U1:2 0 t s` and the status;
+     - read the buffer channel (256 bytes);
+     - `B-P:2 0` on the command channel, then read the buffer channel
+       again.
+     The disk is read once, and both transfers come from the same buffer.
+     B-P was chosen over a memory-read of the buffer page because DOS
+     chooses the buffer, so its page is not known. B-P is not a disk-write
+     command under the safety rules.
+     For each error-free sector that differed between the two image reads,
+     2.12 records it under unstable_sectors with track, sector, the re-read's
+     status and the positions that differed, when the two transfers match.
+     The status is recorded even when the re-read gives an error (20-29),
+     since the buffer still holds what the drive read. When the transfers
+     differ, the step fails.

@@ -471,6 +471,21 @@ class Dos:
             raise status.error()
         return data
 
+    def buffer_transfers(self, dev, track, sector, *, count=2, timeout=None):
+        """Read a block into a `#` buffer once, then transfer that buffer count times.
+
+        B-P sets the buffer pointer back to 0 between transfers; the disk is read
+        once. Returns (the transfers, the block read's status).
+        """
+        timeout = timeout or DOS_TIMEOUT_S
+        with self._buffer(dev, timeout):
+            data, status = self._block(dev, track, sector, timeout)
+            transfers = [data]
+            for _ in range(count - 1):
+                self._send(dev, f"B-P:{BUFFER_SA} 0".encode("ascii"), timeout)
+                transfers.append(self._read_channel(dev, BUFFER_SA, SECTOR_BYTES, timeout))
+        return transfers, status
+
     def read_d64(self, dev, *, progress=None, error_info=True, timeout=None):
         """A 35-track image of a 1541 or 1571 disk, with the per-sector error info."""
         if self.models.get(dev) == "1581":
