@@ -1,6 +1,7 @@
 """Host framing, engine recovery and shared-bus IEC in the same process."""
 
 import subprocess
+from dataclasses import replace
 
 import pytest
 from hypothesis import settings, strategies as st
@@ -8,8 +9,10 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
 from tests.portable import LIBRARY, PortableBoard
 from tests.test_emubus import ROM_SETS, UNITS, stock_roms
-from xumer.constants import ALL_LINES, BANK_BYTES, EP_IN, EP_OUT, USB, Lines, Op, Status
+from xumer.adapter import RESET_BOOT_CLK_MS
+from xumer.constants import ALL_LINES, BANK_BYTES, EP_IN, EP_OUT, TIMING, USB, Lines, Op, Status
 from xumer.emubus import EmuBus
+from xumer.emureset import REFERENCE
 from xumer.errors import XumerTimeout
 
 
@@ -37,6 +40,13 @@ def test_shared_bus(roms):
         assert adapter.line_state().outputs == 0
 
 
+def check_dos_recovery(adapter):
+    assert not adapter.line_state().outputs
+    for unit in UNITS:
+        assert adapter.dos.status(unit).code == 73
+        assert adapter.dos.status(unit).ok
+
+
 def test_reset_and_dos_recovery():
     bus = EmuBus.build(stock_roms())
     with PortableBoard.connect(bus) as adapter:
@@ -45,9 +55,34 @@ def test_reset_and_dos_recovery():
         assert 0.08 < result.clk_s < 0.09
         assert result.clk_s < result.settle_s <= 2
         assert result.lines == 0 and adapter.lines() == 0
-        for unit in UNITS:
-            assert adapter.dos.status(unit).code == 73
-            assert adapter.dos.status(unit).ok
+        check_dos_recovery(adapter)
+
+
+@pytest.mark.parametrize("unit,model", [(10, "1541"), (8, "1571")])
+def test_clk_timeout_retry(unit, model):
+    """Inject a slow first boot, then remove the fault for the automatic retry."""
+    normal = REFERENCE[model]
+    bus = EmuBus.build(stock_roms(), reset_circuits={unit: replace(normal, capacitance=470)})
+    with PortableBoard.connect(bus) as adapter:
+        events = []
+
+        def restore(kind, values):
+            if kind == "timeout":
+                events.append((values, bus.t - bus.reset_state.at))
+                assert bus.reset_state.held == {unit}
+                bus.circuits[unit] = normal
+
+        adapter.on_event = restore
+        result = adapter.reset_bus()
+        assert len(events) == 1
+        event, elapsed = events[0]
+        assert event == {"op": f"0x{Op.lines_wait:02x}", "lines": "CLK|DATA"}
+        assert RESET_BOOT_CLK_MS == 500
+        assert 0 <= elapsed / 1000 - RESET_BOOT_CLK_MS < TIMING["service_pass_max_ms"]
+        assert result.failed == ((1, Lines.CLK | Lines.DATA),)
+        assert result.attempts == 2 and result.lines == 0
+        assert 0 < result.clk_s < result.settle_s
+        check_dos_recovery(adapter)
 
 
 def test_blocked_echo():
