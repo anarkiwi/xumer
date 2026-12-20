@@ -14,6 +14,7 @@ from xumer.constants import (
     ImageKind,
     USB,
 )
+from xumer.errors import ReplayMismatch
 from xumer.identity import IDENTIFY
 from xumer.spec import SPEC, SPEC_DIGEST
 
@@ -50,23 +51,34 @@ class Recording:
         self.events = []
 
     def __call__(self, op, flags, out_data, in_len, bus):
-        request = op, flags, out_data, in_len
-        data, outcome = self.model(*request, bus)
+        request = op, flags, out_data, in_len, bus.iec.held
+        data, outcome = self.model(op, flags, out_data, in_len, bus)
         self.events.append((request, bytes(data), outcome, bus.iec.held))
         return data, outcome
 
     def replay(self):
         """Return an independent cursor over the recorded operations."""
-        events = iter(tuple(self.events))
+        return Replay(tuple(self.events))
 
-        def play(op, flags, out_data, in_len, bus):
-            event = next(events, None)
-            if event is None or event[0] != (op, flags, out_data, in_len):
-                raise ValueError(f"unexpected replay command {op.name}")
-            _, data, outcome, bus.iec.held = event
-            return data, outcome
 
-        return play
+class Replay:
+    """A strict cursor over one timed-model recording."""
+
+    def __init__(self, events):
+        self.events = events
+        self.index = 0
+
+    def complete(self):
+        """Have all recorded operations been consumed?"""
+        return self.index == len(self.events)
+
+    def __call__(self, op, flags, out_data, in_len, bus):
+        request = op, flags, out_data, in_len, bus.iec.held
+        if self.complete() or self.events[self.index][0] != request:
+            raise ReplayMismatch(f"unexpected replay command {op.name} at {self.index}")
+        _, data, outcome, bus.iec.held = self.events[self.index]
+        self.index += 1
+        return data, outcome
 
 
 class FakeClock:

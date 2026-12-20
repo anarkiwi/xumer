@@ -6,7 +6,7 @@ from tests.helpers import FULL_CAPS, image_data
 from xumer import hexfile
 from xumer.adapter import Adapter
 from xumer.constants import Caps, Op, Status, StatusFlag
-from xumer.errors import NotSupported, TransferError, XumerTimeout
+from xumer.errors import NotSupported, ReplayMismatch, TransferError, XumerTimeout
 from xumer.fake import FakeBackend, FakeBoard, Outcome
 from xumer.fakedrive import FakeDrive
 from xumer.fakefast import TRANSPORT_OPS, FastDrive
@@ -220,11 +220,14 @@ def test_client_models(clock):
         xb = adapter.xb()
         xb.open(timeout=1)
         assert xb.read(100, timeout=1) == TX[:100]
-        board.register(9, board.iec.devices[9], dict.fromkeys(ops, record.replay()))
+        replay = record.replay()
+        board.register(9, board.iec.devices[9], dict.fromkeys(ops, replay))
+        assert not replay.complete()
         xb.open(timeout=1)
         assert xb.read(100, timeout=1) == TX[:100]
         assert drive.moved == 100
-        with pytest.raises(ValueError, match="unexpected"):
+        assert replay.complete()
+        with pytest.raises(ReplayMismatch, match="unexpected"):
             xb.read(1, timeout=1)
     with pytest.raises(ValueError, match="invalid"):
         board.register(31, drive)
