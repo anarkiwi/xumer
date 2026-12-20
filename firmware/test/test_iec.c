@@ -420,7 +420,45 @@ static void test_silent_talker(void) {
   CHECK_EQ(count(), 1);
 }
 
+/* A talker that holds CLK and never becomes ready to send: every poll of the
+ * read returns within one wait slice, and the read ends at its timeout. */
+static void test_held_clk_read_bound(void) {
+  const uint32_t timeout_ms = 5000;
+  const uint32_t slice = XU_IEC_BIT_WAIT_MAX_US * XU_CLOCKS_PER_US;
+  const uint32_t limit = timeout_ms * 1000UL * XU_CLOCKS_PER_US;
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  iec(XU_OPS_IEC_TALK, DEV, 0);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  command(XU_OPS_IEC_READ, 0, 0, 0, 0, 0x1FF, timeout_ms);
+  CHECK_EQ(run(1), 0);
+  uint32_t base = now;
+  uint32_t fine0 = fake.fine;
+  uint32_t worst = 0;
+  uint32_t taken = 0;
+  for (;;) {
+    uint32_t before = fake.fine;
+    now = base + (fake.fine - fine0) / XU_TIMER_DIVIDER;
+    if (xu_engine_poll(&engine, now)) {
+      break;
+    }
+    uint32_t poll = fake.fine - before;
+    worst = poll > worst ? poll : worst;
+    if (++taken > 2 * timeout_ms) {
+      CHECK(0);
+      return;
+    }
+  }
+  CHECK_EQ(op_status(), XU_STATUS_TIMEOUT);
+  CHECK_EQ(count(), 0);
+  CHECK(worst <= slice + 2 * XU_CLOCKS_PER_US);
+  CHECK(fake.fine - fine0 >= limit - slice);
+  CHECK(fake.fine - fine0 <= limit + 2 * slice);
+  CHECK_EQ(fake.outputs, 0);
+}
+
 void test_iec(void) {
+  test_held_clk_read_bound();
   test_silent_talker();
   test_other_device_absent();
   test_role_release();

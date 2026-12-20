@@ -1,13 +1,15 @@
 """Recording a session and replaying it."""
 
 import json
+import os
+import time
 
 import pytest
 
 from xumer.adapter import Adapter, make_backend
 from xumer.constants import Op
 from xumer.errors import ProtocolError, ReplayMismatch, XumerTimeout
-from xumer.session import ReplayBackend
+from xumer.session import Recorder, ReplayBackend
 
 
 def record(backend, path, board):
@@ -37,6 +39,7 @@ def test_record_then_replay(backend, board, tmp_path):
             adapter.command(Op.echo)
     assert replay.finished()
     assert not replay.devices()
+    assert not os.path.exists(f"{path}.stacks")
 
 
 def test_a_session_left_open_replays(backend, tmp_path):
@@ -53,6 +56,17 @@ def test_a_session_left_open_replays(backend, tmp_path):
     close()
     close()
     assert json.loads(path.read_text().splitlines()[0])["identify"].startswith("58554d52")
+
+
+def test_a_stalled_session_leaves_the_stacks(tmp_path):
+    path = tmp_path / "s.jsonl"
+    recorder = Recorder(path, stall_s=0.05)
+    until = time.monotonic() + 5
+    while not os.path.getsize(recorder.stacks_path) and time.monotonic() < until:
+        time.sleep(0.05)
+    recorder.close()
+    stacks = (tmp_path / "s.jsonl.stacks").read_text()
+    assert "test_a_stalled_session_leaves_the_stacks" in stacks
 
 
 def test_replay_mismatch(backend, board, tmp_path):

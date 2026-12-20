@@ -102,7 +102,9 @@ def parser():
             how = trace.add_mutually_exclusive_group(required=True)
             how.add_argument("--sniff", type=float, metavar="S")
             how.add_argument("--active", action="store_true", help="trace one op: status DEV, ...")
-            trace.add_argument("op", nargs="*", help="with --active: status DEV | dir DEV | reset")
+            trace.add_argument(
+                "op", nargs="*", help="with --active: status DEV | dir DEV | mr DEV ADDR N | reset"
+            )
         else:
             trace.add_argument("sniff", type=float, metavar="S")
         trace.add_argument("--out", type=pathlib.Path, help="write records and events (.npz)")
@@ -288,29 +290,35 @@ def watch(adapter, bus, out, clock, seconds):
         pass
 
 
-ACTIVE_OPS = {"status": 1, "dir": 1, "reset": 0}
+ACTIVE_OPS = {"status": 1, "dir": 1, "mr": 3, "reset": 0}
 
 
 def active_op(adapter, op):
     """Run one traced op of `trace --active`; returns the device it addressed or None."""
     if not op or op[0] not in ACTIVE_OPS or len(op) != ACTIVE_OPS[op[0]] + 1:
-        raise ValueError("trace --active takes: status DEV | dir DEV | reset")
+        raise ValueError("trace --active takes: status DEV | dir DEV | mr DEV ADDR N | reset")
     if op[0] == "reset":
         adapter.reset_bus()
         return None
     dev = int(op[1])
     if op[0] == "status":
         adapter.dos.status(dev)
-    else:
+    elif op[0] == "dir":
         adapter.dos.directory(dev)
+    else:
+        adapter.dos.read_memory(dev, int(op[2], 0), int(op[3], 0))
     return dev
 
 
 def cmd_trace_active(args, backend, out, clock):
     """xumer trace --active -- OP ARGS."""
     with Adapter.open(args.serial, backend=backend, timeout=args.timeout, clock=clock) as adapter:
+        failed = None
         with adapter.traced() as log:
-            dev = active_op(adapter, args.op)
+            try:
+                dev = active_op(adapter, args.op)
+            except XumerError as err:
+                failed, dev = err, int(args.op[1])
     analysis = iectiming.analyse(log.ops, [Op(trace.status.op).name for trace in log.ops])
     arrays = {}
     for index, trace in enumerate(log.ops):
@@ -331,7 +339,9 @@ def cmd_trace_active(args, backend, out, clock):
         out.emit({"out": str(args.out)}, f"wrote {args.out}")
     report = analysis.report()
     out.emit({"timing": report}, f"timing: {'ok' if report['ok'] else 'FAIL'} {report['problems']}")
-    return OK if analysis.ok else FAILED
+    if failed is not None:
+        out.emit({"error": str(failed)}, f"error: {failed}")
+    return OK if analysis.ok and failed is None else FAILED
 
 
 def cmd_trace(args, backend, out, clock):

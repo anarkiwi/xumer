@@ -214,6 +214,15 @@ def test_cli_verify_stage2_and_active_trace(clock, board, full_hex, tmp_path, mo
         )
         == 0
     )
+    out = io.StringIO()
+    argv = ["--json", "trace", "--active", "--", "mr", "10", "0xF900", "255"]
+    assert cli.main(argv, backend=backend, clock=clock, stdout=out) == 0
+    ops = [json.loads(line).get("op") for line in out.getvalue().splitlines()]
+    assert "iec_read" in ops
+    out = io.StringIO()
+    argv = ["--json", "trace", "--active", "--", "mr", "11", "0xF900", "255"]
+    assert cli.main(argv, backend=backend, clock=clock, stdout=out) == 1
+    assert "error" in json.loads(out.getvalue().splitlines()[-1])
     assert (
         cli.main(
             ["trace", "--active", "--", "load"], backend=backend, clock=clock, stdout=io.StringIO()

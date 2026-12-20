@@ -305,6 +305,7 @@ listen may already have reached the bus. Secondary 1 includes ATN bytes
 - Recording never changes behaviour.
 - Flush each exchange immediately. Until close fills in the identify block, its header field is null. An interrupted recording can replay its complete exchanges.
 - Memory operations use the command timeout (5 s per IEC operation). On a raw adapter a memory read that leaves CLK held triggers UNTALK and a 100 ms release wait, then reset by state if needed. Retry a failed read once after clearing the talker. The adapter reports timeout and recovery events to its event callback.
+- While no exchange ends for 60 s, write the stack of every thread to `SESSION.stacks` beside the session file, and again every 60 s after. close removes an empty stacks file.
 
 ## FakeAdapter
 

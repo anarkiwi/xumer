@@ -202,3 +202,4 @@ its source is not needed.
 | 2026-12-20 | `docs/spec/tool.md` selftest step 4 (spec-reset-loopback c2257b2) | xumer | drives' RESET answer is not cross-talk; reset by state after the RESET loopback (note 130) |
 | 2026-12-20 | vagrant-moses `images.gcr`, `images.sector`, `images.d64` | 0.45.0 | 1571 stream blocks, geometry, D64 error codes and serialization |
 | 2026-12-20 | `docs/spec/host-api.md` record and replay, DOS helpers; vagrant-moses DRIVE_ROMS sizes | xumer; vagrant-moses (data) | incremental session files, short memory-op timeouts, talker recovery, events (note 131) |
+| 2026-12-20 | xumer's own stage 2 session and log of the second 2.2 stall (`artifacts/hw/session-stage2-stall.jsonl`, `run-stage2-stall.log`); python-libusb1 3.4.0 transfer and event API (installed package) | build 5cf1e97 | iec_read bound proven in fake_hw, silent-adapter read on the libusb path, stall stacks, `trace --active mr` (note 132) |
