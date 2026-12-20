@@ -1153,3 +1153,44 @@ Raised while implementing fast_open, fast_close and XB.
        RAM to about 90 bytes of stack. Its worst case, 400 + 70 + 2000 +
        16 × 2000 µs, is 34.5 ms without USB service, over
        `control_service_max_ms`.
+
+137. **The set-up window, the listener byte bound and the ATN gap.**
+     Implements the spec changes after note 136.
+     - **Section.** CLK asserted with DATA released for 1280 clocks
+       (80 µs), DATA written 32 clocks before the release, 320 clocks
+       released; hold 1312 clocks (82 µs), against 1280 to 1440. Wait and
+       byte: at most 25422 clocks; longest path 25456. 15 timed sections,
+       0 failures.
+     - **Listener byte.** From step 4, every edge wait is cut to what is
+       left of `listener_byte_max_us`; past it, `frame`. A static assert in
+       iec.c holds one listener poll (a 1 ms slice for the ready, the EOI
+       detect and acknowledge, the byte, the ack gap and a failure's
+       release: 11.54 ms) under `control_service_max_ms` less
+       `service_pass_max_ms` (21 ms). A fake_hw talker holding CLK about
+       1.9 ms per bit gets `frame`, the longest poll at least 10 ms and at
+       most 21 ms; without the bound it read the byte.
+     - **ATN gap.** The engine keeps the coarse time each op ends; an op
+       whose first segment is an ATN phase waits until
+       `atn_gap_min_us` has passed (a whole 4 µs tick more) before talker
+       start. The first ATN phase after power-up does not wait.
+     - **Count 13.** read_memory and write_memory split a 13-byte chunk
+       into 12 + 1; the fake drive reads a count byte of 13 as none.
+     - **Build.** Commit d8b86be8765fffe58cdfcf85180ec95523b2436e (the
+       build id), not dirty: full.hex sha256
+       d100fef3f868929ff78ccc7f40f6217b3b7e50ee8c8abcdda7d6ff615751b7e2,
+       minimal.hex sha256
+       6c67e13aafdd19660c6436e8ba7c44b85955b1a11d62134d86a59610e690256c.
+       The commit adding this note changes only the build id.
+     - **Emulated drives.** The shared-bus run, with no host gap between
+       ops, now reads in Dos.read_memory's chunks: 321 TALK transactions
+       per ROM set (306 reads, 12 more where a count of 13 split, 3 M-W
+       read-backs), every byte right and no line held, stock and
+       JiffyDOS. Set-up sweep, each drive alone, 66 to 98 µs: the stock
+       1541 needs 74, the stock and JiffyDOS 1571 need 76 (74 fails
+       there), the 1581s and the JiffyDOS 1541 pass from 66. So 80 leaves
+       4 µs at the 1571, not the 6 of iec.md's floor of 74. With no ATN
+       gap and no host gap, every drive alone fails the TALK after a
+       command's UNLISTEN: the stock 1541, 1571 and 1581 and the JiffyDOS
+       1571 never get ready (`timeout`, on its TALK byte; the JiffyDOS
+       1581 on its secondary address), and the JiffyDOS 1541 answers with
+       a reply that does not end in CR.
