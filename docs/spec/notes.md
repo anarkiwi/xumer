@@ -1165,8 +1165,8 @@ Raised while implementing fast_open, fast_close and XB.
        left of `listener_byte_max_us`; past it, `frame`. A static assert in
        iec.c holds one listener poll (a 1 ms slice for the ready, the EOI
        detect and acknowledge, the byte, the ack gap and a failure's
-       release: 11.54 ms) under `control_service_max_ms` less
-       `service_pass_max_ms` (21 ms). A fake_hw talker holding CLK about
+       release: 11.54 ms) under 21 ms, `control_service_max_ms` less
+       `service_pass_max_ms`. A fake_hw talker holding CLK about
        1.9 ms per bit gets `frame`, the longest poll at least 10 ms and at
        most 21 ms; without the bound it read the byte.
      - **ATN gap.** The engine keeps the coarse time each op ends; an op
@@ -1180,7 +1180,7 @@ Raised while implementing fast_open, fast_close and XB.
        d100fef3f868929ff78ccc7f40f6217b3b7e50ee8c8abcdda7d6ff615751b7e2,
        minimal.hex sha256
        6c67e13aafdd19660c6436e8ba7c44b85955b1a11d62134d86a59610e690256c.
-       The commit adding this note changes only the build id.
+       The commits adding this note change only the build id.
      - **Emulated drives.** The shared-bus run, with no host gap between
        ops, now reads in Dos.read_memory's chunks: 321 TALK transactions
        per ROM set (306 reads, 12 more where a count of 13 split, 3 M-W
