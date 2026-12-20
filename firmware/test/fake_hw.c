@@ -23,6 +23,7 @@
 enum {
   D_IDLE,
   D_L_READY,
+  D_L_FREE,
   D_L_START,
   D_L_EOI,
   D_L_START2,
@@ -136,6 +137,11 @@ static void dev_listen(fake_dev_t *d) {
       d->lines &= (uint8_t)~DATA;
       d->timer = 0;
       d->eoi = 0;
+      d->state = d->free_sample_us ? D_L_FREE : D_L_START;
+    }
+    return;
+  case D_L_FREE:
+    if (d->timer >= d->free_sample_us && !asserted(DATA)) {
       d->state = D_L_START;
     }
     return;
@@ -363,13 +369,12 @@ void xu_hw_send_byte(xu_wait_t *w, uint8_t byte, uint8_t outputs) {
   }
   fake.sends++;
   fake_run(XU_IECSEND_ACT_CLOCKS);
+  fake.outputs = clk;
   for (uint8_t i = 0; i < 8; i++) {
     uint8_t held = (uint8_t)(clk | (((byte >> i) & 1) ? 0 : DATA));
-    if (i) {
-      fake_run(XU_IECSEND_GAP_CLOCKS);
-    }
+    fake_run(XU_IECSEND_FREE_CLOCKS);
     fake.outputs = held;
-    fake_run(i ? XU_IECSEND_SETUP_CLOCKS : XU_IECSEND_HOLD_CLOCKS);
+    fake_run(XU_IECSEND_DATA_CLOCKS);
     fake.outputs = (uint8_t)(held & ~CLK);
     fake_run(XU_IECSEND_VALID_CLOCKS);
     fake.outputs = clk;

@@ -41,8 +41,8 @@
   .set xc_iecsend_act_clocks, XU_IECSEND_ACT_CLOCKS
   .global xc_iecsend_hold_clocks
   .set xc_iecsend_hold_clocks, XU_IECSEND_HOLD_CLOCKS
-  .global xc_iecsend_gap_clocks
-  .set xc_iecsend_gap_clocks, XU_IECSEND_GAP_CLOCKS
+  .global xc_iecsend_data_clocks
+  .set xc_iecsend_data_clocks, XU_IECSEND_DATA_CLOCKS
   .global xc_iecsend_limit_max
   .set xc_iecsend_limit_max, XU_IECSEND_LIMIT_MAX
 
@@ -386,20 +386,24 @@ xt_iecwait_exit:
 
 #define SEND_DATA (1 << XU_PINS_DATA_OUT_BIT)
 #define SEND_CLK (1 << XU_PINS_CLK_OUT_BIT)
-/* Clocks of the act path before its delay to the first release, and of the
- * delay instructions around each out. */
-#define SEND_FIRST_FIXED 22
-  .set xs_iecsend_first_delay, XU_IECSEND_HOLD_CLOCKS - SEND_FIRST_FIXED
-  .set xs_iecsend_setup_delay, XU_IECSEND_SETUP_CLOCKS - 1
-  .set xs_iecsend_valid_delay, XU_IECSEND_VALID_CLOCKS - 1
+/* Clocks from the act write, and from a later CLK assertion, to the end of
+ * the code before the delay to the bit's DATA write; and of the jump back
+ * from the release to the next assertion. */
+#define SEND_FIRST_FIXED 25
+#define SEND_BIT_FIXED 9
+#define SEND_BACK 3
+  .set xs_iecsend_first_delay, XU_IECSEND_FREE_CLOCKS - SEND_FIRST_FIXED
+  .set xs_iecsend_free_delay, XU_IECSEND_FREE_CLOCKS - SEND_BIT_FIXED
+  .set xs_iecsend_data_delay, XU_IECSEND_DATA_CLOCKS - 1
+  .set xs_iecsend_valid_delay, XU_IECSEND_VALID_CLOCKS - SEND_BACK
 
 /* uint8_t xu_iec_send_byte(xu_iecsend_t *s): r24:r25 = s. The wait loop of
- * xu_iec_wait_loop until DATA is released, whose act is the first bit: CLK
- * asserted, DATA asserted for a 0. Each bit then releases CLK after the
- * hold, asserts CLK alone after data valid, and writes the next bit's DATA
- * with CLK asserted after the gap; low bit first, DATA released at the end.
+ * xu_iec_wait_loop until DATA is released, whose act asserts CLK with DATA
+ * released. Each bit, low bit first: DATA written (asserted for a 0) the
+ * data set-up before the CLK release, CLK released for data valid, then CLK
+ * asserted with DATA released, which starts the next bit or ends the byte.
  * Returns 1 when sent. Registers as the wait loop's, and r2 byte, r3 CLK
- * asserted alone, r25 bits left after the act. */
+ * asserted alone, r25 CLK assertions left after the act. */
   .global xu_iec_send_byte
   .global xt_iecsend_enter
 xu_iec_send_byte:
@@ -420,8 +424,6 @@ xt_iecsend_enter:
   ldd r2, Z+XU_IECSEND_BYTE
   ldd r3, Z+XU_IECSEND_CLK
   mov r19, r3
-  sbrs r2, 0
-  ori r19, SEND_DATA
   movw r26, r30
   adiw r26, XU_IECWAIT_EDGES
   ldi r17, XU_IECWAIT_NONE
@@ -484,31 +486,36 @@ xt_iecsend_act:
   DELAY 8
 .Liecsend_first:
   mov r20, r3
+  mov r19, r3
+  sbrs r2, 0
+  ori r19, SEND_DATA
   mov r23, r19
   cbr r23, SEND_CLK
   ldi r25, 8
   DELAY xs_iecsend_first_delay
-  rjmp xt_iecsend_release
-.Liecsend_bit:
+  rjmp xt_iecsend_data
+  .global xt_iecsend_assert
+xt_iecsend_assert:
+  out IO(PORTD), r20
+  dec r25
+  breq .Liecsend_sent
+  lsr r2
   mov r19, r20
   sbrs r2, 0
   ori r19, SEND_DATA
   mov r23, r19
   cbr r23, SEND_CLK
-  .global xt_iecsend_hold
-xt_iecsend_hold:
+  DELAY xs_iecsend_free_delay
+  .global xt_iecsend_data
+xt_iecsend_data:
   out IO(PORTD), r19
-  DELAY xs_iecsend_setup_delay
+  DELAY xs_iecsend_data_delay
   .global xt_iecsend_release
 xt_iecsend_release:
   out IO(PORTD), r23
   DELAY xs_iecsend_valid_delay
-  .global xt_iecsend_assert
-xt_iecsend_assert:
-  out IO(PORTD), r20
-  lsr r2
-  dec r25
-  brne .Liecsend_bit
+  rjmp xt_iecsend_assert
+.Liecsend_sent:
   ldi r24, 1
 .Liecsend_leave:
   std Z+XU_IECWAIT_SAMPLE, r17

@@ -370,27 +370,27 @@ IECSEND_BITS = 8
 
 
 def check_iecsend(section, code, points, consts, spec, report):
-    """The byte send: its wait loop, then CLK held per bit within the set-up and hold bounds.
+    """The byte send: its wait loop, then per bit the hold, the DATA-released window and set-up.
 
-    The first bit's hold runs from the act write, each later one from the
-    previous bit's CLK assertion through the gap and the DATA set-up.
+    Each bit's hold runs from a CLK assertion (the act for the first bit)
+    through the DATA write to the CLK release.
     """
     waits, acting = check_wait(section, code, points, consts, spec, report)
     response_rows(section, acting, IEC_RESPONSES[::2], spec, report)
     iec, per_us = spec["iec"], CLOCKS_PER_MS // 1000
-    hold, release, assert_ = points["hold"], points["release"], points["assert"]
-    first = ending(paths(code, points["act"], {release}), release)
-    setup = ending(paths(code, hold, {release}), release)
-    report.exact(section, "DATA write -> CLK released", iec["talker_bit_setup_us"] * per_us, setup)
-    valid = ending(paths(code, release, {assert_}), assert_)
+    data, assert_ = points["data"], points["assert"]
+    after = paths(code, assert_, {data, points["exit"]})
+    free = ending(paths(code, points["act"], {data}), data) + ending(after, data)
+    hold, setup = consts["xc_iecsend_hold_clocks"], iec["talker_data_setup_us"] * per_us
+    report.exact(section, "CLK asserted -> DATA write, DATA released", hold - setup, free)
+    sets = ending(paths(code, data, {points["release"]}), points["release"])
+    report.exact(section, "DATA write -> CLK released", setup, sets)
+    valid = ending(paths(code, points["release"], {assert_}), assert_)
     report.exact(
         section, "CLK released -> CLK asserted", iec["talker_data_valid_us"] * per_us, valid
     )
-    after = paths(code, assert_, {hold, points["exit"]})
-    gap = ending(after, hold)
-    report.exact(section, "CLK asserted -> next DATA write", consts["xc_iecsend_gap_clocks"], gap)
-    held = first + [g + c for g in gap for c in setup]
-    report.exact(section, "CLK held, every bit as traced", consts["xc_iecsend_hold_clocks"], held)
+    held = [f + c for f in free for c in sets]
+    report.exact(section, "CLK held, every bit as traced", hold, held)
     low, high = iec["talker_bit_setup_us"] * per_us, iec["talker_bit_hold_max_us"] * per_us
     report.row(
         section,
@@ -399,7 +399,14 @@ def check_iecsend(section, code, points, consts, spec, report):
         sorted(set(held)),
         low <= min(held) and max(held) <= high,
     )
-    bits = loads_before(code, hold, "r25")
+    report.row(
+        section,
+        "DATA released from CLK asserted",
+        f">= hold - {setup}",
+        sorted(set(free)),
+        min(free) >= max(held) - setup,
+    )
+    bits = loads_before(code, assert_, "r25")
     report.row(section, "bits loaded", IECSEND_BITS, bits, bits == [IECSEND_BITS])
     byte = IECSEND_BITS * (max(held) + max(valid))
     span = consts["xc_iecsend_limit_max"] + max(waits) + max(acting) + byte
@@ -684,7 +691,7 @@ RULES = {
     "iecwait": (check_iecwait, {"enter", "exit", "start", "loop", "sample", "stamp", "act"}),
     "iecsend": (
         check_iecsend,
-        {"enter", "exit", "start", "loop", "sample", "stamp", "act", "hold", "release", "assert"},
+        {"enter", "exit", "start", "loop", "sample", "stamp", "act", "data", "release", "assert"},
     ),
 }
 

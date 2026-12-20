@@ -52,6 +52,10 @@ def test_write_with_eoi_is_checked(clock):
     assert rules["frame_to_atn_release"]["count"] == 2
     assert rules["talker_bit_hold"]["count"] == 8 * 4
     assert rules["talker_bit_hold"]["limit_us"] == 90
+    zeros = sum(8 - bin(b).count("1") for b in (0x28, 0x6F, ord("I"), 0x3F))
+    assert rules["talker_data_setup"]["count"] == zeros
+    assert rules["talker_data_setup"]["observed_us"] == [5.0, 5.0]
+    assert rules["talker_data_setup"]["kind"] == "exact"
     assert board.iec.devices[8].commands == [b"I"]
 
 
@@ -90,6 +94,13 @@ def test_slow_and_short_timing_is_caught():
     ]
     held = trace.parse(shifted(records, clk_off[2], 25 * US).tobytes(), active=True)
     assert iectiming.analyse([held]).report()["rules"]["talker_bit_hold"]["problems"]
+    data_on = [
+        i
+        for k, i in enumerate(edges[1:], 1)
+        if outputs[k] & Lines.CLK and outputs[k] & Lines.DATA and not outputs[k - 1] & Lines.DATA
+    ]
+    early = trace.parse(shifted(records, data_on[0], -20 * US).tobytes(), active=True)
+    assert iectiming.analyse([early]).report()["rules"]["talker_data_setup"]["problems"]
     assert lines.size == outputs.size
 
 

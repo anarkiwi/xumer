@@ -20,7 +20,9 @@ typedef struct {
 
 /* A simulated IEC device, stepped every microsecond of fine time: it answers
  * ATN, listens and talks with the bus timing of docs/spec/iec.md. As a
- * listener it keeps how long each bit held CLK asserted, in clocks. */
+ * listener it keeps how long each bit held CLK asserted, in clocks; with
+ * free_sample_us it first sees DATA released (every listener ready) only
+ * from that long after releasing it. */
 typedef struct {
   uint8_t present;
   uint8_t addr;
@@ -41,6 +43,7 @@ typedef struct {
   unsigned n_tx;
   unsigned tx_i;
   uint32_t holdoff_us;
+  uint32_t free_sample_us;
   uint8_t no_frame_ack;
   uint8_t no_turnaround;
   uint8_t deaf;

@@ -349,17 +349,34 @@ class Synth:  # pylint: disable=too-many-instance-attributes
             self.set(device=self.device & ~DATA)
         self.t += ACT_CLOCKS
         self.set(outputs=under | CLK)
-        self.cells("outputs", byte, under, IEC["talker_bit_setup_us"], IEC["talker_data_valid_us"])
+        self.cells(
+            "outputs",
+            byte,
+            under,
+            IEC["talker_bit_setup_us"],
+            IEC["talker_data_valid_us"],
+            IEC["talker_data_setup_us"],
+        )
         self.wait(DRIVE_FRAME_US)
         self.set(device=self.device | DATA)
         self.frame = self.t
         self.data(byte, False, eoi, atn)
 
-    def cells(self, field, byte, base, setup_us, valid_us):
-        """Eight bit cells driven on field (outputs: the adapter; device: a drive)."""
+    def cells(
+        self, field, byte, base, setup_us, valid_us, data_us=None
+    ):  # pylint: disable=too-many-arguments
+        """Eight bit cells driven on field (outputs: the adapter; device: a drive).
+
+        With data_us, CLK is asserted with DATA released and DATA is written
+        data_us before the CLK release.
+        """
         for bit in range(8):
-            self.set(**{field: base | CLK | (0 if byte >> bit & 1 else DATA)})
-            self.wait(setup_us)
+            value = base | CLK | (0 if byte >> bit & 1 else DATA)
+            if data_us is not None:
+                self.set(**{field: base | CLK})
+                self.wait(setup_us - data_us)
+            self.set(**{field: value})
+            self.wait(setup_us if data_us is None else data_us)
             self.set(**{field: getattr(self, field) & ~CLK})
             self.wait(valid_us)
             self.set(**{field: base | CLK})

@@ -490,7 +490,8 @@ static void test_bit_hold(void) {
 }
 
 /* The trace of a sent byte comes from the section's schedule: CLK held for
- * the hold on each bit, DATA asserted for each 0 bit. */
+ * the hold on each bit, asserted with DATA released, and DATA asserted for
+ * each 0 bit only the data set-up before the release. */
 static void test_bit_trace(void) {
   static const uint8_t byte = 0x35;
   uint32_t r[512];
@@ -515,7 +516,10 @@ static void test_bit_trace(void) {
     uint32_t t = r[i] & 0xFFFF;
     uint8_t now_out = (uint8_t)((r[i] >> 21) & 0x1F);
     if ((now_out & CLK) && !(outputs & CLK)) {
+      CHECK(!(now_out & DATA));
       asserted = t;
+    } else if ((now_out & CLK) && (now_out & DATA) && !(outputs & DATA)) {
+      CHECK_EQ((t - asserted) & 0xFFFF, XU_IECSEND_FREE_CLOCKS);
     } else if (!(now_out & CLK) && (outputs & CLK)) {
       held[pairs] = (t - asserted) & 0xFFFF;
       data[pairs++] = (now_out & DATA) != 0;
@@ -546,7 +550,27 @@ static void test_eoi_frame(void) {
   }
 }
 
+/* A listener that sees DATA released only late in the first part of the
+ * hold still gets every byte: DATA stays released there, bit 0 included. */
+static void test_late_ready_listener(void) {
+  static const uint8_t bytes[] = {0x00, 0xFE, 0x55, 0xAA};
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  fake.dev.free_sample_us = 50;
+  iec(XU_OPS_IEC_LISTEN, DEV, 2);
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(fake.dev.n_rx, 2);
+  CHECK_EQ(fake.dev.rx[0], XU_IEC_LISTEN + DEV);
+  CHECK_EQ(fake.dev.rx[1], XU_IEC_SECOND + 2);
+  send(XU_OPS_IEC_WRITE, EOI_LAST, 0, 0, bytes, sizeof(bytes));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(fake.dev.n_rx, 2 + sizeof(bytes));
+  CHECK(memcmp(fake.dev.rx + 2, bytes, sizeof(bytes)) == 0);
+  CHECK(fake.dev.rx_eoi[fake.dev.n_rx - 1]);
+}
+
 void test_iec(void) {
+  test_late_ready_listener();
   test_bit_hold();
   test_bit_trace();
   test_eoi_frame();
