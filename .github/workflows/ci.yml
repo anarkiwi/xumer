@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*.*.*"]
 
 permissions:
   contents: read
@@ -45,7 +46,11 @@ jobs:
           outputs: type=local,dest=artifacts/firmware
           cache-from: type=gha
       - name: SHA256SUMS
-        run: cd artifacts/firmware && sha256sum minimal.hex minimal.elf full.hex full.elf | tee SHA256SUMS
+        run: |
+          cp spec/xumer.toml artifacts/firmware/
+          cd artifacts/firmware
+          sha256sum minimal.hex minimal.elf full.hex full.elf xumer.toml cyclecheck.txt > SHA256SUMS
+          sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ env.GIT_COMMIT }}

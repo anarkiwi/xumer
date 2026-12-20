@@ -186,12 +186,12 @@ class Monitor:
         if self.transport == "srq":
             self.adapter.iec.unlisten()
 
-    def _stream(self, entry, max_bytes):
+    def stream(self, entry, max_bytes, *, timeout=TRANSFER_S):
         """J the stream entry, run the capture stream at once, then read the J response."""
         self.send_command(entry, 0, OP_J)
         result, error = None, None
         try:
-            result = self.adapter.srq_stream(max_bytes, timeout=TRANSFER_S)
+            result = self.adapter.srq_stream(max_bytes, timeout=timeout)
         except TransferError as err:
             result, error = err.partial, str(err)
         return StreamRun(result, error, tuple(self.response()))
@@ -214,7 +214,7 @@ class Monitor:
         self.params(stream, ticks=15, revs=revolutions + 1)
         self.set_clock(2)
         if run is None:
-            done = self._stream(stream.entry, (revolutions + 2) * 10527)
+            done = self.stream(stream.entry, (revolutions + 2) * 10527)
         else:
             done = run(stream.entry)
         self.set_clock(1)
@@ -251,7 +251,7 @@ class Monitor:
         self.write(stream.params["tmo"], [20])
         revolutions = sum(rep for _, rep in entries)
         if run is None:
-            done = self._stream(stream.entry, (2 + revolutions) * (6250 + 64))
+            done = self.stream(stream.entry, (2 + revolutions) * (6250 + 64))
         else:
             done = run(stream.entry)
         self.load(mfm)
