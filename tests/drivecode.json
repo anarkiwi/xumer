@@ -1,0 +1,272 @@
+{
+ "format": 1,
+ "programs": [
+  {
+   "file": "monitor_xb.bin",
+   "sha256": "0b0c208974518251f377d4ac1eb064fbf25eb485d912c40e4132fedb38fc9c49",
+   "size": 585,
+   "model": "1541",
+   "transport": "xb",
+   "clock": [
+    1
+   ],
+   "purpose": "monitor",
+   "load": 1280,
+   "entry": 1280,
+   "entries": {
+    "monitor": 1280
+   },
+   "segments": [
+    {
+     "address": 1280,
+     "offset": 0,
+     "size": 585
+    }
+   ],
+   "params": {}
+  },
+  {
+   "file": "monitor_s4.bin",
+   "sha256": "739164ee33fe13bebf07d0bdcc7193dc497c15955fab8c808b7a830b648510c4",
+   "size": 751,
+   "model": "1571",
+   "transport": "srq",
+   "clock": [
+    1,
+    2
+   ],
+   "purpose": "monitor",
+   "load": 1280,
+   "entry": 1280,
+   "entries": {
+    "monitor": 1280
+   },
+   "segments": [
+    {
+     "address": 1280,
+     "offset": 0,
+     "size": 751
+    }
+   ],
+   "params": {}
+  },
+  {
+   "file": "monitor_s4_1581.bin",
+   "sha256": "5f4d400a516f3b942b7420ea202e5beaa5e06c63d5f07eba8c0f28bd6573d45e",
+   "size": 641,
+   "model": "1581",
+   "transport": "srq",
+   "clock": [
+    2
+   ],
+   "purpose": "monitor",
+   "load": 1280,
+   "entry": 1280,
+   "entries": {
+    "monitor": 1280
+   },
+   "segments": [
+    {
+     "address": 1280,
+     "offset": 0,
+     "size": 641
+    }
+   ],
+   "params": {}
+  },
+  {
+   "file": "clock1_1571.bin",
+   "sha256": "af241293f2cc2956a39433e616a039950e5a2c8f63f3e2850baad987f386b3ef",
+   "size": 9,
+   "model": "1571",
+   "transport": "srq",
+   "clock": [
+    1,
+    2
+   ],
+   "purpose": "clock",
+   "target_mhz": 1,
+   "load": 2031,
+   "entry": 2031,
+   "entries": {
+    "clock": 2031
+   },
+   "segments": [
+    {
+     "address": 2031,
+     "offset": 0,
+     "size": 9
+    }
+   ],
+   "params": {}
+  },
+  {
+   "file": "clock2_1571.bin",
+   "sha256": "aa40afe6cb622763e4a3ab08fecfef4dfbc17b57af96e7f0f89e9d71870822f7",
+   "size": 9,
+   "model": "1571",
+   "transport": "srq",
+   "clock": [
+    1,
+    2
+   ],
+   "purpose": "clock",
+   "target_mhz": 2,
+   "load": 2031,
+   "entry": 2031,
+   "entries": {
+    "clock": 2031
+   },
+   "segments": [
+    {
+     "address": 2031,
+     "offset": 0,
+     "size": 9
+    }
+   ],
+   "params": {}
+  },
+  {
+   "file": "seek_1571.bin",
+   "sha256": "487c8248e119057da94af03a2ec2b523fdb8682d7991eccb3091e3807d7e47c3",
+   "size": 512,
+   "model": "1571",
+   "transport": "srq",
+   "clock": [
+    1
+   ],
+   "purpose": "prep",
+   "load": 768,
+   "entry": 768,
+   "entries": {
+    "prep": 768
+   },
+   "segments": [
+    {
+     "address": 768,
+     "offset": 0,
+     "size": 512
+    }
+   ],
+   "params": {
+    "pbset": 96,
+    "side": 97,
+    "steps": 98,
+    "stepms": 99,
+    "settle": 100
+   }
+  },
+  {
+   "file": "stream_1571.bin",
+   "sha256": "7484cfa582ba88ebc50357a07ba66af317d5469b2f5712ada7057610fb15a081",
+   "size": 671,
+   "model": "1571",
+   "transport": "stream",
+   "clock": [
+    2
+   ],
+   "purpose": "stream",
+   "load": 768,
+   "entry": 768,
+   "entries": {
+    "stream": 768
+   },
+   "segments": [
+    {
+     "address": 768,
+     "offset": 0,
+     "size": 512
+    },
+    {
+     "address": 96,
+     "offset": 512,
+     "size": 159
+    }
+   ],
+   "params": {
+    "revs": 96,
+    "ticks": 771
+   }
+  },
+  {
+   "file": "mfm_1581.bin",
+   "sha256": "1484b1970b0f288791495ce47204b0a6b4eccf7623f7a619c6554a418a9feead",
+   "size": 1138,
+   "model": "1581",
+   "transport": "srq",
+   "clock": [
+    2
+   ],
+   "purpose": "prep",
+   "load": 768,
+   "entry": 768,
+   "entries": {
+    "sense": 768,
+    "motor": 771,
+    "side": 774,
+    "restore": 777,
+    "seek": 780,
+    "index": 783,
+    "readaddr": 786,
+    "readsec": 789,
+    "writesec": 792,
+    "writetrk": 795,
+    "settrk": 798
+   },
+   "segments": [
+    {
+     "address": 768,
+     "offset": 0,
+     "size": 512
+    },
+    {
+     "address": 1922,
+     "offset": 512,
+     "size": 626
+    }
+   ],
+   "params": {
+    "arg": 805,
+    "sec": 806,
+    "cnt": 807,
+    "cyl": 808,
+    "flags": 809,
+    "tmo": 810,
+    "buf": 811,
+    "len": 813
+   }
+  },
+  {
+   "file": "mfmstream_1581.bin",
+   "sha256": "91fdfa521bb71ba5e099f21e313c08a571b0dc1a60e9af2ae700a2d2e9ef536e",
+   "size": 1148,
+   "model": "1581",
+   "transport": "stream",
+   "clock": [
+    2
+   ],
+   "purpose": "stream",
+   "load": 768,
+   "entry": 768,
+   "entries": {
+    "stream": 768
+   },
+   "segments": [
+    {
+     "address": 768,
+     "offset": 0,
+     "size": 512
+    },
+    {
+     "address": 1922,
+     "offset": 512,
+     "size": 636
+    }
+   ],
+   "params": {
+    "list": 775,
+    "tmo": 791
+   }
+  }
+ ]
+}

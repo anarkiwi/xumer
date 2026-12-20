@@ -182,3 +182,27 @@ sequence without a new boot. Snapshots stay in memory and are specific to
 one bus. The double-clock test switches the VIA after the ROM enters the
 receiver. It checks the JiffyDOS instruction path at the maximum specified
 hold and at a deliberately extended hold.
+
+### Mixed-drive capture tests
+
+The Docker check uses the v0.4.1 drive-code export as the negative control.
+It builds the four changed programs from nybulah c8c4ae3 with cc65, keeps
+the five unchanged programs, and validates the result with the export's
+`tests/drivecode.json`. When updating the pin, regenerate that file from
+the new `nybulah drivecode` export. No ROM or executable bytes are tracked.
+
+For a local run, set `XUMER_DRIVE_CODE` to the current export directory.
+Set `XUMER_LEGACY_DRIVE_CODE` to the unpacked v0.4.1 `dc` directory to
+also reproduce the peer failure. Both manifests are verified at load time.
+
+```sh
+FIXTURECACHE_OFFLINE=1 pytest -o addopts= -v tests/test_emustream.py
+```
+
+The emulated monitor is placed in RAM directly and started through DOS
+M-E. Host programs sample DATA and CLK at the SRQ offsets. A capture either
+drains continuously or exhausts both banks after the first unit. The tests
+execute the monitor's J response, cleanup and Q handshake, then UNLISTEN
+and a status read from each drive. Disk images are synthetic and write
+protected. This checks the drive programs, protocol and decoders. It does
+not execute the AVR firmware or measure USB scheduling or electrical timing.

@@ -10,6 +10,7 @@
 | image size | the application fits 0x0000-0x6FFF. The minimal image and the two guard test images ([0.6b](#step-06b-guard-test-images-optional)) are built alongside the full one | firmware build |
 | firmware unit tests | the portable C modules (command parsing, framing, status, stream unit packing, trace record packing) compiled for the host and tested there | CI |
 | host tests | API, framing, errors, safety refusals, record and replay, stream and trace parsing, against `FakeAdapter`; flash flow against the fake bootloader | CI |
+| ROM and transport emulation | [Offline tests](../build.md#offline-emulation) run selftest with shared DOS peers, native XB and SRQ monitors, media decoding and stream-stop recovery | CI with stock ROMs, optional local JiffyDOS |
 | replay tests | recorded hardware sessions (from the stages below) replay without mismatch | CI |
 | lint | black, pylint (no unused imports or variables), pysayme in behaviour mode; clang-format (LLVM style) for C | CI |
 | coverage | host package > 85 % line coverage, firmware portable modules > 85 %. Tests assert behaviour, never only that code ran | CI |

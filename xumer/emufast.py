@@ -105,11 +105,16 @@ class EmuFast:
             self.drive.set_host_low(out, at_us=at)
         self.drive.run_until((), until_us=at + self.drive.rise_us + USB_FRAME_US)
 
+    def close(self, *, timeout):
+        """Exchange CLK and DATA after Q."""
+        self.handshake(timeout)
+
     def _transfer(self, n, data, timeout):
         writing = data is not None
         head, body, tail = _program(self.xb, self.mhz, writing)
         end = self.drive.now_us + timeout * 1e6
         out = bytearray()
+        start = self.drive.now_us
         for at in range(0, n, BURST):
             count = min(n - at, BURST)
             prev = None
@@ -118,7 +123,12 @@ class EmuFast:
                     continue
                 chunk = data[index : index + size] if writing else None
                 prev = self.drive.run_host(
-                    program, size, chunk, after=prev, sync=BUDGET["sync_clocks"]
+                    program,
+                    size,
+                    chunk,
+                    after=prev,
+                    at_us=start if prev is None else None,
+                    sync=BUDGET["sync_clocks"],
                 )
                 if prev.why != "done" or prev.h_us > end:
                     self.drive.set_host_low(0)
@@ -126,7 +136,8 @@ class EmuFast:
                 if not writing:
                     out.extend(prev.data)
             gap = USB_FRAME_US if at + count == n else TURN_US
-            self.drive.run_until((), until_us=prev.h_us + self.drive.rise_us + gap)
+            start = prev.h_us + self.drive.rise_us + gap
+            self.drive.run_until((), until_us=start)
         return bytes(out) if self.xb else bytes(out).translate(INVERT)
 
     def read(self, n, *, timeout):
