@@ -9,7 +9,8 @@ import pytest
 from xumer.adapter import Adapter, make_backend
 from xumer.constants import Op
 from xumer.errors import ProtocolError, ReplayMismatch, XumerTimeout
-from xumer.session import Recorder, ReplayBackend
+from xumer.backend import DeviceInfo
+from xumer.session import Recorder, RecordingHandle, ReplayBackend, ReplayHandle
 
 
 def record(backend, path, board):
@@ -127,3 +128,60 @@ def test_make_backend_closes_what_it_made(backend, tmp_path):
     close()
     assert (tmp_path / "r.jsonl").exists()
     assert not backend.closed
+
+
+class QueuedOnly:
+    """A handle whose reads must be queued: a serial read fails, like a stream that overruns."""
+
+    info = DeviceInfo(1, 2, 3, 4)
+
+    def __init__(self, parts, after, error=None):
+        self.parts, self.after, self.error = parts, after, error
+
+    def bulk_in(self, endpoint, length, timeout):
+        raise XumerTimeout(f"a serial read of {length} from 0x{endpoint:02x} overran the stream")
+
+    def bulk_in_queued(self, endpoint, sizes, after_size, *, inflight, timeout, on_data=None):
+        assert (endpoint, inflight > 1, len(sizes), after_size, timeout) == (0x83, True, 3, 16, 1.0)
+        for part in self.parts:
+            on_data(len(part))
+        if self.error is not None:
+            raise self.error
+        return b"".join(self.parts), self.after
+
+
+@pytest.mark.parametrize(
+    "parts, after, lengths",
+    [
+        ([b"a" * 64, b"b" * 64, b"c" * 64], None, [64, 64, 64]),
+        ([b"a" * 64, b"b" * 32], b"s" * 16, [64, 64, 16]),
+    ],
+)
+def test_recorded_queued_reads_stay_queued_and_replay(tmp_path, parts, after, lengths):
+    path = tmp_path / "s.jsonl"
+    recorder = Recorder(path)
+    handle = RecordingHandle(QueuedOnly(parts, after), recorder)
+    seen = []
+    got = handle.bulk_in_queued(0x83, [64] * 3, 16, inflight=4, timeout=1.0, on_data=seen.append)
+    recorder.close()
+    assert got == (b"".join(parts), after)
+    assert seen == [len(part) for part in parts]
+    lines = [json.loads(line) for line in path.read_text().splitlines()[1:]]
+    assert [line["request"]["length"] for line in lines] == lengths
+    replay = ReplayBackend(path)
+    replayed = ReplayHandle(replay, QueuedOnly.info, None, None)
+    assert replayed.bulk_in_queued(0x83, [64] * 3, 16, inflight=4, timeout=1.0)[0] == got[0]
+    if after is not None:
+        assert replayed.bulk_in(0x83, 16, 1.0) == after
+    assert replay.finished()
+
+
+def test_a_failed_queued_read_is_recorded(tmp_path):
+    path = tmp_path / "s.jsonl"
+    recorder = Recorder(path)
+    handle = RecordingHandle(QueuedOnly([b"a" * 64], None, XumerTimeout("late")), recorder)
+    with pytest.raises(XumerTimeout):
+        handle.bulk_in_queued(0x83, [64] * 3, 16, inflight=4, timeout=1.0)
+    recorder.close()
+    (line,) = [json.loads(line) for line in path.read_text().splitlines()[1:]]
+    assert line["error"] == "XumerTimeout" and line["request"]["length"] == 64

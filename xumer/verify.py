@@ -66,7 +66,17 @@ class Stage0Config:
 
 
 class StepFailed(XumerError):
-    """A checklist step did not pass."""
+    """A checklist step did not pass; values go into its step record in full."""
+
+    def __init__(self, message, values=None):
+        super().__init__(message)
+        self.values = values or {}
+
+
+def selftest_failed(values):
+    """StepFailed naming the failed selftest checks, with every check's result as its values."""
+    failed = [name for name, check in values.items() if check["result"] == "fail"]
+    return StepFailed(f"selftest failed: {', '.join(failed)}", {"selftest": values})
 
 
 class Sysfs:
@@ -213,7 +223,8 @@ class Stage:
             try:
                 values = func()
             except XumerError as err:
-                self.record(name, "fail", {"error": str(err), "type": type(err).__name__})
+                failed = {"error": str(err), "type": type(err).__name__}
+                self.record(name, "fail", {**getattr(err, "values", {}), **failed})
                 self.recover(f"after {name}")
                 return False
             if isinstance(values, Skipped):
@@ -599,7 +610,7 @@ class Stage1(Stage):
             check.name: {"result": check.result, **check.values} for check in self.selftest.checks
         }
         if not ok:
-            raise StepFailed(f"selftest failed: {json.dumps(values, default=str)[:400]}")
+            raise selftest_failed(values)
         return values
 
     def powered(self):

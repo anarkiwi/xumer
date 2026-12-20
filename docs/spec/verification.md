@@ -19,7 +19,10 @@
 `xumer verify --stage N` runs each stage on the hardware host with no
 manual step. Each run writes a JSON lines record (step, result, measured
 values, firmware build id) to a gitignored `artifacts/` directory and a
-recorded USB session for replay tests. A stage requires a passing record of
+recorded USB session for replay tests. A failed step's values hold its
+error and type, plus any results it measured before it failed, in full:
+a failed selftest keeps every check's result, and its error names the
+failed checks. A stage requires a passing record of
 the stage before it for the same build id. A stage recovers hung drives on
 its own: before its first bus step, and after any step that fails, it reads
 the lines, and if CLK, DATA or ATN is held while the adapter's outputs are

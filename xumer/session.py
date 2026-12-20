@@ -2,6 +2,7 @@
 
 import datetime
 import faulthandler
+import itertools
 import json
 import os
 import time
@@ -155,6 +156,38 @@ class RecordingHandle(Handle):
     def bulk_out(self, endpoint, data, timeout):
         request = {"endpoint": endpoint, "length": len(data)}
         return self._run("bulk_out", request, data, self._inner.bulk_out, endpoint, data, timeout)
+
+    def bulk_in_queued(self, endpoint, sizes, after_size, *, inflight, timeout, on_data=None):
+        """The wrapped handle's queued reads, recorded as the serial reads a replay makes.
+
+        A failed read is recorded once, as the first read whose data had not come.
+        """
+        lengths = []
+
+        def arrived(n):
+            lengths.append(n)
+            if on_data is not None:
+                on_data(n)
+
+        plan = [*sizes, after_size]
+        try:
+            data, after = self._inner.bulk_in_queued(
+                endpoint, sizes, after_size, inflight=inflight, timeout=timeout, on_data=arrived
+            )
+        except errors.XumerError as err:
+            request = {"endpoint": endpoint, "length": plan[len(lengths)]}
+            self._rec.add("bulk_in", self.info.ident, request, b"", err)
+            raise
+        ends = list(itertools.accumulate(lengths))
+        reads = [data[end - n : end] for end, n in zip(ends, lengths)]
+        if after is not None:
+            reads.append(after)
+            plan[len(lengths)] = after_size
+        for size, part in zip(plan, reads):
+            self._rec.add(
+                "bulk_in", self.info.ident, {"endpoint": endpoint, "length": size}, b"", part
+            )
+        return data, after
 
     def clear_halt(self, endpoint, timeout):
         fields = _control_fields(*CLEAR_HALT, endpoint, 0)
