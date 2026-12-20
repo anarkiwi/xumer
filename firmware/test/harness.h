@@ -19,6 +19,9 @@ void command(uint8_t op, uint8_t flags, const uint8_t *params, uint8_t plen,
 void setup(uint32_t caps);
 /* Poll until a command completes; returns the polls taken, 0 if none did. */
 unsigned run(unsigned limit);
+/* As run, with the tick time following the fake's fine time, which the
+ * command's waits advance. */
+unsigned run_timed(unsigned limit);
 const uint8_t *status(void);
 uint32_t detail(void);
 uint32_t count(void);

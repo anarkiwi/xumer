@@ -113,6 +113,9 @@ typedef struct {
   uint8_t edge_lines;
   uint8_t fine_on;
   uint32_t fine;
+  uint64_t clock;
+  uint64_t change_at;
+  uint8_t change_lines;
   unsigned waits;
   unsigned sends;
   unsigned recvs;

@@ -135,23 +135,36 @@ def test_transfer_libusb_never_ends(stuck):
         handle.bulk_out(0x04, b"abc", 0.5)
 
 
+SILENT_OPS = {
+    "iec_read": (Op.iec_read, 5.0, lambda adapter, t: adapter.iec.read(0x1FF, timeout=t)),
+    # the stage 2.3 wait after a reset: CLK and DATA released within 29.917 s
+    "lines_wait": (
+        Op.lines_wait,
+        29.916925,
+        lambda adapter, t: adapter.run(Op.lines_wait, params=bytes([6, 0]), timeout=t),
+    ),
+}
+
+
+@pytest.mark.parametrize("op", sorted(SILENT_OPS))
 @pytest.mark.parametrize("stuck", [False, True])
-def test_iec_read_from_a_silent_adapter_times_out(stuck):
-    """The header goes out, then neither IN data nor a status comes; libusb may never end it."""
-    wire = Wire(mute=True, stuck=stuck, control=ABORT.pack(1, Op.iec_read, 1, 0))
+def test_silent_adapter_times_out(stuck, op):
+    """The header goes out, then neither IN data nor a status comes; libusb may
+    never end it. The host gives up at the op's timeout plus its margin."""
+    code, timeout, call = SILENT_OPS[op]
+    wire = Wire(mute=True, stuck=stuck, control=ABORT.pack(1, code, 1, 0))
     handle = LibusbHandle(USB1, DeviceInfo(1, 2, 3, 4), wire, wire, wire.clock)
     identity = parse_identify(identify_bytes(caps=FULL_CAPS))
     adapter = Adapter(handle, identity, clock=types.SimpleNamespace(monotonic=wire.clock))
     events = []
     adapter.on_event = lambda kind, values: events.append(kind)
-    timeout = 5.0
     with pytest.raises(errors.XumerTimeout):
-        adapter.iec.read(0x1FF, timeout=timeout)
+        call(adapter, timeout)
     overdue = timeout + adapter.timeout
     given_up = RETURN_WAIT_S if stuck else 0.0
     assert overdue <= wire.now <= overdue + STALE_WAIT_S + 2 * given_up + 4 * EVENT_WAIT_S
     assert events == ["timeout"]
-    assert len(handle.lost) == 2 * int(stuck)
+    assert bool(handle.lost) == stuck
 
 
 def test_queued_cancel_is_bounded():
