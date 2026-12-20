@@ -171,6 +171,46 @@ static void test_lines_wait(void) {
   CHECK(detail() >= 25 * XU_US_PER_TICK);
 }
 
+/* A lines_wait for CLK and DATA released, with both held by the drives and
+ * released at release_ms (0: never): (status, detail). */
+static uint8_t released_wait(uint32_t timeout_ms, uint32_t release_ms,
+                             uint32_t *waited) {
+  static const uint8_t released[2] = {CLK | DATA, 0};
+  setup(FULL);
+  fake.lines = CLK | DATA;
+  fake.change_at = fake.clock + (uint64_t)release_ms * 1000 * XU_CLOCKS_PER_US;
+  if (!release_ms) {
+    fake.change_at = 0;
+  }
+  fake.change_lines = 0;
+  command(XU_OPS_LINES_WAIT, 0, released, 2, 0, 0, timeout_ms);
+  uint32_t end = (timeout_ms + 10) * (1000 / XU_US_PER_TICK);
+  CHECK(run_timed(end));
+  *waited = detail();
+  return status()[3];
+}
+
+/* The stage 2.3 wait after a bus reset: 29917 ms for CLK and DATA, which the
+ * drives release about a second on; and every timeout, released or not,
+ * ends at the change or at the timeout. */
+static void test_long_lines_wait(void) {
+  static const uint32_t timeouts[] = {
+      1,     2,      1000,   4097,   29917,
+      65536, 268435, 268436, 600000, XU_USB_TIMEOUT_MAX_MS};
+  uint32_t waited = 0;
+  CHECK_EQ(released_wait(29917, 1030, &waited), XU_STATUS_OK);
+  CHECK(waited >= 1030000 && waited < 1031000);
+  for (unsigned i = 0; i < sizeof(timeouts) / sizeof(timeouts[0]); i++) {
+    uint32_t ms = timeouts[i];
+    CHECK_EQ(released_wait(ms, 0, &waited), XU_STATUS_TIMEOUT);
+    CHECK(waited >= ms * 1000 && waited < ms * 1000 + 2000);
+    if (ms > 2) {
+      CHECK_EQ(released_wait(ms, ms / 2, &waited), XU_STATUS_OK);
+      CHECK(waited >= ms / 2 * 1000 && waited < ms / 2 * 1000 + 1000);
+    }
+  }
+}
+
 static void test_release_time(void) {
   uint8_t p[3] = {XU_LINES_SRQ, 100, 0};
   setup(FULL);
@@ -378,6 +418,7 @@ void test_engine(void) {
   test_echo();
   test_held_lines();
   test_lines_wait();
+  test_long_lines_wait();
   test_release_time();
   test_bus_reset();
   test_sniff();

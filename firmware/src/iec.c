@@ -314,6 +314,23 @@ static void run_lines_set(xu_engine_t *e, uint32_t now) {
   done(e, now, XU_STATUS_OK);
 }
 
+/* Fine clocks span FINE_SPAN_TICKS ticks before they wrap. */
+#define FINE_SPAN_SHIFT (32 - 6)
+_Static_assert(XU_TIMER_DIVIDER == 1UL << (32 - FINE_SPAN_SHIFT),
+               "a tick is 64 fine clocks");
+#define FINE_SPAN_US_SHIFT (FINE_SPAN_SHIFT + 2)
+_Static_assert(XU_US_PER_TICK == 4, "a tick is 4 us");
+
+/* Microseconds from the wait's start to its last sample, past the fine
+ * clock's wrap: the wraps follow from the ticks since the command began. */
+static uint32_t waited_us(const xu_engine_t *e, uint32_t now) {
+  uint32_t clocks = e->iec.t_seen - e->iec.t_mark;
+  uint32_t ticks = now - e->start;
+  uint32_t near = ticks - clocks / XU_TIMER_DIVIDER;
+  uint32_t wraps = (near + (1UL << (FINE_SPAN_SHIFT - 1))) >> FINE_SPAN_SHIFT;
+  return (wraps << FINE_SPAN_US_SHIFT) + clocks / XU_CLOCKS_PER_US;
+}
+
 static void run_lines_wait(xu_engine_t *e, uint32_t now) {
   uint8_t mask = e->cmd.params[0];
   uint8_t value = e->cmd.params[1];
@@ -332,7 +349,7 @@ static void run_lines_wait(xu_engine_t *e, uint32_t now) {
   } else {
     wait(e, 0, 0, NONE, SLICE);
   }
-  e->detail = (e->iec.t_seen - e->iec.t_mark) / XU_CLOCKS_PER_US;
+  e->detail = waited_us(e, now);
   if (met) {
     done(e, now, XU_STATUS_OK);
   }

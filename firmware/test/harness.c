@@ -4,6 +4,7 @@
 
 #include "bus.h"
 #include "fake_hw.h"
+#include "guards.h"
 
 xu_engine_t engine;
 uint32_t now;
@@ -29,6 +30,19 @@ void setup(uint32_t caps) {
 unsigned run(unsigned limit) {
   for (unsigned i = 1; i <= limit; i++) {
     now++;
+    if (xu_engine_poll(&engine, now)) {
+      return i;
+    }
+  }
+  return 0;
+}
+
+unsigned run_timed(unsigned limit) {
+  uint32_t base = now;
+  uint64_t begin = fake.clock;
+  for (unsigned i = 1; i <= limit; i++) {
+    uint64_t fine = fake.clock - begin;
+    now = base + xu_fine_ticks((uint32_t)(fine >> 16), (uint16_t)fine);
     if (xu_engine_poll(&engine, now)) {
       return i;
     }

@@ -21,6 +21,8 @@
 #define TIMER1_WRAP_CLOCKS 65536UL
 
 _Static_assert(XU_TIMER_DIVIDER == 64, "timer 1 runs at clk/64 (CS11, CS10)");
+_Static_assert(XU_FINE_CLOCKS_PER_TICK == XU_TIMER_DIVIDER,
+               "a tick is the coarse clock's divider in fine clocks");
 
 #define FINE_HALF 0x8000U
 
@@ -98,7 +100,8 @@ uint32_t xu_hw_fine_now(void) {
 
 uint32_t xu_hw_now(void) {
   if (fine.on) {
-    return fine.base + xu_hw_fine_now() / XU_TIMER_DIVIDER;
+    uint16_t t = (uint16_t)xu_hw_fine_now();
+    return fine.base + xu_fine_ticks(fine.wraps, t);
   }
   return xu_clock_advance(&clock, TCNT1);
 }
@@ -120,7 +123,8 @@ void xu_hw_fine_end(void) {
   if (!fine.on) {
     return;
   }
-  uint32_t elapsed = xu_hw_fine_now() / XU_TIMER_DIVIDER;
+  uint16_t t = (uint16_t)xu_hw_fine_now();
+  uint32_t elapsed = xu_fine_ticks(fine.wraps, t);
   TCCR1B = 0;
   TIFR1 = 1 << TOV1;
   TCNT1 = 0;

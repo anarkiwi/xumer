@@ -1241,3 +1241,38 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        cd9a90b6c1a4decf3e07507b26c5c79ea07c055ed2def854867f079fdcd6fed8.
        The commit adding this note changes only the build id.
+
+139. **The 2.3 stall, and line-op waits past the fine clock's span.**
+     - **What the record shows.** The session's last record is the
+       lines_wait's bulk_out (t = 203.340 s, tag 0x0f14, mask CLK|DATA,
+       29917 ms). The stacks file shows the host in bulk_in with a
+       deadline (until) 2266879.614 and 30.215 s left of its 30.417 s:
+       it was taken 0.2 s after the status read was submitted, not 180 s
+       on. The host was waiting within its bound when it was stopped. The
+       newline before the stall came at the end of 2.2, whose 189 s ROM
+       progress line is rewritten in place, so a watchdog on new lines
+       would see more than 180 s with nothing new.
+     - **Host.** The same wait from a silent adapter on the test clock
+       raises the timeout at 29.917 s plus the command margin, whether
+       libusb ends the transfer or not; it passes before and after this
+       change.
+     - **Firmware, the 2.3 wait.** In fake_hw the 29917 ms wait for CLK
+       and DATA released, released 1.03 s on, ends ok with 1030000 µs;
+       it passes before and after this change.
+     - **Firmware, long timeouts.** During a command the tick time came
+       from the 32-bit fine time over 64, which wraps after 2^32 clocks
+       (268.4 s): from there the ticks step back by 2^26, so a
+       lines_wait (or any line op) with a timeout above 268435 ms never
+       timed out. Reproduced in fake_hw with timeout 268436 ms (no poll
+       ended); fixed by xu_fine_ticks, which counts the 16-bit wraps, for
+       the command clock and at fine time's end. lines_wait's detail
+       places the fine time's wraps from the ticks since the command
+       began. The sweep, 1 ms to `timeout_max_ms`, ends every wait at the
+       timeout with detail equal to it, and every wait released at half
+       its timeout at the release.
+     - **Build.** Commit b6a43a83534712ecfc617ef45a24dd0d9ad87b70 (the
+       build id), not dirty: full.hex sha256
+       25d154daa1680b2edeb0f090878565d61f21a7facb75584ba50732d6c4a7c015,
+       minimal.hex sha256
+       acf948c3cbfae0c78aeaf343e62c97f6f95af8cc397019d24e4096230d298f36.
+       The commit adding this note changes only the build id.

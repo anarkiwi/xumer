@@ -56,6 +56,11 @@ void xu_clock_jump(xu_clock_t *clock, uint32_t ticks, uint16_t counter) {
   clock->last = counter;
 }
 
+uint32_t xu_fine_ticks(uint32_t wraps, uint16_t counter) {
+  return wraps * (0x10000UL / XU_FINE_CLOCKS_PER_TICK) +
+         counter / XU_FINE_CLOCKS_PER_TICK;
+}
+
 uint32_t xu_ms_to_ticks(uint32_t ms, uint32_t ticks_per_s) {
   return (ms / MS_PER_S) * ticks_per_s +
          ((ms % MS_PER_S) * ticks_per_s + MS_PER_S - 1) / MS_PER_S;

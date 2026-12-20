@@ -289,6 +289,10 @@ static void dev_fast(fake_dev_t *d) {
 
 static void dev_step(void) {
   fake_dev_t *d = &fake.dev;
+  if (fake.change_at && fake.clock >= fake.change_at) {
+    fake.lines = fake.change_lines;
+    fake.change_at = 0;
+  }
   if (d->fast) {
     dev_fast(d);
     return;
@@ -318,6 +322,18 @@ void xu_hw_fine_end(void) { fake.fine_on = 0; }
 
 uint32_t xu_hw_fine_now(void) { return fake.fine; }
 
+/* Fine time on by clocks; fake.clock counts every clock. */
+static void advance(uint32_t clocks) {
+  fake.fine += clocks;
+  fake.clock += clocks;
+}
+
+/* A wait that nothing on the bus can end before its limit. */
+static uint8_t quiet(uint32_t left) {
+  return !fake.dev.present && !fake.dev.fast &&
+         (!fake.change_at || fake.change_at > fake.clock + left);
+}
+
 void xu_hw_wait(xu_wait_t *w) {
   uint32_t start = fake.fine;
   uint8_t prev = 0xFF;
@@ -343,10 +359,11 @@ void xu_hw_wait(xu_wait_t *w) {
       }
       return;
     }
-    if (fake.fine - start >= w->limit) {
+    uint32_t spent = fake.fine - start;
+    if (spent >= w->limit) {
       return;
     }
-    fake.fine += STEP_CLOCKS;
+    advance(quiet(w->limit - spent) ? w->limit - spent : STEP_CLOCKS);
   }
 }
 
@@ -355,7 +372,7 @@ static void fake_run(uint32_t clocks) {
   uint32_t end = fake.fine + clocks;
   while (fake.fine < end) {
     dev_step();
-    fake.fine = end - fake.fine > STEP_CLOCKS ? fake.fine + STEP_CLOCKS : end;
+    advance(end - fake.fine > STEP_CLOCKS ? STEP_CLOCKS : end - fake.fine);
   }
 }
 
@@ -424,7 +441,7 @@ void xu_hw_recv_byte(xu_recv_t *r) {
     } else if (fake.fine - prev >= limit) {
       return;
     }
-    fake.fine += STEP_CLOCKS;
+    advance(STEP_CLOCKS);
   }
 }
 

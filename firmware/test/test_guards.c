@@ -63,6 +63,18 @@ static void test_clock(void) {
   CHECK_EQ(xu_ms_to_ticks(0, 15625), 0);
 }
 
+/* Fine time in ticks past the 32-bit span of fine clocks: a wait of an hour
+ * keeps counting forward. */
+static void test_fine_ticks(void) {
+  CHECK_EQ(xu_fine_ticks(0, 63), 0);
+  CHECK_EQ(xu_fine_ticks(0, 64), 1);
+  CHECK_EQ(xu_fine_ticks(1, 0), 1024);
+  uint64_t clocks = 3600ULL * 16000000ULL;
+  uint32_t wraps = (uint32_t)(clocks >> 16);
+  CHECK_EQ(xu_fine_ticks(wraps, (uint16_t)clocks), (uint32_t)(clocks / 64));
+  CHECK(xu_fine_ticks(65536, 0) > xu_fine_ticks(65535, 0xFFFF));
+}
+
 static void test_enum_guard(void) {
   xu_enum_guard_t g;
   xu_enum_guard_init(&g, 100, 312500);
@@ -75,6 +87,7 @@ static void test_enum_guard(void) {
 }
 
 void test_guards(void) {
+  test_fine_ticks();
   test_bootloop();
   test_clock();
   test_enum_guard();

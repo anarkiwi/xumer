@@ -53,6 +53,11 @@ void xu_clock_jump(xu_clock_t *clock, uint32_t ticks, uint16_t counter);
 /* Ticks in ms, rounded up. */
 uint32_t xu_ms_to_ticks(uint32_t ms, uint32_t ticks_per_s);
 
+/* Ticks of fine time: wraps of the 16-bit fine counter, then its count, at
+ * XU_FINE_CLOCKS_PER_TICK counter clocks a tick. */
+#define XU_FINE_CLOCKS_PER_TICK 64U
+uint32_t xu_fine_ticks(uint32_t wraps, uint16_t counter);
+
 void xu_enum_guard_init(xu_enum_guard_t *guard, uint32_t now, uint32_t limit);
 
 /* Returns 1 when the guard fires: limit ticks passed since start and the
