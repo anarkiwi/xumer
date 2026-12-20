@@ -183,6 +183,24 @@ one bus. The double-clock test switches the VIA after the ROM enters the
 receiver. It checks the JiffyDOS instruction path at the maximum specified
 hold and at a deliberately extended hold.
 
+### Reset timing
+
+`EmuBus`, `EmuBoard` and the portable board share the
+[board reset model](spec/drive-interface.md#offline-reset-model).
+Use `bus.put(R)`, `bus.idle(hold_us)` and `bus.put(0)` to exercise a pulse.
+`bus.reset()` includes the subsequent boot interval. The default 1541
+profile assumes a 1541-II. Override individual units when building the bus.
+
+```python
+from xumer.emubus import EmuBus
+from xumer.emureset import ResetCircuit
+
+bus = EmuBus.build(roms, reset_circuits={8: ResetCircuit(4700, 47, rising=1.7)})
+```
+
+Use `FIXTURECACHE_OFFLINE=1 pytest -o addopts= -v tests/test_emureset.py`
+for pulse, timing, timeout and checkpoint tests.
+
 ### Portable firmware and USB recovery
 
 Run `FIXTURECACHE_OFFLINE=1 pytest -o addopts= -v tests/test_portable.py`
