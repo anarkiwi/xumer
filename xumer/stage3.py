@@ -9,7 +9,7 @@ from xumer import capture, stream
 from xumer.constants import EP_IN, Lines, Op
 from xumer.dos import sectors_per_track
 from xumer.drivecode import DriveCode
-from xumer.errors import NotSupported, ProtocolError, XumerError, XumerTimeout
+from xumer.errors import DriveError, NotSupported, ProtocolError, XumerError, XumerTimeout
 from xumer.monitor import OP_J, Monitor, StreamRun
 from xumer.spec import SPEC
 from xumer.stage2 import Stage2, Stage2Config
@@ -217,19 +217,28 @@ class Stage3(Stage2):
         def body(info):
             dos = self.adapter.dos
             dos.read_sector(info.device, STREAM_TRACK, 0)
-            runs = {}
+            runs, state = {}, {}
 
             def run(monitor):
+                state["before"] = monitor.snapshot()
                 for revolutions in self.config.revolutions:
                     runs[revolutions] = monitor.stream_1571(revolutions, STREAM_TRACK)
+                    state[f"after {revolutions}"] = monitor.snapshot()
                 return {}
 
             self._session(info, run)
-            values = {}
-            for revolutions, done in runs.items():
-                what = f"device {info.device}: {revolutions} revolution(s)"
-                self._stream_checks(done, what)
-                values[str(revolutions)] = self._check_track(info.device, done.result, revolutions)
+            values = {"state": state}
+            try:
+                for revolutions, done in runs.items():
+                    what = f"device {info.device}: {revolutions} revolution(s)"
+                    self._stream_checks(done, what)
+                    track = self._check_track(info.device, done.result, revolutions)
+                    values[str(revolutions)] = track
+            except StepFailed as err:
+                raise StepFailed(str(err), {str(info.device): values}) from err
+            except DriveError as err:
+                what = f"device {info.device}: {err}"
+                raise StepFailed(what, {str(info.device): values}) from err
             return values
 
         return self._per_drive({"1571"}, body, "1571")

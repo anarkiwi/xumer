@@ -258,8 +258,8 @@ running, the head must be on the track and the disk in. Steps:
    also reads DOS's current track from 0x22.
 2. **1 MHz.** If DOS left the drive at 2 MHz, switch to 1 MHz with the
    clock switch. prep's step and settle delays count 1000 cycles per ms.
-3. **Save** with R: 0x60-0xFF (160 bytes), VIA2 PCR at 0x1C0C, VIA1 port A
-   at 0x1801.
+3. **Save** with R: 0x60-0xFF (160 bytes), VIA2 port B at 0x1C00, VIA2
+   PCR at 0x1C0C, VIA1 port A at 0x1801.
 4. **Set up the timers and PCR** with R and W:
    - VIA1 ACR (0x180B): clear bit 5, so timer 2 counts down one-shot and
      keeps counting.
@@ -307,11 +307,13 @@ running, the head must be on the track and the disk in. Steps:
     - X = the WD1770 status at the start;
     - Y = the index level at the end (bit 1).
 11. **Close.** Switch to 1 MHz. Load seek_1571.bin again and J prep with
-    pbset = zone shifted left 5 (motor and LED off, the track's density
-    kept), side = 0 and steps = 0. DOS sets VIA2's density bits only when
-    it steps to a new track, so with the head still on the track a
-    density of 0 makes its next read of that track fail (21 READ ERROR on
-    track 18). W back the
+    pbset = the saved port B AND 0x6C (the motor, LED and density bits
+    as DOS left them), side = 0 and steps = 0. DOS keeps the motor's state
+    in RAM (0x3E, the drive whose motor runs, 0xFF for none) and its job
+    loop starts the motor only when 0x3E names another drive, so a motor
+    stopped behind DOS's back stays stopped and the next read finds no
+    sync (21 READ ERROR). DOS sets the density bits itself before every
+    job. W back the
     saved 0x60-0xFF, PCR and port A. Port A was saved at 1 MHz, so the W
     does not change the clock, and the monitor's exit restores DOS's clock
     bit. nybulah saves port A before step 2 and clears bit 5 with a W

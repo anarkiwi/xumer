@@ -190,18 +190,29 @@ def test_read_sector_and_errors(clock, board):
 
 
 @pytest.mark.parametrize("dev", [8, 10])
-def test_dos_sets_density_only_when_it_seeks(clock, board, dev):
+def test_dos_sets_density_before_every_job(clock, board, dev):
     drive = board.iec.devices[dev]
     with opened(clock, board) as adapter:
-        assert adapter.dos.read_sector(dev, 18, 0)[:2] == bytes([18, 1])
         drive.memory[0x1C00] &= 0x93
+        assert adapter.dos.read_sector(dev, 18, 0)[:2] == bytes([18, 1])
+        assert drive.memory[0x1C00] & 0x60 == 2 << 5
+        adapter.dos.read_sector(dev, 1, 0)
+        assert drive.memory[0x1C00] & 0x60 == 3 << 5
+
+
+@pytest.mark.parametrize("dev", [8, 10])
+def test_dos_starts_the_motor_only_when_it_believes_it_stopped(clock, board, dev):
+    drive = board.iec.devices[dev]
+    with opened(clock, board) as adapter:
+        assert drive.memory[0x1C00] & 0x04 == 0
+        adapter.dos.read_sector(dev, 18, 0)
+        assert (drive.memory[0x1C00] & 0x04, drive.memory[0x3E]) == (0x04, 0)
+        drive.memory[0x1C00] &= 0xFB
         with pytest.raises(DriveError) as err:
             adapter.dos.read_sector(dev, 18, 0)
         assert (err.value.code, err.value.track) == (21, 18)
-        adapter.dos.read_sector(dev, 1, 0)
-        assert drive.memory[0x1C00] & 0x60 == 3 << 5
-        adapter.dos.read_sector(dev, 18, 0)
-        assert drive.memory[0x1C00] & 0x60 == 2 << 5
+        drive.memory[0x3E] = 0xFF
+        assert adapter.dos.read_sector(dev, 18, 0)[:2] == bytes([18, 1])
 
 
 def test_read_d64(clock, board):

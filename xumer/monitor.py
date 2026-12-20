@@ -17,6 +17,8 @@ MONITOR_ADDRESS = 0x0500
 PORT_A_1571 = 0x1801
 CLOCK_SENSE_1571 = 0x180F
 CLOCK_BIT = 0x20
+PORT_B_1571 = 0x1C00
+PBSET_BITS = 0x6C
 READY_S = 2.0
 TRANSFER_S = 2.0
 BLOCK_MAX = 0x2000
@@ -27,6 +29,12 @@ COMMAND = struct.Struct("<HHB")
 OP_R, OP_W, OP_J, OP_Q = b"R"[0], b"W"[0], b"J"[0], b"Q"[0]
 DOS_MHZ = {"1541": 1, "1581": 2}
 TRANSPORT = {"1541": "xb", "1571": "srq", "1581": "srq"}
+# (address, length) runs read for a 1571 state snapshot: VIA1, VIA2 and the CIA
+# without the registers whose read clears an interrupt flag (VIA ORA, T1C-L,
+# T2C-L; CIA ICR), DOS's zero page below the stream's save, and the mode flag.
+SNAPSHOT_1571 = tuple(
+    (base + at, n) for base in (0x1800, 0x1C00) for at, n in ((0, 1), (2, 2), (5, 3), (9, 7))
+) + ((0x4000, 13), (0x400E, 2), (0x0000, 0x60), (0x02AC, 1))
 
 
 class MonitorError(XumerError):
@@ -200,11 +208,16 @@ class Monitor:
             result, error = err.partial, str(err)
         return StreamRun(result, error, tuple(self.response()))
 
+    def snapshot(self):
+        """The 1571 state that a stream's open and close touch, hex per address read."""
+        return {f"{addr:04x}": self.read(addr, n).hex() for addr, n in SNAPSHOT_1571}
+
     def stream_1571(self, revolutions, track, *, run=None):
         """The 1571 stream of revolutions whole turns (drivecode.md#1571-stream); a StreamRun."""
         port_a = self.read(PORT_A_1571, 1)[0]
         self.set_clock(1)
         zero_page = self.read(0x60, 0xA0)
+        port_b = self.read(PORT_B_1571, 1)[0]
         pcr = self.read(0x1C0C, 1)[0]
         acr = self.read(0x180B, 1)[0]
         self.write(0x180B, [acr & ~0x20 & 0xFF])
@@ -222,7 +235,7 @@ class Monitor:
         else:
             done = run(stream.entry)
         self.set_clock(1)
-        self._prep(prep, zone_1571(track) << 5)
+        self._prep(prep, port_b & PBSET_BITS)
         self.write(0x60, zero_page)
         self.write(0x1C0C, [pcr])
         self.write(PORT_A_1571, [port_a & ~CLOCK_BIT & 0xFF])

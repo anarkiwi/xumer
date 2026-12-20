@@ -1438,25 +1438,49 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        6559ade8305420c31193cdcc4481ee6318e3a10f7afc9ebbbc92e7d4115ee086.
        The commit adding this note changes only the build id.
-147. **Stage 3 on host 17da3a8: DOS read track 18 at zone 0's density
+147. **Stage 3 on host 17da3a8: DOS could not read track 18
      after the streams.** Both streams decoded all 19 sectors, so the disk
      read well in the same session. The close then ran as the spec said:
      1 MHz, prep with pbset 0 (motor, LED and density bits all 0), the
      saved zero page, PCR and port A written back, DOS's 2 MHz clock
      restored by the monitor's exit, Q, fast_close and UNLISTEN, each with
      a good status, and no bus reset. The first DOS read after it, U1 of
-     18/0, answered 21, READ ERROR,18,00 after 1.5 s. DOS sets VIA2's
-     density bits only when it steps to a new track, and the head was
-     still on track 18, so DOS read a zone 2 track at zone 0's bit rate.
-     The drive programs did what their parameters asked; the close's
-     parameter was the spec's, and nybulah's close may share it. The
-     close now passes pbset = zone shifted left 5: motor and LED off,
-     density kept ([drivecode](drivecode.md#1571-stream)). FakeDrive keeps
-     the density bits as DOS does, so the fake stage 3 failed the same way
-     before the change.
+     18/0, answered 21, READ ERROR,18,00 after 1.5 s. This note first
+     blamed the density bits, which was wrong: DOS sets them itself before
+     every job, head moved or not, so keeping them is harmless but was not
+     the cause, and 3.3 failed the same way on host 22347e8. The cause is
+     the motor (note 148).
      - **Build.** Commit 56387930062e5f622f04700d23f01d7b85458d53 (the
        build id), not dirty: full.hex sha256
        c8dcc98b3d14e56cfbb70e20653c1379c490702f9515dc98207920613a5b4fd2,
        minimal.hex sha256
        63b6ce2689a97486966b5bb157fdbd6b892e7d9ab323d27392d8c890e882f5db.
+       The commit adding this note changes only the build id.
+148. **Stage 3: the 1571 stream's close stopped the motor behind DOS.**
+     DOS keeps the spindle motor's state in RAM: 0x3E holds the drive
+     whose motor runs (0xFF for none), and 0x20 its running and
+     motor-off-countdown bits. Its job loop (native mode 0x92EE-0x92F5,
+     1541 mode 0xF2D8-0xF2DF in the JiffyDOS 1571 ROM, the same in stock
+     DOS) starts the motor only when 0x3E names another drive; only its
+     own motor-off path clears VIA2 port B bit 2 together with setting
+     0x3E to 0xFF. Step 3.3 reads 18/0 just before the monitor starts, so
+     0x3E is 0 there. The close's prep cleared bit 2 and left 0x3E and
+     0x20, which lie below the saved 0x60-0xFF, so DOS's next read ran
+     with the motor stopped, found no sync, and answered 21. The registers
+     the close writes back match what DOS had: PCR 0xEC (CA2 low, byte
+     ready off) is DOS's idle value, and both job loops set CA2 high
+     before a job; ACR was 0x40 at open and is written 0x40; port A goes
+     back with only the clock bit cleared, which the monitor's exit
+     restores. The close now saves VIA2 port B at open and passes its
+     motor, LED and density bits as pbset
+     ([drivecode](drivecode.md#1571-stream)). FakeDrive models DOS's motor
+     state from the ROM, and with the old close the fake stage 3 fails
+     3.3 with 21. 3.3 also records VIA1, VIA2, the CIA, zero page
+     0x00-0x5F and 0x02AC before the streams and after each close, also
+     when it fails, so the next hardware run gives the diff either way.
+     - **Build.** Commit a3a92b0684852073b528dd20ab0c81fa9fdae4f7 (the
+       build id), not dirty: full.hex sha256
+       44034f344ce3c33c98260d117420dae0bb3a9f6e9cd2e381e7cc63a4b255aafb,
+       minimal.hex sha256
+       e24aed00d24f5dbed7a2150bdf34a328b458d79bc894f906033b496679ff3a9c.
        The commit adding this note changes only the build id.
