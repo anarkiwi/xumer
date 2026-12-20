@@ -8,38 +8,10 @@ has a decoder for stage 3 and an encoder for FakeAdapter's drive models.
 import dataclasses
 
 import numpy as np
+from vagrant_moses.images import gcr, sector
 
 from xumer.errors import ProtocolError
 
-GCR_CODES = np.array(
-    [
-        0x0A,
-        0x0B,
-        0x12,
-        0x13,
-        0x0E,
-        0x0F,
-        0x16,
-        0x17,
-        0x09,
-        0x19,
-        0x1A,
-        0x1B,
-        0x0D,
-        0x1D,
-        0x1E,
-        0x15,
-    ],
-    dtype=np.uint8,
-)
-GCR_NYBBLE = np.full(32, -1, dtype=np.int16)
-GCR_NYBBLE[GCR_CODES] = np.arange(16)
-HEADER_ID = 0x08
-DATA_ID = 0x07
-HEADER_BYTES = 8
-DATA_BYTES = 260
-SECTOR_BYTES = 256
-GAP = 0x55
 META_START = 0x04
 META_INDEX_1571 = 0x08
 SYNC_START, SYNC_CONTINUE, SYNC_END = 1, 2, 3
@@ -49,42 +21,6 @@ REC, INDEX_1581, KEEP = 0x0C, 0x1C, 0x14
 REC_CHUNKS, INDEX_CHUNKS = 19, 7
 REC_BYTES, STAMP_BYTES = 14, 5
 ID_BYTES = 6
-
-
-def gcr_encode(data):
-    """GCR of data, a multiple of 4 bytes: 5 bytes for every 4."""
-    data = np.frombuffer(bytes(data), dtype=np.uint8)
-    nybbles = np.stack([data >> 4, data & 0x0F], axis=1).ravel()
-    codes = GCR_CODES[nybbles]
-    bits = np.unpackbits(codes[:, None], axis=1)[:, 3:]
-    return np.packbits(bits.ravel()).tobytes()
-
-
-def gcr_decode(gcr):
-    """(bytes, valid) of GCR data, a multiple of 5 bytes; valid is False on a bad code."""
-    gcr = np.frombuffer(bytes(gcr), dtype=np.uint8)
-    groups = np.unpackbits(gcr).reshape(-1, 5)
-    codes = groups @ (1 << np.arange(4, -1, -1))
-    nybbles = GCR_NYBBLE[codes]
-    pairs = nybbles.reshape(-1, 2)
-    return ((pairs[:, 0] << 4) | pairs[:, 1]).astype(np.uint8).tobytes(), bool(np.all(nybbles >= 0))
-
-
-def xor(data):
-    """XOR of every byte."""
-    values = np.frombuffer(bytes(data), dtype=np.uint8)
-    return int(np.bitwise_xor.reduce(values)) if values.size else 0
-
-
-def header_block(track, sector, disk_id):
-    """A sector header's 8 bytes."""
-    id2, id1 = disk_id[1], disk_id[0]
-    return bytes([HEADER_ID, sector ^ track ^ id2 ^ id1, sector, track, id2, id1, 0x0F, 0x0F])
-
-
-def data_block(data):
-    """A data block's 260 bytes."""
-    return bytes([DATA_ID]) + bytes(data) + bytes([xor(data), 0, 0])
 
 
 @dataclasses.dataclass(frozen=True)
@@ -109,30 +45,33 @@ def _sync_spans(result):
     return list(zip(ends.tolist(), stop.tolist()))
 
 
-def _block(segment, size, ident):
-    """The decoded block of size bytes at the head of segment, or None when it is not one."""
-    need = size * 5 // 4
-    if len(segment) < need:
-        return None
-    block, valid = gcr_decode(segment[:need])
-    return block if valid and block[0] == ident else None
-
-
 def decode_1571(result):
     """Decode the GCR sectors of a 1571 stream's StreamResult."""
-    data = result.data.tobytes()
+    data = result.data
     sectors, headers, unparsed, header = {}, 0, [], None
     for start, stop in _sync_spans(result):
         segment = data[start : stop if stop >= 0 else len(data)]
-        found = _block(segment, HEADER_BYTES, HEADER_ID)
-        if found is not None and xor(found[1:6]) == 0:
-            headers += 1
-            header = (found[3], found[2])
-            continue
-        found = _block(segment, DATA_BYTES, DATA_ID)
-        if found is not None and header is not None and xor(found[1:258]) == 0:
-            sectors.setdefault(header, found[1 : 1 + SECTOR_BYTES])
-        elif stop >= 0:
+        block, valid = gcr.decode(segment[: sector.HEADER_GCR_BYTES])
+        if block.size and block[0] == sector.HEADER_ID:
+            if (
+                len(segment) >= sector.HEADER_GCR_BYTES
+                and valid.all()
+                and sector.valid_headers(block[None], valid[None])[0]
+            ):
+                headers += 1
+                header = (int(block[3]), int(block[2]))
+                continue
+        if header is not None and len(segment) >= sector.DATA_GCR_BYTES:
+            block, valid = gcr.decode(segment[: sector.DATA_GCR_BYTES])
+            if (
+                valid.all()
+                and block[0] == sector.DATA_ID
+                and not np.bitwise_xor.reduce(block[1 : sector.DATA_CHECKED_BYTES])
+            ):
+                sectors.setdefault(header, block[1 : 1 + sector.SECTOR_DATA].tobytes())
+                header = None
+                continue
+        if stop >= 0:
             unparsed.append(start)
         header = None
     values = result.meta_values
@@ -161,11 +100,15 @@ def track_1571(sectors, disk_id, track):
         out.extend(chunk)
         meta.extend([flag] * len(chunk))
 
-    for sector, data in enumerate(sectors):
-        for ident, block in ((0, header_block(track, sector, disk_id)), (1, data_block(data))):
-            add(sync_marks(sector * 2 + ident, long_sync=ident == 1), True)
-            add(gcr_encode(block), False)
-            add([GAP] * (9 - ident), False)
+    headers = sector.header_blocks(track, np.arange(len(sectors)), disk_id)
+    blocks = sector.data_blocks(np.frombuffer(b"".join(sectors), np.uint8))
+    pairs = np.concatenate((headers, blocks), axis=1)
+    encoded = gcr.encode(pairs).reshape(len(sectors), -1)
+    for index, row in enumerate(encoded):
+        for ident, block in enumerate(np.split(row, [sector.HEADER_GCR_BYTES])):
+            add(sync_marks(index * 2 + ident, long_sync=ident == 1), True)
+            add(block, False)
+            add([sector.GAP_BYTE] * (sector.HEADER_GAP_BYTES - ident), False)
     return np.array(out, dtype=np.uint8), np.array(meta, dtype=bool)
 
 

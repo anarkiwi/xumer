@@ -136,7 +136,7 @@ It did not read OpenCBM, xum1541 or the fork.
   for the meaning of the drive's metadata bytes only. Its USB framing is
   superseded by [transports](spec/transports.md#framing-on-usb);
 - vagrant-moses, for the drive ROM digests (`vagrant_moses.roms.DRIVE_ROMS`),
-  used directly rather than copied;
+  and the images modules for GCR, sector blocks and D64 images, used directly;
 - the USB 2.0 specification, the Commodore IEC bus as public facts
   (including the C64 Programmer's Reference Guide's serial bus timing
   table), the drives' public memory maps and service manuals,
@@ -200,3 +200,4 @@ its source is not needed.
 | 2026-12-20 | `docs/spec/host-api.md` read_memory/write_memory (spec-mr-pages 307cd7b) | xumer | memory chunks within one page (note 128) |
 | 2026-12-20 | `docs/spec/usb.md`, `errors.md`, `transports.md`, `drivecode.md` (watchdog); xumer's own log `stage3-hang.log` | xumer; build b62402d | bounded srq_write, dropped OUT data of ended commands, host transfer bounds and resync (note 129) |
 | 2026-12-20 | `docs/spec/tool.md` selftest step 4 (spec-reset-loopback c2257b2) | xumer | drives' RESET answer is not cross-talk; reset by state after the RESET loopback (note 130) |
+| 2026-12-20 | vagrant-moses `images.gcr`, `images.sector`, `images.d64` | 0.45.0 | 1571 stream blocks, geometry, D64 error codes and serialization |

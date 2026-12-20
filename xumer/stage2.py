@@ -8,12 +8,13 @@ import re
 import sys
 
 import numpy as np
+from vagrant_moses.images.sector import SectorError
 import tqdm
 
 from xumer import iectiming, safety
 from xumer.adapter import RESET_ATTEMPTS, Adapter, unpowered
 from xumer.constants import IEC, ImageKind, Lines, line_names
-from xumer.dos import D64_ERROR_BASE, D64_NO_ERROR, LOAD_SA, SECTOR_BYTES, d64_locations
+from xumer.dos import LOAD_SA, SECTOR_BYTES, d64_locations
 from xumer.errors import DriveError, ResetFailed, SafetyRefused, TransferError, XumerError
 from xumer.selftest import UNPOWERED_REASON, Selftest
 from xumer.verify import LONG_WAIT_S, RECOVERED, RETRIED, Skipped, Stage, StepFailed
@@ -24,7 +25,7 @@ HUNG = Lines.CLK | Lines.DATA | Lines.ATN
 
 def dos_code(error):
     """The DOS status code a D64 error-info byte stands for: 0 for no error, else 20-29."""
-    return 0 if int(error) == D64_NO_ERROR else int(error) + D64_ERROR_BASE
+    return SectorError(int(error)).dos_code
 
 
 DOS_SPECIAL = re.compile(rb"[,:*?=]")
@@ -456,7 +457,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             with meter:
                 reads.append(self.adapter.dos.read_d64(info.device, progress=update))
         first, second = reads[0], reads[1]
-        clean = (first.errors == D64_NO_ERROR) & (second.errors == D64_NO_ERROR)
+        clean = (first.errors == SectorError.OK) & (second.errors == SectorError.OK)
         sectors = [np.frombuffer(read.data, np.uint8).reshape(-1, SECTOR_BYTES) for read in reads]
         differ = np.flatnonzero(clean & (sectors[0] != sectors[1]).any(axis=1))
         locations = d64_locations()

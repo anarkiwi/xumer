@@ -7,6 +7,9 @@ import re
 import struct
 
 import numpy as np
+from vagrant_moses.images.d64 import D64, track_offsets, write_d64
+from vagrant_moses.images.gcr import sectors_per_track
+from vagrant_moses.images.sector import SectorError
 from vagrant_moses.roms import DRIVE_ROMS
 
 from xumer import safety
@@ -30,11 +33,9 @@ MW_CHUNK = 32
 STATUS_MAX = 256
 READ_CHUNK = 2048
 ERROR_MIN = 20
-D64_ERROR_MAX = 29
-D64_ERROR_BASE = 18
-D64_NO_ERROR = 1
-D64_SECTORS = 683
 D64_TRACKS = 35
+D64_SECTORS = int(track_offsets(D64_TRACKS)[-1])
+D64_ERRORS = {e.dos_code: e for e in SectorError if ERROR_MIN <= e.dos_code <= 29}
 PAGE = 256
 DOS_TIMEOUT_S = HOST["dos_command_timeout_s"]
 ROM_PREFIX = "dos"
@@ -77,11 +78,6 @@ def rom_model(name):
 def d64_locations():
     """(track, sector) of each sector of a 35-track image, in image order."""
     return [(t, s) for t in range(1, D64_TRACKS + 1) for s in range(sectors_per_track(t))]
-
-
-def sectors_per_track(track):
-    """Sectors on a 1541/1571 single-sided track."""
-    return 21 if track <= 17 else 19 if track <= 24 else 18 if track <= 30 else 17
 
 
 @dataclasses.dataclass(frozen=True)
@@ -155,6 +151,11 @@ class D64Result:
     data: bytes
     errors: np.ndarray | None
     error_sectors: list
+
+    def to_image(self):
+        """Serialize with the requested error table, including on clean reads."""
+        image = D64(np.frombuffer(self.data, np.uint8), self.errors)
+        return write_d64(image, errors=self.errors is not None)
 
 
 def _line_number(program, pos):
@@ -507,16 +508,16 @@ class Dos:
             raise NotSupported("read_d64 reads 1541 and 1571 disks only")
         timeout = timeout or DOS_TIMEOUT_S
         data = bytearray()
-        errors = np.full(D64_SECTORS, D64_NO_ERROR, dtype=np.uint8)
+        errors = np.full(D64_SECTORS, SectorError.OK, dtype=np.uint8)
         bad = []
         with self._buffer(dev, timeout):
             for track in range(1, D64_TRACKS + 1):
                 for sector in range(sectors_per_track(track)):
                     block, status = self._block(dev, track, sector, timeout)
                     if not status.ok:
-                        if status.code > D64_ERROR_MAX:
+                        if status.code not in D64_ERRORS:
                             raise status.error()
-                        errors[len(data) // SECTOR_BYTES] = status.code - D64_ERROR_BASE
+                        errors[len(data) // SECTOR_BYTES] = D64_ERRORS[status.code]
                         bad.append((track, sector, status.code))
                     data += block.ljust(SECTOR_BYTES, b"\x00")[:SECTOR_BYTES]
                     if progress is not None:
