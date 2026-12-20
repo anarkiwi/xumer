@@ -1002,7 +1002,7 @@ Raised while implementing fast_open, fast_close and XB.
 133. **The sent byte as one timed section, and talker recovery.**
      Implements `talker_bit_hold_max_us` and
      [JiffyDOS detection](iec.md#jiffydos-detection).
-     - **Section.** `xu_iec_send_byte` (timed.S) is the wait loop for
+     - **Section.** xu_iec_send_byte (timed.S) is the wait loop for
        DATA released, whose act is the first bit's CLK assertion with its
        DATA, then the eight bits, the data bits taken from the byte with
        `sbrs`. Every byte the adapter sends, under ATN or not, goes
@@ -1024,7 +1024,7 @@ Raised while implementing fast_open, fast_close and XB.
        sends ATN and UNTALK, waits `TALKER_RELEASE_S` for CLK and DATA
        released, and resets by state only if one stays held. Stage 2
        recovery tries ATN and UNTALK first when CLK is held. The active
-       trace analysis checks `talker_bit_hold`.
+       trace analysis checks the hold per bit.
      - **Tests.** Firmware unit tests: 1860 checks, 0 failures, 98 % line
        coverage. A fake_hw listener times CLK held on every bit of every
        byte it receives, under ATN or not. pytest: 371 passed, 97.55 %
@@ -1038,6 +1038,6 @@ Raised while implementing fast_open, fast_close and XB.
        Its DATA goes out with its CLK assertion, so its set-up is the hold.
        (3) "A line stays held" is read as CLK or DATA after a failed read,
        and as CLK, DATA or ATN in stage recovery, as before. (4) Sent bytes'
-       EDGE times come from the schedule, so `talker_bit_hold` in an
+       EDGE times come from the schedule, so the hold check of an
        active trace checks the schedule, not the bus. A sniff trace or a
        scope measures the bus.
