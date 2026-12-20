@@ -296,6 +296,11 @@ running, the head must be on the track and the disk in. Steps:
    ticks periods, and 0x48 when it sees ATN (the adapter's stop,
    [transports](transports.md#stop)). Every metadata value is in
    [transports](transports.md#framing-on-usb).
+   No byte arrives while a sync lasts, but the drive can send a block's
+   first byte before the sync's end mark, so a block starts at its sync's
+   start mark. A data block is whole when its ID, 256 data bytes and
+   checksum decode as GCR and check; the two bytes after the checksum are
+   not checked.
 10. **Response.** After the stream op ends, read the J response, 3 bytes
     at 2 MHz, within the 0.5 s command window:
     - A = the end value sent (0x40, 0x44 or 0x48), or 0x10 or 0x11;

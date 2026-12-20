@@ -1,5 +1,6 @@
 """The generator, build-info and cycle checker tools."""
 
+import json
 import pathlib
 import shutil
 import subprocess
@@ -8,8 +9,10 @@ import pytest
 
 from tools import buildinfo, cyclecheck, gen_spec, portcheck, sessiondump
 from tests.helpers import drive_board
-from xumer import spec
-from xumer.adapter import Adapter
+from xumer import capture, spec, stream
+from xumer.adapter import COMMAND, Adapter
+from xumer.constants import COMMAND_MAGIC, STATUS_MAGIC, Op
+from xumer.identity import STATUS
 from xumer.errors import DeviceNotPresent
 from xumer.fake import FakeBackend
 from xumer.session import RecordingBackend
@@ -425,6 +428,31 @@ def test_sessiondump_lists_memory_reads_and_marks_lost_commands(clock, tmp_path,
         "dev 10 M-R 0xc100+1 reply 13 lost b'00, OK,00,00\\r'",
         "dev 10 M-R 0xc100+1 reply 2",
     ]
+
+
+def test_sessiondump_lists_streams(tmp_path, capsys):
+    sectors = [bytes([k]) * 256 for k in range(19)]
+    payload, meta = capture.stream_1571(capture.track_1571(sectors, b"X1", 18), 2, 100, 0x40)
+    units = stream.encode(payload, meta, "done")
+    header = COMMAND.pack(COMMAND_MAGIC, Op.srq_stream, 1, 7, 0, 0, 0, len(units), 2000)
+    other = COMMAND.pack(COMMAND_MAGIC, Op.echo, 0, 8, 0, 0, 0, 0, 2000)
+    status = STATUS.pack(STATUS_MAGIC, Op.srq_stream, 0, 7, 0, 0, len(units), 0)
+    entries = [{"format": "xumer-session"}, {"t": 1.0, "kind": "bulk_out", "payload": header.hex()}]
+    entries += [
+        {"t": 1.1, "kind": "bulk_in", "result": units[at : at + 4096].hex()}
+        for at in range(0, len(units), 4096)
+    ]
+    entries += [
+        {"t": 1.2, "kind": "bulk_in", "result": status.hex()},
+        {"t": 1.3, "kind": "bulk_out", "payload": other.hex()},
+        {"t": 1.4, "kind": "bulk_in", "result": status.hex()},
+    ]
+    path = tmp_path / "s.jsonl"
+    path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+    assert sessiondump.main(["--streams", str(path)]) == 0
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("  1.000000 stream 15744 B done/done")
+    assert line.endswith("index 2 headers 37 sectors 19 unparsed []")
 
 
 XB = (DATA / "timed_xb.dis").read_text()

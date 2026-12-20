@@ -6,7 +6,10 @@ import json
 import numpy as np
 import pytest
 
+from vagrant_moses.images import sector
+
 from tests.helpers import BUILD_A, FULL_CAPS, image_data, write_hex
+
 from xumer import capture, cli, hexfile, stream
 from xumer.adapter import Adapter
 from xumer.constants import Caps, Lines
@@ -366,6 +369,30 @@ def test_decode_1571():
     merged[~meta] = payload
     broken = stream.parse(stream.encode(merged, meta, "done"))
     assert capture.decode_1571(broken).unparsed == [start]
+
+
+def drive_quirks(revolution, late_ends, bad_tails):
+    """A revolution whose chosen sync ends follow their block's first byte, and whose chosen
+    data blocks end in GCR that is not valid after the checksum."""
+    data, meta = (part.copy() for part in revolution)
+    ends = np.flatnonzero(meta & ((data & 3) == capture.SYNC_END))
+    for i in ends[late_ends]:
+        data[[i, i + 1]], meta[[i, i + 1]] = data[[i + 1, i]], meta[[i + 1, i]]
+    for i in ends[bad_tails]:
+        data[i + sector.DATA_GCR_BYTES] = 0
+    return data, meta
+
+
+@pytest.mark.parametrize(
+    "late_ends, bad_tails", [(slice(None, None, 2), []), ([], [1, 3]), (slice(None), [1])]
+)
+def test_decode_1571_as_the_drive_sends_it(late_ends, bad_tails):
+    sectors = [bytes([k]) * 256 for k in range(19)]
+    revolution = drive_quirks(capture.track_1571(sectors, b"X1", 18), late_ends, bad_tails)
+    payload, meta = capture.stream_1571(revolution, 2, 100, 0x40)
+    track = capture.decode_1571(stream.parse(stream.encode(payload, meta, "done")))
+    assert track.sectors == {(18, k): sectors[k] for k in range(19)}
+    assert not track.unparsed and track.headers >= 19
 
 
 def test_decode_1581():

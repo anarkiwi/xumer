@@ -1,13 +1,15 @@
 """Decode a recorded USB session: commands, statuses and active-trace records.
 
 With --memory, list each memory-read instead: device, address, count, the reply's
-length, and "lost" where the reply is not count bytes and a CR.
+length, and "lost" where the reply is not count bytes and a CR. With --streams,
+list each capture stream: its terminal and drive ends, and the 1571 decode.
 """
 
 import argparse
 import json
 import sys
 
+from xumer import capture, stream
 from xumer.adapter import COMMAND
 from xumer.constants import COMMAND_MAGIC, STATUS_BYTES, STATUS_MAGIC, Op, Status, line_names
 from xumer.identity import parse_status
@@ -145,12 +147,47 @@ def memory_lines(rows):
     return out
 
 
+def streams(entries):
+    """(t, IN bytes) of each srq_stream: its units, without the status."""
+    rows, current = [], None
+    for entry in entries:
+        kind, raw = entry.get("kind"), entry.get("payload") or entry.get("result")
+        raw = bytes.fromhex(raw) if isinstance(raw, str) else b""
+        if kind == "bulk_out" and int.from_bytes(raw[:2], "little") == COMMAND_MAGIC:
+            current = None
+            if len(raw) >= COMMAND.size and COMMAND.unpack_from(raw)[1] == Op.srq_stream:
+                current = bytearray()
+                rows.append((entry["t"], current))
+        elif kind == "bulk_in" and current is not None:
+            if is_status(raw):
+                current = None
+            else:
+                current += raw
+    return [(t, bytes(raw)) for t, raw in rows]
+
+
+def stream_lines(rows):
+    """One text line per stream: ends, counts and its 1571 decode."""
+    out = []
+    for t, raw in rows:
+        result = stream.parse(raw)
+        track = capture.decode_1571(result)
+        out.append(
+            f"{t:10.6f} stream {len(raw)} B {result.status}/{result.drive_end} "
+            f"data {result.data.size} meta {result.meta_values.size} "
+            f"index {track.indexes} headers {track.headers} sectors {len(track.sectors)} "
+            f"unparsed {track.unparsed[:8]}"
+        )
+    return out
+
+
 def main(argv=None):
     """Decode each session file given."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("session", nargs="+")
     parser.add_argument("--from-t", type=float, default=0.0, help="skip entries before t")
     parser.add_argument("--memory", action="store_true", help="list the memory-reads only")
+    parser.add_argument("--streams", action="store_true", help="list the capture streams only")
     args = parser.parse_args(argv)
     for path in args.session:
         with open(path, encoding="utf-8") as handle:
@@ -158,6 +195,8 @@ def main(argv=None):
         entries = [e for e in entries[1:] if e.get("t", 0.0) >= args.from_t]
         if args.memory:
             sys.stdout.writelines(line + "\n" for line in memory_lines(memory_reads(entries)))
+        elif args.streams:
+            sys.stdout.writelines(line + "\n" for line in stream_lines(streams(entries)))
         else:
             dump(entries, lambda text: sys.stdout.write(text + "\n"))
     return 0

@@ -36,15 +36,22 @@ class Track1571:
 
 
 def _sync_spans(result):
-    """(start, end) data positions of the bytes between each sync end and the next sync start."""
+    """(start, end) data positions of the bytes after each sync, up to the next sync start.
+
+    No byte arrives while a sync lasts, so the bytes from a sync's start on
+    are its block's: the drive may send the block's first byte before the
+    sync end.
+    """
     kinds = result.meta_values & 3
     ends = result.meta_positions[kinds == SYNC_END]
     starts = result.meta_positions[kinds == SYNC_START]
     if not starts.size:
         return [(end, -1) for end in ends.tolist()]
-    nxt = np.searchsorted(starts, ends, side="right")
+    own = np.searchsorted(starts, ends, side="right") - 1
+    first = np.where(own >= 0, starts[np.maximum(own, 0)], ends)
+    nxt = own + 1
     stop = np.where(nxt < starts.size, starts[np.minimum(nxt, starts.size - 1)], -1)
-    return list(zip(ends.tolist(), stop.tolist()))
+    return list(zip(first.tolist(), stop.tolist()))
 
 
 def decode_1571(result):
@@ -66,7 +73,7 @@ def decode_1571(result):
         if header is not None and len(segment) >= sector.DATA_GCR_BYTES:
             block, valid = gcr.decode(segment[: sector.DATA_GCR_BYTES])
             if (
-                valid.all()
+                valid[: sector.DATA_CHECKED_BYTES].all()
                 and block[0] == sector.DATA_ID
                 and not np.bitwise_xor.reduce(block[1 : sector.DATA_CHECKED_BYTES])
             ):
