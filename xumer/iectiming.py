@@ -13,6 +13,7 @@ BITS = 8
 # name: (constant, minimum (True) or maximum (False))
 RULES = {
     "talker_bit_setup": ("talker_bit_setup_us", True),
+    "talker_bit_hold": ("talker_bit_hold_max_us", False),
     "talker_data_valid": ("talker_data_valid_us", True),
     "between_bytes": ("between_bytes_us", True),
     "frame_to_atn_release": ("frame_to_atn_release_us", True),
@@ -144,6 +145,11 @@ class Analysis:
             self.rules["talker_bit_setup"].add(
                 int(edges.t[release] - edges.t[setup_from]), f"{where} bit {bit}"
             )
+            held = asserts[asserts < release]
+            if held.size:
+                self.rules["talker_bit_hold"].add(
+                    int(edges.t[release] - edges.t[held[-1]]), f"{where} bit {bit}"
+                )
             back = asserts[asserts > release]
             if back.size:
                 self.rules["talker_data_valid"].add(

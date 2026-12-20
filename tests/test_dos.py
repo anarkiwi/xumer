@@ -471,6 +471,75 @@ def test_memory_read_that_fails_without_a_held_clk_raises(clock, board):
     with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
         held_after_reads(adapter.dos, board.iec, "held", fail_first=True)
         board.iec.held = Lines(0)
-        adapter.dos._clear_talker = lambda *args: False  # pylint: disable=protected-access
+        never = lambda *args, **kwargs: False  # pylint: disable=unnecessary-lambda-assignment
+        adapter.dos._clear_talker = never  # pylint: disable=protected-access
         with pytest.raises(XumerTimeout):
             adapter.dos.read_memory(8, 0xFF00, 1)
+
+
+def recovery_calls(adapter):
+    """Record UNTALK and bus reset calls in order."""
+    calls = []
+    for name, owner, attr in (("untalk", adapter.iec, "untalk"), ("reset", adapter, "reset_bus")):
+        real = getattr(owner, attr)
+
+        def spy(*args, _real=real, _name=name, **kwargs):
+            calls.append(_name)
+            return _real(*args, **kwargs)
+
+        setattr(owner, attr, spy)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "hold, expected",
+    [
+        ("talk_hold", ["untalk"]),
+        ("hung", ["untalk", "reset"]),
+        (None, ["untalk"]),
+    ],
+)
+def test_failed_read_untalks_before_a_reset(clock, board, hold, expected):
+    events = []
+    with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
+        board.iec.powered = True
+        adapter.on_event = lambda kind, values: events.append((kind, values))
+
+        def failing_read(*args, **kwargs):
+            del args, kwargs
+            if hold:
+                setattr(board.iec, hold, Lines.CLK)
+            raise XumerTimeout("op 0x2c: timeout")
+
+        adapter.iec.read = failing_read
+        calls = recovery_calls(adapter)
+        with pytest.raises(XumerTimeout):
+            adapter.dos.status(8)
+        assert calls == expected
+        assert not adapter.lines() & Lines.CLK
+    recovered = [values for kind, values in events if kind == "talker recovered"]
+    assert len(recovered) == (hold is not None)
+    assert adapter.dos.talkers_cleared == (hold is not None)
+    if hold:
+        assert recovered[0]["cleared_by"] == ("UNTALK" if len(expected) == 1 else "reset by state")
+        assert recovered[0]["error"] == "op 0x2c: timeout" and "address" not in recovered[0]
+
+
+def test_memory_read_retries_after_its_read_cleared_a_talker(clock, board):
+    with Adapter.open(backend=FakeBackend(clock, [board]), raw=True, clock=clock) as adapter:
+        board.iec.powered = True
+        real, reads = adapter.iec.read, []
+
+        def first_fails(*args, **kwargs):
+            reads.append(args)
+            if len(reads) == 1:
+                board.iec.talk_hold = Lines.CLK
+                raise XumerTimeout("op 0x2c: timeout")
+            return real(*args, **kwargs)
+
+        adapter.iec.read = first_fails
+        calls = recovery_calls(adapter)
+        got = adapter.dos.read_memory(8, 0xFF00, 1)
+    assert got == board.iec.devices[8].memory[0xFF00:0xFF01].tobytes()
+    assert calls[0] == "untalk" and "reset" not in calls
+    assert adapter.dos.talkers_cleared == 1

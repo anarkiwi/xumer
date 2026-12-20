@@ -30,7 +30,10 @@ the sync prologue sets up and the line table's alignment; and for
 release_time the first poll, the poll period and the counted bound; and for
 the IEC wait loop its sample period, the sample to timestamp and sample to
 act-write offsets against `ready_to_clk`, `eoi_talker_resume` and
-`listener_frame_ack`, and its longest path. For the transport sections in
+`listener_frame_ack`, and its longest path; for the byte send the same wait
+checks, then DATA set-up, data valid, the gap between bits and CLK held per
+bit between `talker_bit_setup_us` and `talker_bit_hold_max_us`, and that wait
+and byte stay under half a wrap of fine time. For the transport sections in
 `fast.S` it checks the go and SYNC wait (poll period, detection to the first
 write, the slice and grace counts loaded); for XB the burst offsets, byte
 loop period, bank hand-off and longest path against `[derived.xb.f16]`; for
@@ -60,7 +63,7 @@ of traced ops with edge times in microseconds.
 | `firmware/src/main.c` | AVR glue: clock, watchdog, LUFA callbacks, management requests, DFU jump |
 | `firmware/src/usb_poll.c` | LUFA's USB general events, polled with interrupts off |
 | `firmware/src/hw_avr.c` | the hardware layer: IEC pins, Timer 1, bulk endpoints |
-| `firmware/src/timed.S` | timed sections: the sniff loop, release_time's poll, and the IEC wait loop (sample, timestamp, act on match) |
+| `firmware/src/timed.S` | timed sections: the sniff loop, release_time's poll, the IEC wait loop (sample, timestamp, act on match) and the byte send (the wait for DATA released, then the eight bits on a fixed schedule) |
 | `firmware/src/fast.S` | timed sections of the fast transports: the go and SYNC wait with its slice, the XB bursts, the SRQ bursts at 1 and 2 MHz and the SRQ capture stream |
 | `firmware/src/{bus,command,control,descriptors,engine,fast,guards,iec,identify}.c` | portable logic, unit-tested on the host against `firmware/test/fake_hw.c` (which simulates one IEC device and XB, SRQ and stream drive code) |
 

@@ -247,6 +247,45 @@ def test_cyclecheck_iecwait_catches_changes():
     assert "limit under half a wrap" in failing(check_iecwait(xc_iecwait_limit_max=0x9000))
 
 
+IECSEND = (DATA / "timed_iecsend.dis").read_text()
+IECSEND_NM = (DATA / "timed_iecsend.nm").read_text()
+
+
+def check_iecsend(disassembly=IECSEND, **consts):
+    return check_timed(disassembly, IECSEND_NM, **consts)
+
+
+def test_cyclecheck_iecsend_bounds_every_bit_hold():
+    lines, failures = check_iecsend()
+    assert not failures
+    assert "iecsend | sample -> act write | = 17 | [17] | ok" in lines
+    assert "iecsend | DATA write -> CLK released | = 1120 | [1120] | ok" in lines
+    assert "iecsend | CLK held, every bit as traced | = 1130 | [1130] | ok" in lines
+    assert "iecsend | CLK held per bit | 1120 to 1440 | [1130] | ok" in lines
+
+
+def test_cyclecheck_iecsend_catches_changes(monkeypatch):
+    def changed(old, new):
+        assert IECSEND.count(old) == 1
+        return IECSEND.replace(old, new)
+
+    long_setup = changed(
+        "45ec:\t25 e7       \tldi\tr18, 0x75", "45ec:\t25 e7       \tldi\tr18, 0xE3"
+    )
+    assert failing(check_iecsend(long_setup)) == {
+        "DATA write -> CLK released",
+        "CLK held, every bit as traced",
+        "CLK held per bit",
+    }
+    bits = changed("ldi\tr25, 0x08", "ldi\tr25, 0x09")
+    assert failing(check_iecsend(bits)) == {"bits loaded"}
+    assert failing(check_iecsend(xc_iecsend_hold_clocks=1129)) == {"CLK held, every bit as traced"}
+    assert failing(check_iecsend(xc_iecsend_gap_clocks=9)) == {"CLK asserted -> next DATA write"}
+    assert "wait and byte under half a wrap" in failing(check_iecsend(xc_iecsend_limit_max=0x7000))
+    monkeypatch.setitem(spec.SPEC["iec"], "talker_bit_hold_max_us", 70)
+    assert failing(check_iecsend()) == {"CLK held per bit"}
+
+
 def test_sessiondump_decodes_commands_statuses_and_traces(clock, tmp_path, capsys):
     path = tmp_path / "s.session.jsonl"
     recording = RecordingBackend(FakeBackend(clock, [drive_board(clock)]), path, clock.monotonic)

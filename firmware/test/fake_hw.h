@@ -19,7 +19,8 @@ typedef struct {
 #define FAKE_BYTES 64
 
 /* A simulated IEC device, stepped every microsecond of fine time: it answers
- * ATN, listens and talks with the bus timing of docs/spec/iec.md. */
+ * ATN, listens and talks with the bus timing of docs/spec/iec.md. As a
+ * listener it keeps how long each bit held CLK asserted, in clocks. */
 typedef struct {
   uint8_t present;
   uint8_t addr;
@@ -44,8 +45,14 @@ typedef struct {
   uint8_t no_turnaround;
   uint8_t deaf;
   uint8_t stall_bits;
+  uint8_t no_eoi_ack;
+  uint8_t eoi_ack_stuck;
   uint8_t silent_talker;
   uint8_t fast;
+  uint32_t clk_at;
+  unsigned holds;
+  uint32_t hold_min;
+  uint32_t hold_max;
 } fake_dev_t;
 
 /* The device's fast_open and fast_close side (docs/spec/transports.md). */
@@ -102,6 +109,7 @@ typedef struct {
   uint8_t fine_on;
   uint32_t fine;
   unsigned waits;
+  unsigned sends;
   uint8_t wait_lost;
   uint8_t out_pos;
   fake_dev_t dev;

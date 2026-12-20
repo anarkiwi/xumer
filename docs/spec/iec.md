@@ -168,6 +168,7 @@ maximum. Notes 4 and 5 override where they ask for more.
 |---|---|---|---|
 | atn_response_max_us | 1000 | wait for DATA after asserting ATN, else `no_device` | T_AT |
 | talker_bit_setup_us | 70 | DATA set to CLK release | T_S typical |
+| talker_bit_hold_max_us | 90 | CLK asserted to CLK released, for every bit the adapter sends, under ATN or not | below every JiffyDOS drive's host-detection wait with margin (see [JiffyDOS detection](#jiffydos-detection)) |
 | talker_data_valid_us | 60 | CLK released time per bit | T_V typical is 20, but note 4 asks 60 µs of a talker other than the computer, which the adapter is |
 | between_bytes_us | 200 | frame handshake to next ready | 2 × T_BB |
 | frame_to_atn_release_us | 40 | last frame handshake to ATN release | 2 × T_R |
@@ -179,6 +180,43 @@ maximum. Notes 4 and 5 override where they ask for more.
 | turnaround_wait_max_us | 100 | after turnaround, wait for the device's CLK, else `no_device` | T_TK max |
 | listener_frame_ack_max_us | 20 | as listener, 8th bit to DATA asserted | T_F typical |
 | bit_wait_max_us | 1000 | longest wait for any edge inside a byte, else `frame` | the table gives no maximum for a talker's bit edges; its largest maximum (T_AT, T_F) |
+
+### JiffyDOS detection
+
+A JiffyDOS drive takes a host for a JiffyDOS host when, while receiving a
+byte under ATN, CLK stays asserted too long before a bit: it then checks
+whether the 7 bits so far match its own LISTEN or TALK address, and if so
+pulses DATA, sets a flag that only the next ATN clears, and serves that
+LISTEN or TALK with the JiffyDOS protocol instead of the standard one. A
+standard host then sees a TALK whose talker never becomes ready: the
+JiffyDOS talker leaves CLK asserted and DATA released and waits for the
+host. Read from the drives' ROMs on the test bench (JiffyDOS 5.0 1541,
+6.0 1571 and 1581):
+
+| Drive | Wait before detection | Where |
+|---|---|---|
+| 1541 | about 192 µs | bit-wait loop $E9EC–$E9FD, X = $0C, 16 cycles a pass; check at $F674 |
+| 1571 at 1 MHz | about 192 µs | loop $B140–$B151, check at $B3A8, last bit only |
+| 1571 at 2 MHz | about 96 µs | the same loop at twice the clock |
+| 1581 | about 195 µs | loop $E03B–$E046, X = $1A, 15 cycles a pass at 2 MHz; check from $E05C |
+
+So every bit the adapter sends keeps CLK asserted for at least
+`talker_bit_setup_us` and at most `talker_bit_hold_max_us` (CLK asserted to
+CLK released), on every byte, under ATN or not. The reference ZoomFloppy
+firmware holds 75 µs. The whole byte, from the first bit's CLK assertion
+to the eighth bit's release, is one timed section in assembly with the
+data bits written from the byte: no C, trace write, USB service or
+interrupt between bits, and the cycle checker bounds every hold
+([timing](timing.md)). Trace records for the byte's edges are written
+after the byte from the section's known schedule.
+
+Found at stage 2 on hardware: the C bit loop held CLK 175–317 µs per bit
+under ATN, and after 100–300 memory-reads a drive took the adapter for a
+JiffyDOS host and left CLK held.
+
+A talker left holding CLK after a failed or timed-out read is recovered
+with ATN and UNTALK (ATN clears the drive's JiffyDOS flag and ends its
+wait), then a reset by state if a line stays held.
 
 Waits outside a byte that have no bus maximum (a listener holding off, a
 talker preparing data) are bounded only by the command's timeout. They

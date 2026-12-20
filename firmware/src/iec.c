@@ -136,22 +136,39 @@ static void trace_data(xu_engine_t *e, uint8_t byte, uint32_t bits) {
   trace_put(e, KIND(DATA) | byte | bits);
 }
 
-/* Drive the outputs and trace the write; returns its fine time. Lines it
- * releases are not read as released before they have had rise_clocks. */
-static uint32_t out(xu_engine_t *e, uint8_t outputs) {
-  uint8_t was = e->outputs;
-  xu_engine_outputs(e, outputs);
-  uint32_t t = xu_hw_fine_now();
+/* Trace an output write made at fine time t. Lines it releases are not read
+ * as released before they have had rise_clocks. */
+static void wrote(xu_engine_t *e, uint8_t was, uint8_t outputs, uint32_t t) {
   trace_edge(e, t, (uint8_t)(e->trace.lines | (outputs & ~was)), outputs);
   if (was & ~outputs) {
     e->iec.rising = (uint8_t)(e->iec.rising | (was & ~outputs));
     e->iec.t_rise = t + XU_BUDGETS_RISE_CLOCKS;
   }
+}
+
+/* Drive the outputs and trace the write; returns its fine time. */
+static uint32_t out(xu_engine_t *e, uint8_t outputs) {
+  uint8_t was = e->outputs;
+  xu_engine_outputs(e, outputs);
+  uint32_t t = xu_hw_fine_now();
+  wrote(e, was, outputs, t);
   return t;
 }
 
 static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
                     uint32_t clocks);
+
+/* Trace the edges a wait saw and keep its last sample. */
+static void waited(xu_engine_t *e, const xu_wait_t *w) {
+  for (uint8_t i = 0; i < w->count; i++) {
+    trace_edge(e, w->edge[i].t, w->edge[i].lines, e->outputs);
+  }
+  if (w->lost && e->trace.on) {
+    e->flags |= STATUS_FLAG(TRACE_OVERRUN);
+  }
+  e->iec.seen = w->lines;
+  e->iec.t_seen = w->t;
+}
 
 static void settle(xu_engine_t *e, uint8_t mask) {
   if (!(e->iec.rising & mask)) {
@@ -173,14 +190,7 @@ static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
   w.act = act;
   w.limit = (uint16_t)(clocks > XU_WAIT_LIMIT_MAX ? XU_WAIT_LIMIT_MAX : clocks);
   xu_hw_wait(&w);
-  for (uint8_t i = 0; i < w.count; i++) {
-    trace_edge(e, w.edge[i].t, w.edge[i].lines, e->outputs);
-  }
-  if (w.lost && e->trace.on) {
-    e->flags |= STATUS_FLAG(TRACE_OVERRUN);
-  }
-  e->iec.seen = w.lines;
-  e->iec.t_seen = w.t;
+  waited(e, &w);
   if (w.met && act != NONE) {
     e->outputs = act;
     trace_edge(e, w.t + XU_IECWAIT_ACT_CLOCKS, (uint8_t)(w.lines | act), act);
@@ -472,24 +482,55 @@ static uint8_t next_byte(xu_engine_t *e, uint8_t kind, uint8_t *last) {
   return SRC_BYTE;
 }
 
-/* The rest of a byte as talker once the listeners are ready, through the
- * frame handshake. */
-static uint8_t send_bits(xu_engine_t *e, uint8_t atn) {
+/* The byte as talker once DATA is released, within clocks
+ * (docs/spec/iec.md#jiffydos-detection); its edges are traced after it from
+ * the section's schedule. Returns whether it was sent. */
+static uint8_t send_byte(xu_engine_t *e, uint8_t atn, uint32_t clocks) {
   xu_iec_t *s = &e->iec;
-  if (s->eoi) {
-    if (!wait(e, DATA, DATA, NONE, US(XU_IEC_BIT_WAIT_MAX_US)) ||
-        !wait(e, DATA, 0, (uint8_t)(atn | CLK), US(XU_IEC_BIT_WAIT_MAX_US))) {
+  settle(e, DATA);
+  xu_wait_t w;
+  w.limit =
+      (uint16_t)(clocks > XU_IECSEND_LIMIT_MAX ? XU_IECSEND_LIMIT_MAX : clocks);
+  xu_hw_send_byte(&w, s->byte, atn);
+  waited(e, &w);
+  if (!w.met) {
+    return 0;
+  }
+  uint8_t was = e->outputs;
+  uint8_t clk = (uint8_t)(atn | CLK);
+  uint32_t t = w.t + XU_IECSEND_ACT_CLOCKS;
+  for (uint8_t i = 0; i < BITS; i++) {
+    uint8_t held = (uint8_t)(clk | (((s->byte >> i) & 1) ? 0 : DATA));
+    wrote(e, was, held, i ? t + XU_IECSEND_GAP_CLOCKS : t);
+    wrote(e, held, (uint8_t)(held & ~CLK), t + XU_IECSEND_HOLD_CLOCKS);
+    t += XU_IECSEND_PERIOD_CLOCKS;
+    wrote(e, (uint8_t)(held & ~CLK), clk, t);
+    was = clk;
+  }
+  e->outputs = clk;
+  return 1;
+}
+
+/* An EOI byte after the listeners are ready: the EOI acknowledgement, then
+ * the byte once DATA is released again. */
+static uint8_t send_eoi(xu_engine_t *e, uint8_t atn) {
+  if (!wait(e, DATA, DATA, NONE, US(XU_IEC_BIT_WAIT_MAX_US))) {
+    return XU_STATUS_FRAME;
+  }
+  uint32_t end = xu_hw_fine_now() + US(XU_IEC_BIT_WAIT_MAX_US);
+  for (;;) {
+    int32_t left = (int32_t)(end - xu_hw_fine_now());
+    if (left <= 0) {
       return XU_STATUS_FRAME;
     }
+    if (send_byte(e, atn, (uint32_t)left)) {
+      return XU_STATUS_OK;
+    }
   }
-  for (uint8_t i = 0; i < BITS; i++) {
-    uint8_t held = (uint8_t)(atn | CLK | (((s->byte >> i) & 1) ? 0 : DATA));
-    uint32_t t = out(e, held);
-    delay_to(e, t + US(XU_IEC_TALKER_BIT_SETUP_US));
-    t = out(e, (uint8_t)(held & ~CLK));
-    delay_to(e, t + US(XU_IEC_TALKER_DATA_VALID_US));
-    out(e, (uint8_t)(atn | CLK));
-  }
+}
+
+static uint8_t frame_ack(xu_engine_t *e) {
+  xu_iec_t *s = &e->iec;
   if (!wait(e, DATA, DATA, NONE, US(XU_IEC_FRAME_ACK_WAIT_MAX_US))) {
     return XU_STATUS_FRAME;
   }
@@ -519,11 +560,14 @@ static uint8_t send_step(xu_engine_t *e, uint32_t now, uint8_t kind) {
     out(e, atn);
     s->holdoff = 1;
   }
-  if (!wait(e, DATA, 0, s->eoi ? NONE : (uint8_t)(atn | CLK), SLICE)) {
+  if (s->eoi ? !wait(e, DATA, 0, NONE, SLICE) : !send_byte(e, atn, SLICE)) {
     return STEP_YIELD;
   }
   s->holdoff = 0;
-  uint8_t code = send_bits(e, atn);
+  uint8_t code = s->eoi ? send_eoi(e, atn) : XU_STATUS_OK;
+  if (code == XU_STATUS_OK) {
+    code = frame_ack(e);
+  }
   if (code != XU_STATUS_OK) {
     done(e, now, code);
     return STEP_FAILED;

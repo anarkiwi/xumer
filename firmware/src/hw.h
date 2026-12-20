@@ -109,4 +109,11 @@ uint32_t xu_hw_fine_now(void);
  * time of the match or of the end), the edges seen and how many were lost. */
 void xu_hw_wait(xu_wait_t *w);
 
+/* A byte sent as talker (docs/spec/iec.md#jiffydos-detection): a wait as
+ * xu_hw_wait for DATA released, at most w->limit clocks, then at the match
+ * the eight bits on the fixed schedule of timed.h, the first CLK assertion
+ * XU_IECSEND_ACT_CLOCKS after w->t. outputs' lines other than CLK and DATA
+ * stay as they are; CLK is left asserted and DATA released. */
+void xu_hw_send_byte(xu_wait_t *w, uint8_t byte, uint8_t outputs);
+
 #endif

@@ -13,7 +13,7 @@ from vagrant_moses.images.sector import SectorError
 from vagrant_moses.roms import DRIVE_ROMS
 
 from xumer import safety
-from xumer.constants import HOST, Caps, Lines
+from xumer.constants import HOST, Caps, Lines, line_names
 from xumer.errors import (
     DeviceNotPresent,
     DriveError,
@@ -225,6 +225,7 @@ class Dos:
         self.models = {}
         self.pages = {}
         self._cache = {}
+        self.talkers_cleared = 0
 
     @property
     def iec(self):
@@ -252,7 +253,8 @@ class Dos:
             try:
                 data, eoi = self.iec.read(min(READ_CHUNK, limit - len(out)), timeout=timeout)
             except XumerError as err:
-                self._end_quietly(self.iec.untalk, timeout)
+                if not self._clear_talker(dev, timeout, str(err)):
+                    self._end_quietly(self.iec.untalk, timeout)
                 if isinstance(err, TransferError):
                     raise TransferError(str(err), bytes(out) + err.partial, err.status) from err
                 raise
@@ -295,31 +297,44 @@ class Dos:
     def _memory_read(self, dev, addr, count, timeout):
         """One memory-read; a drive left holding CLK is cleared, and a failed read tried again."""
         for attempt in range(2):
+            cleared = self.talkers_cleared
             try:
                 self._send(dev, b"M-R" + struct.pack("<HB", addr, count), timeout)
                 reply = self._read_channel(dev, COMMAND_CHANNEL, count + STATUS_MAX, timeout)
             except XumerError as err:
-                if attempt or not self._clear_talker(dev, addr, timeout, str(err)):
+                if attempt or (
+                    self.talkers_cleared == cleared
+                    and not self._clear_talker(dev, timeout, str(err), addr)
+                ):
                     raise
                 continue
-            self._clear_talker(dev, addr, timeout)
+            self._clear_talker(dev, timeout, addr=addr)
             return reply[:count]
         return b""
 
-    def _clear_talker(self, dev, addr, timeout, error=None):
-        """CLK still held after a memory-read: UNTALK, then a reset by state; whether it was."""
+    def _clear_talker(self, dev, timeout, error=None, addr=None):
+        """A drive holding CLK: ATN and UNTALK, then a reset by state if a line stays held.
+
+        Returns whether CLK was held (docs/spec/iec.md#jiffydos-detection).
+        """
         adapter = self.adapter
-        if not (adapter.raw and adapter.caps & Caps.raw) or not adapter.lines() & Lines.CLK:
+        if not (adapter.raw and adapter.caps & Caps.raw):
+            return False
+        held = adapter.lines() & (Lines.CLK | Lines.DATA)
+        if not held & Lines.CLK:
             return False
         self._end_quietly(self.iec.untalk, timeout)
-        values = {"device": dev, "address": f"0x{addr:04x}", "held": "CLK", "error": error}
+        values = {"device": dev, "held": line_names(held), "error": error}
+        if addr is not None:
+            values["address"] = f"0x{addr:04x}"
         try:
-            adapter.wait_lines(Lines.CLK, Lines(0), timeout=TALKER_RELEASE_S)
+            adapter.wait_lines(Lines.CLK | Lines.DATA, Lines(0), timeout=TALKER_RELEASE_S)
             values["cleared_by"] = "UNTALK"
         except XumerTimeout:
             result = adapter.reset_bus()
             values["cleared_by"] = "reset by state"
             values["reset"] = {"attempts": result.attempts, "settle_s": result.settle_s}
+        self.talkers_cleared += 1
         adapter.notify("talker recovered", values)
         return True
 

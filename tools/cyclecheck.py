@@ -318,13 +318,13 @@ IEC_RESPONSES = (
 HALF_WRAP_CLOCKS = 32768
 
 
-def check_iecwait(section, code, points, consts, spec, report):
-    """The IEC wait loop: sample period, stamp and act offsets, the response bounds."""
-    trace, iec = spec["trace"], spec["iec"]
-    sample, stamp, act = points["sample"], points["stamp"], points["act"]
-    back = paths(code, sample, {points["loop"]})
-    idle = [c for end, c, trail in back if end is not None and stamp not in trail]
-    change = [c for end, c, trail in back if end is not None and stamp in trail]
+def check_wait(section, code, points, consts, spec, report):
+    """A wait loop's sample period, its stamp and act offsets; (wait paths, act paths) clocks."""
+    trace = spec["trace"]
+    sample, stamp, act, loop = points["sample"], points["stamp"], points["act"], points["loop"]
+    back = paths(code, sample, {loop, act})
+    idle = [c for end, c, trail in back if end == loop and stamp not in trail]
+    change = [c for end, c, trail in back if end == loop and stamp in trail]
     most = trace["active_sample_max_clocks"]
     report.row(section, "sample period", f"<= {most}", sorted(set(idle)), max(idle) <= most)
     after = trace["sniff_after_event_max_clocks"]
@@ -334,14 +334,25 @@ def check_iecwait(section, code, points, consts, spec, report):
     report.exact(
         section,
         "sample -> timestamp read",
-        consts["xc_iecwait_stamp_offset"],
-        ending(paths(code, sample, {stamp, points["loop"]}), stamp),
+        consts[f"xc_{section}_stamp_offset"],
+        ending(paths(code, sample, {stamp, loop}), stamp),
     )
-    acting = ending(paths(code, sample, {act, points["loop"]}), act)
-    report.exact(section, "sample -> act write", consts["xc_iecwait_act_clocks"], acting)
-    for name, key in IEC_RESPONSES:
-        limit = iec[key] * CLOCKS_PER_MS // 1000
+    acting = ending(paths(code, sample, {act, loop}), act)
+    report.exact(section, "sample -> act write", consts[f"xc_{section}_act_clocks"], acting)
+    return idle + change, acting
+
+
+def response_rows(section, acting, responses, spec, report):
+    """Each IEC response bound against the sample to act clocks."""
+    for name, key in responses:
+        limit = spec["iec"][key] * CLOCKS_PER_MS // 1000
         report.row(section, name, f"<= {limit}", max(acting), max(acting) <= limit)
+
+
+def check_iecwait(section, code, points, consts, spec, report):
+    """The IEC wait loop: sample period, stamp and act offsets, the response bounds."""
+    waits, acting = check_wait(section, code, points, consts, spec, report)
+    response_rows(section, acting, IEC_RESPONSES, spec, report)
     limit_max = consts["xc_iecwait_limit_max"]
     report.row(
         section,
@@ -350,9 +361,60 @@ def check_iecwait(section, code, points, consts, spec, report):
         limit_max,
         limit_max < HALF_WRAP_CLOCKS,
     )
-    longest = limit_max + max(idle + change)
+    longest = limit_max + max(waits)
     bound = spec["usb"]["timing"]["control_service_max_ms"] * CLOCKS_PER_MS
     report.row(section, "longest path", f"<= {bound}", longest, longest <= bound)
+
+
+IECSEND_BITS = 8
+
+
+def check_iecsend(section, code, points, consts, spec, report):
+    """The byte send: its wait loop, then CLK held per bit within the set-up and hold bounds.
+
+    The first bit's hold runs from the act write, each later one from the
+    previous bit's CLK assertion through the gap and the DATA set-up.
+    """
+    waits, acting = check_wait(section, code, points, consts, spec, report)
+    response_rows(section, acting, IEC_RESPONSES[::2], spec, report)
+    iec, per_us = spec["iec"], CLOCKS_PER_MS // 1000
+    hold, release, assert_ = points["hold"], points["release"], points["assert"]
+    first = ending(paths(code, points["act"], {release}), release)
+    setup = ending(paths(code, hold, {release}), release)
+    report.exact(section, "DATA write -> CLK released", iec["talker_bit_setup_us"] * per_us, setup)
+    valid = ending(paths(code, release, {assert_}), assert_)
+    report.exact(
+        section, "CLK released -> CLK asserted", iec["talker_data_valid_us"] * per_us, valid
+    )
+    after = paths(code, assert_, {hold, points["exit"]})
+    gap = ending(after, hold)
+    report.exact(section, "CLK asserted -> next DATA write", consts["xc_iecsend_gap_clocks"], gap)
+    held = first + [g + c for g in gap for c in setup]
+    report.exact(section, "CLK held, every bit as traced", consts["xc_iecsend_hold_clocks"], held)
+    low, high = iec["talker_bit_setup_us"] * per_us, iec["talker_bit_hold_max_us"] * per_us
+    report.row(
+        section,
+        "CLK held per bit",
+        f"{low} to {high}",
+        sorted(set(held)),
+        low <= min(held) and max(held) <= high,
+    )
+    bits = loads_before(code, hold, "r25")
+    report.row(section, "bits loaded", IECSEND_BITS, bits, bits == [IECSEND_BITS])
+    byte = IECSEND_BITS * (max(held) + max(valid))
+    span = consts["xc_iecsend_limit_max"] + max(waits) + max(acting) + byte
+    span += max(ending(after, points["exit"]))
+    report.row(
+        section,
+        "wait and byte under half a wrap",
+        f"< {HALF_WRAP_CLOCKS}",
+        span,
+        span < HALF_WRAP_CLOCKS,
+    )
+    longest = max(c for _, c, _ in paths(code, points["enter"], {points["start"]})) + span
+    report.row(
+        section, "longest path", f"<= {limit_clocks(spec)}", longest, longest <= limit_clocks(spec)
+    )
 
 
 DETECTS = (("detect", "found"), ("detect1", "found1"), ("detect2", "found2"))
@@ -620,6 +682,10 @@ RULES = {
     "sniff": (check_sniff, {"enter", "exit", "sync", "loop", "sample", "stamp", "bank"}),
     "release": (check_release, {"enter", "exit", "release", "loop", "sample"}),
     "iecwait": (check_iecwait, {"enter", "exit", "start", "loop", "sample", "stamp", "act"}),
+    "iecsend": (
+        check_iecsend,
+        {"enter", "exit", "start", "loop", "sample", "stamp", "act", "hold", "release", "assert"},
+    ),
 }
 
 

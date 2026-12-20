@@ -5,6 +5,7 @@
 #include "bus.h"
 #include "engine.h"
 #include "fast.h"
+#include "timed.h"
 
 #define STEP_CLOCKS XU_CLOCKS_PER_US
 #define ATN XU_LINE(ATN)
@@ -118,6 +119,16 @@ static void dev_atn(fake_dev_t *d) {
   }
 }
 
+static void dev_hold(fake_dev_t *d, uint32_t held) {
+  if (!d->holds || held < d->hold_min) {
+    d->hold_min = held;
+  }
+  if (held > d->hold_max) {
+    d->hold_max = held;
+  }
+  d->holds++;
+}
+
 static void dev_listen(fake_dev_t *d) {
   switch (d->state) {
   case D_L_READY:
@@ -133,8 +144,10 @@ static void dev_listen(fake_dev_t *d) {
     if (asserted(CLK)) {
       d->bit = 0;
       d->shift = 0;
+      d->clk_at = fake.fine;
       d->state = D_L_LOW;
-    } else if (d->state == D_L_START && d->timer > DEV_EOI_US) {
+    } else if (d->state == D_L_START && d->timer > DEV_EOI_US &&
+               !d->no_eoi_ack) {
       d->lines |= DATA;
       d->eoi = 1;
       d->timer = 0;
@@ -142,13 +155,14 @@ static void dev_listen(fake_dev_t *d) {
     }
     return;
   case D_L_EOI:
-    if (d->timer >= DEV_EOI_HOLD_US) {
+    if (d->timer >= DEV_EOI_HOLD_US && !d->eoi_ack_stuck) {
       d->lines &= (uint8_t)~DATA;
       d->state = D_L_START2;
     }
     return;
   case D_L_LOW:
     if (!asserted(CLK)) {
+      dev_hold(d, fake.fine - d->clk_at);
       if (!asserted(DATA)) {
         d->shift = (uint8_t)(d->shift | (1U << d->bit));
       }
@@ -157,6 +171,7 @@ static void dev_listen(fake_dev_t *d) {
     return;
   default:
     if (asserted(CLK)) {
+      d->clk_at = fake.fine;
       if (++d->bit < 8) {
         d->state = D_L_LOW;
         return;
@@ -322,6 +337,42 @@ void xu_hw_wait(xu_wait_t *w) {
       return;
     }
     fake.fine += STEP_CLOCKS;
+  }
+}
+
+/* Fine time on by clocks, the device stepped from the current time on. */
+static void fake_run(uint32_t clocks) {
+  uint32_t end = fake.fine + clocks;
+  while (fake.fine < end) {
+    dev_step();
+    fake.fine = end - fake.fine > STEP_CLOCKS ? fake.fine + STEP_CLOCKS : end;
+  }
+}
+
+void xu_hw_send_byte(xu_wait_t *w, uint8_t byte, uint8_t outputs) {
+  uint8_t clk = (uint8_t)((outputs & ~(CLK | DATA)) | CLK);
+  w->mask = DATA;
+  w->value = 0;
+  w->act = XU_WAIT_NO_ACT;
+  if (w->limit > XU_IECSEND_LIMIT_MAX) {
+    w->limit = XU_IECSEND_LIMIT_MAX;
+  }
+  xu_hw_wait(w);
+  if (!w->met) {
+    return;
+  }
+  fake.sends++;
+  fake_run(XU_IECSEND_ACT_CLOCKS);
+  for (uint8_t i = 0; i < 8; i++) {
+    uint8_t held = (uint8_t)(clk | (((byte >> i) & 1) ? 0 : DATA));
+    if (i) {
+      fake_run(XU_IECSEND_GAP_CLOCKS);
+    }
+    fake.outputs = held;
+    fake_run(i ? XU_IECSEND_SETUP_CLOCKS : XU_IECSEND_HOLD_CLOCKS);
+    fake.outputs = (uint8_t)(held & ~CLK);
+    fake_run(XU_IECSEND_VALID_CLOCKS);
+    fake.outputs = clk;
   }
 }
 
