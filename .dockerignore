@@ -6,3 +6,4 @@ artifacts
 .pytest_cache
 .coverage
 firmware/build
+.fixturecache

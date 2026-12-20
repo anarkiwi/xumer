@@ -1,0 +1,14 @@
+[fixtures.dos1541]
+filename = "dos1541-325302-01+901229-05.bin"
+sha256 = "d1d45afb46fd4e2b48d93ca367b889d75654a3b7acf73044e51f6d880c09369e"
+sources = ["https://raw.githubusercontent.com/VICE-Team/svn-mirror/r46192/vice/data/DRIVES/dos1541-325302-01+901229-05.bin"]
+
+[fixtures.dos1571]
+filename = "dos1571-310654-05.bin"
+sha256 = "1fd73459b54a72a737609a879c283645acc37835de2c121633153db9fac81d45"
+sources = ["https://raw.githubusercontent.com/VICE-Team/svn-mirror/r46192/vice/data/DRIVES/dos1571-310654-05.bin"]
+
+[fixtures.dos1581]
+filename = "dos1581-318045-02.bin"
+sha256 = "8f689277f36be357f5f105e6e606c35c42e73c581cdeec14b58f31850dfbcfcb"
+sources = ["https://raw.githubusercontent.com/VICE-Team/svn-mirror/r46192/vice/data/DRIVES/dos1581-318045-02.bin"]

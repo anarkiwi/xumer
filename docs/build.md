@@ -152,3 +152,33 @@ xumer verify --stage 0 --hex artifacts/firmware/minimal.hex \
 The tool rescans USB with a new libusb context at every poll, so it sees
 devices re-enumerate without udev, as in a container. Restoring the previous firmware:
 [hardware](spec/hardware.md#restore-to-the-previous-firmware).
+
+## Offline emulation
+
+The Docker `fixtures` stage uses pyfixturecache to fetch and verify the stock
+drive ROMs from `fixtures.toml`. CI caches that layer separately from source
+changes and runs the checks with networking disabled. The `drivecode`
+stage extracts a pinned nybulah release. Neither fixture set enters the
+firmware export or the wheel.
+
+For local runs after installing development dependencies:
+
+```sh
+fixturecache fetch fixtures.toml
+fixturecache verify fixtures.toml
+FIXTURECACHE_OFFLINE=1 pytest -o addopts= tests/test_emubus.py
+```
+
+Use `fixturecache prime fixtures.toml --from-dir DIR` to populate the cache
+from local files. Set `XUMER_JD_ROMS` to a private directory containing
+`jd1541.bin`, `jd1571.bin` and `jd1581.bin` to include JiffyDOS. Keep it
+outside Docker build contexts and shared caches. `XUMER_DRIVE_CODE` selects
+a local nybulah drive-code export for transport tests.
+
+`EmuBus.build` accepts per-unit Drive options, including disk, expansion,
+jitter and seed. `bus.save()` snapshots the virtual host and native drive
+bus together. Use `bus.load(snapshot)` on that same instance to rerun a
+sequence without a new boot. Snapshots stay in memory and are specific to
+one bus. The double-clock test switches the VIA after the ROM enters the
+receiver. It checks the JiffyDOS instruction path at the maximum specified
+hold and at a deliberately extended hold.

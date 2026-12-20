@@ -18,9 +18,7 @@ covers every entry, including decisions whose original wording is historical.
   Capture the abort path on hardware.
 - **97** — Does nybulah use the same clock-switch sequence in all its
   own sessions? Stage 3 uses the clock program before saving port A.
-- **118, 128** — Which transfer hung device 10, and does every supported
-  DOS interpret M-R count zero as 256? Preserve the 255-byte limit and
-  page boundaries pending per-ROM evidence.
+- **118** — Which transfer hung device 10?
 - **120** — How should the build verify the compiled C interval from
   CLK assertion to DATA write? The timer bounds the following delay.
   The assembly checker provides no proof for the C path.
@@ -31,6 +29,7 @@ covers every entry, including decisions whose original wording is historical.
 
 | Entries | Decision and current reference |
 |---|---|
+| 128 | Count zero returned a page and CR on the three stock and three locally tested JiffyDOS ROMs. Keep the explicit 255-byte bound for compatibility with unidentified ROMs. |
 | 1–9, 12–14, 16–22, 24–30, 32, 35–54 | [Clean-room sources](../cleanroom.md), [hardware](hardware.md), [timing](timing.md), [USB](usb.md) and [transports](transports.md). The Dockerfile pins LUFA and the AVR toolchain. requirements.txt pins the ROM table provider. The testing ID is for locally built firmware. |
 | 55–58, 62–63, 69, 71–72 | [USB command handling](usb.md#bulk-framing), [abort](usb.md#abort) and [IEC roles](iec.md#held-lines-between-commands). The release timeout comes from the timer width. |
 | 59–61, 73–75 | [Trace limits and timestamps](trace.md). |

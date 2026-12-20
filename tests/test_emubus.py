@@ -5,10 +5,11 @@ import pathlib
 import struct
 
 import pytest
-from vagrant_moses.roms import drive_rom
+from fixturecache import Cache, Manifest
+from vagrant_moses.roms import DRIVE_ROMS
 
 from xumer import emubus
-from xumer.dos import CR, in_page, memory_chunk
+from xumer.dos import CR, MR_CHUNK, in_page, memory_chunk
 from xumer.emubus import A, C, D, R, BusError, EmuBus, Timing
 from xumer.spec import SPEC
 
@@ -43,8 +44,15 @@ EARLIER_HOST_GAP_US = 1000
 
 
 def stock_roms():
-    """The drives' DOS ROMs through vagrant-moses' fetch."""
-    return {model: drive_rom(model) for model in set(emubus.MODELS.values())}
+    """Resolve the ROMs by the same digests used by drive identification."""
+    manifest = Manifest.load(pathlib.Path(__file__).parents[1] / "fixtures.toml")
+    cache = Cache()
+    result = {}
+    for model in emubus.MODELS.values():
+        key = f"dos{model}"
+        assert manifest[key].sha256 == DRIVE_ROMS[key].sha256
+        result[model] = cache.resolve(manifest[key]).read_bytes()
+    return result
 
 
 def jiffydos_roms(folder):
@@ -69,7 +77,7 @@ def read_memory(bus, dev, addr, count):
     out = b""
     while len(out) < count:
         at = addr + len(out)
-        reply = memory_read(bus, dev, at, memory_chunk(at, count - len(out)))
+        reply = memory_read(bus, dev, at, memory_chunk(at, min(MR_CHUNK, count - len(out))))
         assert reply[-1] == CR
         out += reply[:-1]
     return out
@@ -238,3 +246,60 @@ def test_dos_answers_atn_with_data_only_while_clk_is_held(roms, unit):
     assert lines_after(bus, A | C, 10_000) == A | C | D
     assert lines_after(bus, C, 1000) == C
     assert lines_after(bus, 0, 1000) == 0
+
+
+def test_restore_shared_bus(roms):
+    bus = EmuBus.build(roms, options={8: {"expansion": [(0x2000, 0x3000)]}})
+    bus.drives[8].write(0x2000, b"saved")
+    bus.talk(9)
+    checkpoint = bus.save()
+    expected_reply = bus.talk(10)
+    expected_end = (bus.t, bus.talks, bus.edges.copy(), bus.out, bus.frame)
+    bus.drives[8].write(0x2000, b"other")
+    bus.put(A | C)
+    bus.idle(1000)
+    bus.load(checkpoint)
+    assert bytes(bus.drives[8].read(0x2000, 5)) == b"saved"
+    assert bus.talk(10) == expected_reply
+    assert (bus.t, bus.talks, bus.edges, bus.out, bus.frame) == expected_end
+    with pytest.raises(ValueError, match="another bus"):
+        EmuBus.build(roms, models={8: "1571"}).load(checkpoint)
+
+
+def test_full_page_memory_read(roms):
+    """Compare the DOS count-zero convention with page-safe chunking."""
+    bus = EmuBus.build(roms)
+    for unit in UNITS:
+        page = read_memory(bus, unit, 0xFF00, 256)
+        bus.command(unit, b"M-R\x00\xff\x00")
+        assert bus.talk(unit, 258) == page + bytes([CR])
+
+
+class DoubleClockReceiver(EmuBus):
+    """Change the VIA clock after DOS selects the standard IEC receiver."""
+
+    def wait(self, mask, low, us, release=False):
+        result = super().wait(mask, low, us, release)
+        if mask == D and low == 0 and result is not None:
+            self.go()
+            drive = self.drives[8]
+            drive.write(0x180F, bytes([drive.cpu_read(0x180F) | 0x20]))
+        return result
+
+
+@pytest.mark.parametrize("extended", [False, True])
+def test_1571_double_clock(roms, extended):
+    """Trace the receive loop and JiffyDOS timeout check on a TALK address."""
+    hold = emubus.IEC["talker_bit_hold_max_us"] * (2 if extended else 1)
+    timing = Timing(bit_setup_us=hold - Timing().data_setup_us)
+    bus = DoubleClockReceiver.build(roms, timing, models={8: "1571"})
+    drive = bus.drives[8]
+    bus.talker_start(True)
+    drive.set_trace(True)
+    bus.send(emubus.IEC["talk"] + 8, atn=True)
+    bus.go()
+    assert drive.hz == 2_000_000
+    if roms["1571"] != stock_roms()["1571"]:
+        pcs = drive.take_trace()["inst"]["pc"]
+        assert 0xB140 in pcs
+        assert (0xB3A8 in pcs) == extended
