@@ -260,7 +260,7 @@ static void close_out(xu_engine_t *e, uint32_t now) {
 
 /* Coarse ticks now: the command's start plus its fine time. */
 static uint32_t coarse(const xu_engine_t *e) {
-  return e->start + xu_hw_fine_now() / XU_TIMER_DIVIDER;
+  return e->start + xu_hw_fine_ticks();
 }
 
 static void done(xu_engine_t *e, uint32_t now, uint8_t code) {

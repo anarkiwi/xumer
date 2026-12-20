@@ -104,6 +104,8 @@ typedef struct {
 void xu_hw_fine_begin(void);
 void xu_hw_fine_end(void);
 uint32_t xu_hw_fine_now(void);
+/* Elapsed coarse ticks since fine_begin, including full fine-time wraps. */
+uint32_t xu_hw_fine_ticks(void);
 
 /* Run a wait. Fills met, lines (at the match, or the last sample), t (fine
  * time of the match or of the end), the edges seen and how many were lost. */

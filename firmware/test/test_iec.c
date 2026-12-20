@@ -860,7 +860,21 @@ static void test_atn_gap(void) {
   }
 }
 
+static void test_long_iec(void) {
+  setup(HARNESS_FULL);
+  fake_device(DEV, 0, 0);
+  command(XU_OPS_IEC_UNLISTEN, 0, 0, 0, 0, 0, XU_USB_TIMEOUT_MAX_MS);
+  CHECK(!xu_engine_poll(&engine, now));
+  CHECK(fake.fine_on);
+  fake.clock += UINT64_C(1) << 32;
+  now += (UINT64_C(1) << 32) / XU_TIMER_DIVIDER;
+  CHECK(run_timed(POLLS));
+  CHECK_EQ(op_status(), XU_STATUS_OK);
+  CHECK_EQ(engine.bus_end, engine.start + fake.clock / XU_TIMER_DIVIDER);
+}
+
 void test_iec(void) {
+  test_long_iec();
   test_receive_section();
   test_listener_byte_bound();
   test_atn_gap();
