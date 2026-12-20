@@ -41,11 +41,6 @@ class RawApp(FakeApp):
         super().release()
         self._sync()
 
-    def _op_lines_set(self, params):
-        mask, value = params
-        self.outputs = Lines((self.outputs & ~mask) | (value & mask))
-        self._status(Status.ok, detail=int(self.outputs))
-
     def _wait(self, mask, value, us):
         bus = self._sync()
         start = bus.t
