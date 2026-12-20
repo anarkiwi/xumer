@@ -143,7 +143,7 @@ which nybulah derives from the ROMs as 28.64 s, rounded up (the
 
 | Bound | Value | Derivation |
 |---|---|---|
-| gap between bits of an ATN byte | at most `talker_bit_setup_us` after the bit's DATA write, by construction | the adapter holds CLK between two bits for the bit set-up delay only. The delay starts at the DATA write, which follows the previous bit's CLK assertion with no wait, poll or USB service between them. USB is polled between commands and steps, never inside a byte, and the firmware enables no interrupts, so nothing can lengthen the gap. A JiffyDOS drive looks for a longer pause before an ATN byte's last bit ([notes](notes.md) 119); the adapter never makes one. The cycle checker covers the assembly sections; this path is C, timed by the hardware timer as a minimum ([iec](iec.md#adapter-obligations)) |
+| CLK held per sent bit | between `talker_bit_setup_us` and `talker_bit_hold_max_us`, on every bit, proven by the cycle checker | the whole sent byte is one assembly timed section with no trace write, USB service or interrupt inside it ([iec](iec.md#jiffydos-detection)). The earlier "by construction" bound on a C path did not hold: stage 2 measured 175–317 µs |
 
 ## Loop tables
 
