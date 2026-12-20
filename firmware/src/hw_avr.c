@@ -98,10 +98,14 @@ uint32_t xu_hw_fine_now(void) {
   return (fine.wraps << 16) | t;
 }
 
+uint32_t xu_hw_fine_ticks(void) {
+  uint16_t t = (uint16_t)xu_hw_fine_now();
+  return xu_fine_ticks(fine.wraps, t);
+}
+
 uint32_t xu_hw_now(void) {
   if (fine.on) {
-    uint16_t t = (uint16_t)xu_hw_fine_now();
-    return fine.base + xu_fine_ticks(fine.wraps, t);
+    return fine.base + xu_hw_fine_ticks();
   }
   return xu_clock_advance(&clock, TCNT1);
 }
@@ -123,8 +127,7 @@ void xu_hw_fine_end(void) {
   if (!fine.on) {
     return;
   }
-  uint16_t t = (uint16_t)xu_hw_fine_now();
-  uint32_t elapsed = xu_fine_ticks(fine.wraps, t);
+  uint32_t elapsed = xu_hw_fine_ticks();
   TCCR1B = 0;
   TIFR1 = 1 << TOV1;
   TCNT1 = 0;
@@ -215,7 +218,7 @@ static uint32_t unwrap(uint32_t base, uint16_t stamp) {
  * fine time of its last stamp. */
 static void fine_after(uint32_t last) {
   TIFR1 = 1 << TOV1;
-  fine.wraps = last >> 16;
+  fine.wraps = xu_extend_wraps(fine.wraps, last);
   if (TCNT1 < (uint16_t)last) {
     fine.wraps++;
   }

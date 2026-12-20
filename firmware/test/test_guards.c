@@ -66,6 +66,8 @@ static void test_clock(void) {
 /* Fine time in ticks past the 32-bit span of fine clocks: a wait of an hour
  * keeps counting forward. */
 static void test_fine_ticks(void) {
+  CHECK_EQ(xu_extend_wraps(65535, 0x00010001UL), 65537);
+  CHECK_EQ(xu_extend_wraps(65537, 0x0001FFFFUL), 65537);
   CHECK_EQ(xu_fine_ticks(0, 63), 0);
   CHECK_EQ(xu_fine_ticks(0, 64), 1);
   CHECK_EQ(xu_fine_ticks(1, 0), 1024);

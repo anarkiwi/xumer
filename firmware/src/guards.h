@@ -58,6 +58,11 @@ uint32_t xu_ms_to_ticks(uint32_t ms, uint32_t ticks_per_s);
 #define XU_FINE_CLOCKS_PER_TICK 64U
 uint32_t xu_fine_ticks(uint32_t wraps, uint16_t counter);
 
+/* Extend a receive stamp within 2^32 clocks of the last timer sample. */
+static inline uint32_t xu_extend_wraps(uint32_t wraps, uint32_t stamp) {
+  return wraps + (uint16_t)((stamp >> 16) - wraps);
+}
+
 void xu_enum_guard_init(xu_enum_guard_t *guard, uint32_t now, uint32_t limit);
 
 /* Returns 1 when the guard fires: limit ticks passed since start and the

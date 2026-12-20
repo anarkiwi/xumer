@@ -315,7 +315,12 @@ static void dev_step(void) {
 
 void xu_hw_fine_begin(void) {
   fake.fine_on = 1;
+  fake.fine_start = fake.clock;
   fake.fine = 0;
+}
+
+uint32_t xu_hw_fine_ticks(void) {
+  return (uint32_t)((fake.clock - fake.fine_start) / XU_TIMER_DIVIDER);
 }
 
 void xu_hw_fine_end(void) { fake.fine_on = 0; }
