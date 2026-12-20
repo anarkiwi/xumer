@@ -72,8 +72,13 @@ order that leaves powered drives in their DOS idle state:
    input reads released within R (release_time). SRQ is pulsed at most 4
    times so idle fast-serial drives do not take it as a byte. ATN next: if
    DATA answers within 1 ms, drives are present, which is reported and is
-   not an error. RESET last, skipped with `--no-reset`, followed by the
-   settle wait when drives are present.
+   not an error. RESET last, skipped with `--no-reset`. While RESET is
+   asserted, drives may assert CLK or DATA as part of their reset; that is
+   the drives, not cross-talk, so with drives present a change on CLK or
+   DATA is reported as the drives' answer and not judged (found at stage 1:
+   one run saw DATA during RESET, the next none). A change on ATN or SRQ is
+   still cross-talk. The RESET loopback is followed by a reset by state
+   ([iec](iec.md#reset-by-state)) when drives are present.
 5. Timer: a sniff of 10 s on the idle bus. TIME records are compared with
    the host clock and must agree within 200 ppm. This needs no pull-ups.
 6. Report: bus powered or unpowered, the five line levels read in step 2,
