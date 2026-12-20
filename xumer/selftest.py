@@ -149,52 +149,70 @@ class Selftest:  # pylint: disable=too-many-instance-attributes
         """Wait up to IDLE_S for lines to read released; whether they did."""
         return self.adapter.released(lines, timeout=IDLE_S)
 
-    def presence(self):
-        """ATN with CLK held: DOS holds DATA while CLK is held; then ATN, CLK released."""
+    def _attention(self, *, probe):
+        """Hold CLK until DOS leaves ATN service and releases DATA."""
         adapter = self.adapter
-        values = {"idle": self._idle(ALL_LINES)}
+        before = Lines(0)
         try:
-            adapter.set_lines(assert_=PRESENCE)
+            if not probe:
+                adapter.set_lines(assert_=Lines.CLK)
+                before = adapter.lines()
+            adapter.set_lines(assert_=PRESENCE if probe else Lines.ATN)
             self.clock.sleep(ATN_ANSWER_S)
             seen = adapter.lines()
             adapter.set_lines(release=Lines.ATN)
-            values["released"] = self._idle(Lines.DATA)
+            return before, seen, self._idle(Lines.DATA)
         finally:
             adapter.set_lines(release=PRESENCE)
-        self.drives_present = values["idle"] and bool(seen & Lines.DATA)
-        values["answer"] = line_names(seen & ~PRESENCE)
-        return values
+
+    def presence(self):
+        """Detect the DATA acknowledgement only on an initially idle bus."""
+        idle = self._idle(ALL_LINES)
+        _, seen, released = self._attention(probe=True)
+        self.drives_present = idle and bool(seen & Lines.DATA)
+        return {"idle": idle, "released": released, "answer": line_names(seen & ~PRESENCE)}
 
     def loop_line(self, line):
         """Assert one line on an idle bus, check only it changed, release, time the release."""
         adapter = self.adapter
         idle = self._idle(ALL_LINES)
         before = adapter.lines()
-        adapter.set_lines(assert_=line)
-        if line == Lines.ATN:
-            self.clock.sleep(ATN_ANSWER_S)
-        seen = adapter.lines()
-        adapter.set_lines(release=line)
+        values = {} if idle else {"busy_before": line_names(before)}
+        guarded = line == Lines.ATN and self.drives_present
+        if guarded:
+            before, seen, released = self._attention(probe=False)
+            values["released"] = released
+        else:
+            try:
+                adapter.set_lines(assert_=line)
+                seen = adapter.lines()
+            finally:
+                adapter.set_lines(release=line)
         changed = (seen ^ before) & ~line
-        if line == Lines.ATN and self.drives_present:
+        if guarded:
             changed &= ~Lines.DATA
         answer = None
         if line == Lines.RESET and self.drives_present:
             answer = changed & RESET_ANSWER
             changed &= ~RESET_ANSWER
-        values = {"asserted": bool(seen & line), "crosstalk": line_names(changed)}
-        if not idle:
-            values["busy_before"] = line_names(before)
+        values.update(asserted=bool(seen & line), crosstalk=line_names(changed))
         if answer is not None:
             values["drives_answer"] = line_names(answer)
         try:
-            values["release_us"] = round(adapter.release_time(line), 4)
+            rise = adapter.release_time(line, hold_us=0) if guarded else adapter.release_time(line)
+            values["release_us"] = round(rise, 4)
         except XumerTimeout:
             values["release_us"] = None
         reset_ok = True
         if answer is not None:
             reset_ok = self._reset_by_state(values)
-        ok = idle and values["asserted"] and not changed and values["release_us"] is not None
+        ok = (
+            idle
+            and values.get("released", True)
+            and values["asserted"]
+            and not changed
+            and values["release_us"] is not None
+        )
         return ok and reset_ok and values["release_us"] <= RISE_US, values
 
     def _reset_by_state(self, values):

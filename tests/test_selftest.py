@@ -144,7 +144,7 @@ def test_late_data_release_fails_probe(clock):
     board = full_board(clock, powered=True, drives=True)
     board.iec.atn_release_s = 0.15
     ok, _, checks = run(clock, board, no_reset=True)
-    assert not ok and checks["loopback"].values["failed"] == ["presence"]
+    assert not ok and checks["loopback"].values["failed"] == ["presence", "ATN"]
 
 
 def test_probe_releases_outputs_on_error(clock, monkeypatch):
@@ -158,3 +158,16 @@ def test_probe_releases_outputs_on_error(clock, monkeypatch):
         with pytest.raises(RuntimeError, match="sample failed"):
             Selftest(adapter, clock).presence()
         assert not board.present().outputs
+
+
+def test_clock_held_during_dos_attention(clock, monkeypatch):
+    board = full_board(clock, powered=True, drives=True)
+    edge = board.iec.atn_edge
+
+    def require_clock(asserted, now):
+        assert board.present().outputs & Lines.CLK
+        edge(asserted, now)
+
+    monkeypatch.setattr(board.iec, "atn_edge", require_clock)
+    ok, _, checks = run(clock, board)
+    assert ok and checks["loopback"].values["ATN"]["released"]

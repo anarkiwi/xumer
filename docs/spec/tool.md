@@ -80,9 +80,14 @@ order that leaves powered drives in their DOS idle state:
    first: assert the output, the input reads asserted, and no other input
    changes; release, and the input reads released within R
    (release_time). SRQ is pulsed at most 4 times so idle fast-serial drives
-   do not take it as a byte. ATN next: alone, with CLK released, DOS pulls
-   DATA and lets it go again within about 1 ms, so with drives present a
-   DATA change is not judged. RESET last, skipped with `--no-reset`. While RESET is
+   do not take it as a byte. With drives present, hold CLK
+   before asserting ATN, compare the inputs against that baseline, and
+   release ATN and wait for DATA release before releasing CLK. This
+   checks ATN against SRQ and RESET. CLK is already asserted, so a
+   one-way ATN-to-CLK fault requires a drive-free check. Use zero extra
+   hold for the separate ATN release-time pulse so it ends before DOS
+   can enter byte reception. Without drives, test ATN like CLK.
+   RESET last, skipped with `--no-reset`. While RESET is
    asserted, drives may assert CLK or DATA as part of their reset; that is
    the drives, not cross-talk, so with drives present a change on CLK or
    DATA is reported as the drives' answer and not judged (found at stage 1:
