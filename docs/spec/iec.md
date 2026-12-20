@@ -189,6 +189,13 @@ assembly, and the cycle checker bounds them ([timing](timing.md)).
 
 ### Op semantics
 
+RESET or ATN held at entry can give bus_busy. The adapter rejects
+devices above 30, listen/talk secondaries above 31 except 0xFF (none),
+open/close channels above 15 and iec_atn after values above 2.
+The host accepts devices 4–30 and secondaries 0–15. After release,
+allow `rise_clocks` before testing that line. Apply `between_bytes_us`
+within each ATN or data phase only.
+
 | Op | Bus sequence |
 |---|---|
 | iec_listen dev sa | ATN: LISTEN dev, then 0x60+sa unless sa = 0xFF. Release ATN, stay talker (CLK asserted) |
@@ -207,6 +214,10 @@ is what every IEC op gets; the host reports it as "bus unpowered: no
 pull-ups" when the status's bus lines show ATN, CLK and DATA asserted.
 
 ### Presence
+
+Before releasing CLK as talker for each byte, check that a listener
+holds DATA. Report `no_device` if DATA is released, including at the
+secondary address after an unaddressed primary.
 
 A device is present if, after iec_talk dev 15, it asserts CLK within
 `turnaround_wait_max_us` (100 µs, T_TK max). The host probe reads the

@@ -1,8 +1,46 @@
 # Notes
 
-Open questions, and places where it is not settled whether something is a
-fact (free to restate) or someone's expression (to be designed fresh). Each
-item names what is uncertain and what this spec does for now.
+The numbered entries preserve the evidence and the original questions.
+The topic specifications govern current behaviour. The disposition below
+covers every entry, including decisions whose original wording is historical.
+
+## Questions still open
+
+- **10–11, 31, 34, 64** — What are the unloaded SRQ and RESET levels,
+  visible LED polarity, measured rise times and crystal tolerances on
+  the test hardware? Keep the specified acceptance limits.
+- **15** — Which primary references confirm 1541 mirroring, the 1571
+  and 1581 protect inputs and each DOS job queue extent? Retain the
+  conservative address checks.
+- **23** — Should arbitrary code execution require separate consent?
+  The current API leaves responsibility with the caller.
+- **33** — Can WDIDLE delay a 1581 end byte past the ATN quiet bound?
+  Capture the abort path on hardware.
+- **97** — Does nybulah use the same clock-switch sequence in all its
+  own sessions? Stage 3 uses the clock program before saving port A.
+- **118, 128** — Which transfer hung device 10, and does every supported
+  DOS interpret M-R count zero as 256? Preserve the 255-byte limit and
+  page boundaries pending per-ROM evidence.
+- **120** — How should the build verify the compiled C interval from
+  CLK assertion to DATA write? The timer bounds the following delay.
+  The assembly checker provides no proof for the C path.
+- **129** — What stopped the drive in the 2 MHz sweep? Repeat with a
+  session recording. The USB recovery rules are settled.
+
+## Resolved decisions
+
+| Entries | Decision and current reference |
+|---|---|
+| 1–9, 12–14, 16–22, 24–30, 32, 35–54 | [Clean-room sources](../cleanroom.md), [hardware](hardware.md), [timing](timing.md), [USB](usb.md) and [transports](transports.md). The Dockerfile pins LUFA and the AVR toolchain. requirements.txt pins the ROM table provider. The testing ID is for locally built firmware. |
+| 55–58, 62–63, 69, 71–72 | [USB command handling](usb.md#bulk-framing), [abort](usb.md#abort) and [IEC roles](iec.md#held-lines-between-commands). The release timeout comes from the timer width. |
+| 59–61, 73–75 | [Trace limits and timestamps](trace.md). |
+| 65–68, 70, 83, 87–88, 92, 95, 98–100, 113–117, 121–127, 130 | [Verification](verification.md) and [tool](tool.md). Replay cannot establish a physical clock rate. |
+| 76–78, 90–91, 93, 119 | [IEC](iec.md) and [ATN timing](timing.md#iec-constants). |
+| 79–82, 84–86, 89, 94, 96, 105, 107, 110–111 | [Host API](host-api.md). Keep the wire frame error for a silent talker and consult DOS on an empty failed load. |
+| 101–104, 106, 108–109 | [Transports](transports.md) and [loop tables](timing.md#loop-tables). Release and assertion polls have separate bounds. Grace requires a release sample. |
+| 112 | [Drive code](drivecode.md) uses the manifest's **target_mhz** for each clock program. |
+| 129 (recovery) | [USB](usb.md#bulk-framing) defines dropping unconsumed OUT packets after completion. |
+| 131 | [Host API](host-api.md) specifies incremental recording, memory timeouts and talker recovery. |
 
 ## Fact or expression
 
@@ -287,7 +325,7 @@ with the decision and where the answer now lives.
 ### Raised at stage 1
 
 Raised while implementing stage 1 (the full image). Each states the
-ambiguity and the reading implemented; the specification side decides.
+ambiguity and the reading implemented. See the disposition above.
 
 55. **Raw lines and rejected commands.** Held lines say every command other
     than lines_set starts by releasing raw assertions. Implemented: every
@@ -617,10 +655,8 @@ Raised while implementing fast_open, fast_close and XB.
      0x40, 0x44 and 0x48 "done", "no_index_or_timeout" and "atn". The host
      API has no early stop (ceasing to drain IN); a client that needs one
      limits the stream's length, which ends it truncated.
-112. **Which clock program is which.** The manifest gives both 1571 clock
-     programs purpose `clock` and the same `clock` list, and no field says
-     which speed each one selects. The tool takes clock2_1571.bin for 2 MHz
-     and clock1_1571.bin for 1 MHz from the file names.
+112. **Which clock program is which.** Resolved by the manifest's
+     **target_mhz**. File names have no protocol meaning.
 113. **Stage 3 transfer and stream choices.** verification.md does not say
      these, so the tool makes these choices:
      - Blocks go to 0xC000, as W then R. The first R block is confirmed

@@ -19,3 +19,12 @@ transports and stream decoder; and verification of stages 0 to 3.
 - Open questions: [docs/spec/notes.md](docs/spec/notes.md)
 
 License: Apache-2.0.
+
+## Python clients
+
+Install the host package at an immutable Git commit. In a client project,
+use `xumer @ git+https://github.com/anarkiwi/xumer.git@COMMIT` with the
+full tested commit ID in place of COMMIT. Install Git and libusb 1.0 on
+the host. The wheel includes the generated protocol constants. Build
+firmware separately from the matching checkout. A client pin carries no
+hardware qualification. Only hardware-tested builds receive release tags.

@@ -79,9 +79,8 @@ class MonitorHub:  # pylint: disable=too-many-instance-attributes
     def attach(self, board):
         """Serve the board's timed-transport ops and watch its drives' memory-execute."""
         self.board = board
-        for op in OPS:
-            board.models[op] = self.model
-        for drive in board.iec.devices.values():
+        for dev, drive in board.iec.devices.items():
+            board.register(dev, drive, dict.fromkeys(OPS, self.model))
             drive.on_execute = self.executed
 
     @staticmethod
@@ -219,7 +218,7 @@ class MonitorHub:  # pylint: disable=too-many-instance-attributes
         answer = (0, 0, 0)
         purpose = None if program is None else program.purpose
         if purpose == "clock":
-            s.mhz = 2 if program.file.startswith("clock2") else 1
+            s.mhz = program.target_mhz
             value = (int(memory[PORT_A_1571]) & ~CLOCK_BIT) | (CLOCK_BIT if s.mhz == 2 else 0)
             memory[PORT_A_1571] = memory[CLOCK_SENSE_1571] = value
         elif purpose == "stream" and (s.model != "1571" or s.mhz == 2):

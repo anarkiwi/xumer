@@ -20,6 +20,8 @@ SLACK_DIGITS = 3
 NOT_CONSTANTS = frozenset(
     {
         "allow_io",
+        "target_mhz",
+        "xumer.drivecode.program_from_bytes",
         "authorized_default",
         "bulk_in",
         "bulk_out",

@@ -16,8 +16,7 @@ watch them.
 Timer 1 runs free at the CPU clock: one tick = 62.5 ns
 (`trace.tick_ns`). Records carry the low 16 bits of the tick count. A
 TIME record marks each overflow (every 4096 µs). An EDGE's full time is
-`wraps × 65536 + low`, where `wraps` counts the TIME records before it in
-the trace. The firmware emits TIME and EDGE records in time order: an edge
+`wraps × 65536 + low`, where `wraps` is the count in the latest preceding TIME record. The firmware emits TIME and EDGE records in time order: an edge
 sampled after an overflow follows that overflow's TIME record.
 
 ## Records
@@ -59,6 +58,11 @@ offset is subtracted before the record is written ([timing](timing.md)).
 
 ## Sniff
 
+Count is bytes and detail is records, including END. The record limit is
+the smaller of ⌊in_len / 4⌋ and 2²⁴ − 1. Duration rounds up to a 4096 µs
+overflow period. An overflow occupies a sample slot, allowing 52 clocks
+between samples across that boundary.
+
 The sniff op (param duration_ms, 1 to `sniff_duration_max_ms`) asserts
 nothing. It polls both input ports, masks them to the five line inputs, and
 emits an EDGE on any change. It ends with END and one of:
@@ -73,6 +77,11 @@ always ends by one of the three rules, and the host ends it early by
 ceasing to drain IN (overrun).
 
 ## Active trace
+
+The IN budget covers all records. A traced read can receive at most
+⌊in_len / 4⌋ bytes. The wait loop retains six edges per wait.
+Additional changes set `trace_overrun`. Exhausting record space ends
+the trace with END(overrun) while the command continues.
 
 With the `trace` flag the command runs normally, and its wait loops also
 sample the lines and emit EDGE records. The adapter's output changes and

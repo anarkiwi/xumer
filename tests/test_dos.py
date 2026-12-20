@@ -199,7 +199,9 @@ def test_read_d64(clock, board):
         assert result.errors[3] == 3 and (result.errors == 1).sum() == 682
         assert result.error_sectors == [(1, 3, 21)]
         assert ticks[-1] == (683, 683)
-        assert adapter.dos.read_d64(10, error_info=False).errors is None
+        assert result.to_image() == result.data + result.errors.tobytes()
+        plain = adapter.dos.read_d64(10, error_info=False)
+        assert plain.errors is None and plain.to_image() == result.data
         with pytest.raises(NotSupported):
             adapter.dos.read_d64(9)
         board.iec.devices[10].errors[(2, 0)] = 66

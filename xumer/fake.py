@@ -10,6 +10,7 @@ import struct
 import numpy as np
 
 from xumer import hexfile
+from xumer.models import FakeClock, Outcome, full_identity
 from xumer.backend import CLEAR_HALT, Backend, DeviceInfo, Handle
 from xumer.constants import (
     ALL_LINES,
@@ -98,35 +99,6 @@ MODEL_CAPS = {
 }
 MODEL_OPS = {op for ops in MODEL_CAPS.values() for op in ops}
 STREAM = SPEC["stream"]
-
-
-class FakeClock:
-    """Virtual time: sleep advances it."""
-
-    def __init__(self, start=1000.0):
-        self.now = start
-
-    def monotonic(self):
-        """Current virtual time."""
-        return self.now
-
-    def sleep(self, seconds):
-        """Advance virtual time."""
-        self.now += max(seconds, 0.0)
-
-
-@dataclasses.dataclass(frozen=True)
-class Outcome:
-    """A timed-transport model's status block fields and how long the op took.
-
-    count None: the IN bytes for reads, all OUT bytes when ok for writes.
-    """
-
-    code: Status = Status.ok
-    count: int | None = None
-    detail: int = 0
-    flags: int = 0
-    seconds: float = 0.0
 
 
 @dataclasses.dataclass
@@ -761,6 +733,7 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
             self.flash[:] = image.data
         self.faults = set()
         self.models = {}
+        self._devices = {}
         self.dfu_delay = 1.0
         self.start_delay = 1.0
         self.reboot_delay = 1.0
@@ -776,6 +749,27 @@ class FakeBoard:  # pylint: disable=too-many-instance-attributes
         self._pending = None
         self._guard = None
         self._become(mode, PORF)
+
+    @classmethod
+    def full(cls, clock=None):
+        """Powered full-image simulation without a firmware build."""
+        board = cls(clock or FakeClock(), mode="off")
+        board.flash[:IDENTIFY_BYTES] = np.frombuffer(full_identity(), dtype=np.uint8)
+        board._become("app", PORF)
+        board.iec.powered = True
+        return board
+
+    def register(self, dev, drive, models=None):
+        """Install an IEC device and select its timed transports."""
+        if not 0 <= dev <= DEVICE_MAX or models and not MODEL_OPS.issuperset(models):
+            raise ValueError("invalid device or timed op")
+        self.iec.devices[dev] = drive
+        self._devices[dev] = dict(models or {})
+        self.select(dev)
+
+    def select(self, dev):
+        """Route unaddressed timed commands to one registered device."""
+        self.models = self._devices[dev]
 
     def _become(self, mode, reset_cause, at=None):
         self.address += 1

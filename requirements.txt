@@ -1,4 +1,4 @@
 libusb1==3.4.0
 numpy==2.5.5
 tqdm==4.70.2
-vagrant-moses==0.39.0
+vagrant-moses[images]==0.45.0

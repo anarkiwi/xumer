@@ -42,6 +42,7 @@ class Program:  # pylint: disable=too-many-instance-attributes
     entries: dict
     segments: tuple
     params: dict
+    target_mhz: int | None = None
 
     def parts(self):
         """(address, bytes) of each segment in load order."""
@@ -53,6 +54,15 @@ def _program(directory, item):
     if not path.is_file():
         raise DriveCodeError(f"{path}: missing")
     data = path.read_bytes()
+    return program_from_bytes(item, data)
+
+
+def program_from_bytes(item, data):
+    """Validate a manifest row against its program, including in-memory exports."""
+    path = item["file"]
+    target = item.get("target_mhz")
+    if item["purpose"] == "clock" and target not in (1, 2):
+        raise DriveCodeError(f"{path}: expected target_mhz 1 or 2")
     digest = hashlib.sha256(data).hexdigest()
     if digest != item["sha256"] or len(data) != item["size"]:
         raise DriveCodeError(f"{path}: sha256 {digest}, {len(data)} bytes: not the manifest's")
@@ -60,6 +70,7 @@ def _program(directory, item):
     if any(s.offset + s.size > len(data) for s in segments):
         raise DriveCodeError(f"{path}: a segment runs past the file")
     return Program(
+        target_mhz=target,
         file=item["file"],
         data=data,
         model=str(item["model"]),

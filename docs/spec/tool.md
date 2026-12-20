@@ -17,7 +17,7 @@ progress on stderr with count and rate.
 | `xumer reset` | bus_reset with settle wait; `--hold-ms`, `--settle S`, `--no-settle` |
 | `xumer reset --adapter` | abort (adapter reset, no USB reset); `--reboot` for a watchdog reboot |
 | `xumer selftest` | [selftest](#selftest) |
-| `xumer lines` | read the lines once; `--watch` prints each change (lines_wait loop) until interrupted; `--set`/`--release LINE` (raw) |
+| `xumer lines` | read the lines once; `--watch` prints each change (lines_wait for the opposite level of each line in turn, 20 ms slices) until interrupted; `--set`/`--release LINE` (raw) |
 | `xumer trace --sniff S` | sniff for S seconds; writes records to `--out FILE` (`.npz`: records and decoded events) and prints a summary |
 | `xumer trace --active -- OP ARGS` | run one IEC op (for example `status 8`, `dir 8`, `reset`) with the trace flag and print or save the events |
 | `xumer verify --stage N` | run a hardware checklist stage ([verification](verification.md)) |
@@ -80,7 +80,9 @@ order that leaves powered drives in their DOS idle state:
    still cross-talk. The RESET loopback is followed by a reset by state
    ([iec](iec.md#reset-by-state)) when drives are present.
 5. Timer: a sniff of 10 s on the idle bus. TIME records are compared with
-   the host clock and must agree within 200 ppm. This needs no pull-ups.
+   the host clock and must agree within 200 ppm. Fit device time against
+   the host arrival times of IN reads ending in TIME. Report the fitted
+   slope minus one in ppm. This needs no pull-ups.
 6. Report: bus powered or unpowered, the five line levels read in step 2,
    and, when powered, per-line release time, stuck lines, cross-talk and
    drives seen; clock error.

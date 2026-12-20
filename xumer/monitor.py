@@ -8,6 +8,7 @@ import dataclasses
 import struct
 
 import numpy as np
+from vagrant_moses.images.gcr import speed_zone
 
 from xumer.constants import Lines
 from xumer.errors import TransferError, XumerError, XumerTimeout
@@ -44,7 +45,7 @@ def block_check(command, data=b"", sent_by_xb=False):
 
 def zone_1571(track):
     """The 1571's density zone for a track."""
-    return 3 if track <= 17 else 2 if track <= 24 else 1 if track <= 30 else 0
+    return speed_zone(track)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -168,7 +169,7 @@ class Monitor:
         program = next(
             p
             for p in self.code.programs
-            if p.model == self.model and p.purpose == "clock" and p.file.startswith(f"clock{mhz}")
+            if p.model == self.model and p.purpose == "clock" and p.target_mhz == mhz
         )
         self.load(program)
         self.send_command(program.entry, 0, OP_J)
@@ -185,12 +186,12 @@ class Monitor:
         if self.transport == "srq":
             self.adapter.iec.unlisten()
 
-    def _stream(self, entry, max_bytes):
+    def stream(self, entry, max_bytes, *, timeout=TRANSFER_S):
         """J the stream entry, run the capture stream at once, then read the J response."""
         self.send_command(entry, 0, OP_J)
         result, error = None, None
         try:
-            result = self.adapter.srq_stream(max_bytes, timeout=TRANSFER_S)
+            result = self.adapter.srq_stream(max_bytes, timeout=timeout)
         except TransferError as err:
             result, error = err.partial, str(err)
         return StreamRun(result, error, tuple(self.response()))
@@ -213,7 +214,7 @@ class Monitor:
         self.params(stream, ticks=15, revs=revolutions + 1)
         self.set_clock(2)
         if run is None:
-            done = self._stream(stream.entry, (revolutions + 2) * 10527)
+            done = self.stream(stream.entry, (revolutions + 2) * 10527)
         else:
             done = run(stream.entry)
         self.set_clock(1)
@@ -250,7 +251,7 @@ class Monitor:
         self.write(stream.params["tmo"], [20])
         revolutions = sum(rep for _, rep in entries)
         if run is None:
-            done = self._stream(stream.entry, (2 + revolutions) * (6250 + 64))
+            done = self.stream(stream.entry, (2 + revolutions) * (6250 + 64))
         else:
             done = run(stream.entry)
         self.load(mfm)

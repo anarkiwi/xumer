@@ -6,9 +6,11 @@ from tests.helpers import FULL_CAPS, image_data
 from xumer import hexfile
 from xumer.adapter import Adapter
 from xumer.constants import Caps, Op, Status, StatusFlag
-from xumer.errors import NotSupported, TransferError, XumerTimeout
+from xumer.errors import NotSupported, ReplayMismatch, TransferError, XumerTimeout
 from xumer.fake import FakeBackend, FakeBoard, Outcome
-from xumer.fakefast import FastDrive
+from xumer.fakedrive import FakeDrive
+from xumer.fakefast import TRANSPORT_OPS, FastDrive
+from xumer.models import Recording
 
 TX = bytes(range(256)) * 2
 FLAG_CLK2 = 1
@@ -204,3 +206,28 @@ def test_srq_sync_lost(clock):
             srq.read(100, timeout=1.0)
     assert caught.value.status.code == Status.sync_lost
     assert caught.value.partial == TX[:70]
+
+
+def test_client_models(clock):
+    board = FakeBoard.full(clock)
+    drive = FastDrive(tx=bytearray(TX))
+    record = Recording(drive.model)
+    ops = TRANSPORT_OPS["xb"]
+    board.register(8, FakeDrive(), dict.fromkeys(ops, record))
+    board.register(9, FakeDrive(), dict.fromkeys(ops, record.replay()))
+    board.select(8)
+    with opened(clock, board) as adapter:
+        xb = adapter.xb()
+        xb.open(timeout=1)
+        assert xb.read(100, timeout=1) == TX[:100]
+        replay = record.replay()
+        board.register(9, board.iec.devices[9], dict.fromkeys(ops, replay))
+        assert not replay.complete()
+        xb.open(timeout=1)
+        assert xb.read(100, timeout=1) == TX[:100]
+        assert drive.moved == 100
+        assert replay.complete()
+        with pytest.raises(ReplayMismatch, match="unexpected"):
+            xb.read(1, timeout=1)
+    with pytest.raises(ValueError, match="invalid"):
+        board.register(31, drive)

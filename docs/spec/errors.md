@@ -6,7 +6,7 @@
 |---|---|---|
 | 0x00 | ok | |
 | 0x01 | timeout | the command's timeout_ms passed (no SYNC, a line never reached the awaited state, settle not reached) |
-| 0x02 | no_device | no DATA after ATN, or no CLK after a talk turnaround |
+| 0x02 | no_device | no DATA after ATN, no listener holding DATA before the talker releases CLK for a byte, or no CLK after a talk turnaround |
 | 0x03 | frame | IEC: no frame handshake, or a bit edge missing for longer than `bit_wait_max_us` |
 | 0x04 | bad_request | malformed header or params |
 | 0x05 | not_supported | capability bit clear, `trace` on an untraceable op, `clk2` missing on srq_stream, `clk2` on an XB op |
