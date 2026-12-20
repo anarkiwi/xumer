@@ -1318,3 +1318,12 @@ Raised while implementing fast_open, fast_close and XB.
        minimal.hex sha256
        e902f05706548ec1aa8de89f2bec75fe5ace11ae2dca823c75c432d84f7ed582.
        The commit adding this note changes only the build id.
+
+141. **CLK stays asserted after every ATN phase that does not turn around.**
+     The adapter released ATN, CLK and DATA together at the end of
+     UNLISTEN, UNTALK, OPEN and CLOSE; the reference firmware releases ATN
+     only and holds CLK until its next op. With that difference a 1541 lost
+     about one command in thirteen on hardware (the next TALK served the
+     previous status), while the reference firmware loses none on the same
+     bench. The adapter now does as the reference.
+

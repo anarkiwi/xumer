@@ -249,12 +249,16 @@ iec_write as talker):**
 
 **End of an ATN phase:**
 
-- Listen (and every ATN phase that does not turn around): release ATN;
-  CLK stays asserted (the adapter stays talker).
 - Talk turnaround: assert DATA and release ATN together; release CLK;
   wait up to `turnaround_wait_max_us` for the device to assert CLK, else
   `no_device`.
-- UNLISTEN and UNTALK: release ATN and CLK (and DATA after UNTALK).
+- Every other ATN phase (LISTEN, UNLISTEN, UNTALK, OPEN, CLOSE and
+  `iec_atn`): release ATN only. CLK stays asserted and DATA keeps its
+  state: the adapter stays talker, holding CLK, until the next op
+  starts (talker start asserts CLK and ATN with DATA released) or a
+  non-IEC op takes the bus (it first releases CLK and DATA). This is
+  what the reference firmware does, and it never releases ATN and CLK
+  together.
 - On any error: wait `frame_to_atn_release_us`, release CLK and ATN.
 
 **Receiving a byte is one timed section.** Steps 4 to 6 below run in
