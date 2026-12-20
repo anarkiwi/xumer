@@ -385,6 +385,49 @@ void xu_hw_send_byte(xu_wait_t *w, uint8_t byte, uint8_t outputs) {
   }
 }
 
+void xu_hw_recv_byte(xu_recv_t *r) {
+  fake.recvs++;
+  fake.outputs = r->release;
+  r->t_release = fake.fine;
+  r->count = 0;
+  r->byte = 0;
+  r->data = 0;
+  uint32_t prev = fake.fine;
+  uint32_t limit = r->first_limit;
+  uint32_t left = r->left;
+  uint8_t want = CLK;
+  for (;;) {
+    dev_step();
+    uint8_t bus = fake_bus();
+    r->lines = bus;
+    if ((bus & CLK) == want) {
+      uint32_t gap = fake.fine - prev;
+      if (r->count) {
+        r->gap[r->count - 1] = (uint16_t)gap;
+        left = gap < left ? left - gap : 0;
+      } else {
+        r->t = fake.fine;
+      }
+      if (bus & DATA) {
+        r->data |= 1UL << r->count;
+      }
+      if (!want) {
+        r->byte = (uint8_t)((r->byte >> 1) | ((bus & DATA) ? 0 : 0x80));
+      }
+      prev = fake.fine;
+      want ^= CLK;
+      limit = r->limit < left ? r->limit : left;
+      if (++r->count == XU_RECV_EDGES) {
+        fake.outputs = r->ack;
+        return;
+      }
+    } else if (fake.fine - prev >= limit) {
+      return;
+    }
+    fake.fine += STEP_CLOCKS;
+  }
+}
+
 uint8_t xu_hw_lines(void) { return fake_bus(); }
 
 void xu_hw_outputs(uint8_t outputs) {

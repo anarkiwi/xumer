@@ -10,6 +10,9 @@ from vagrant_moses.roms import drive_rom
 from xumer import emubus
 from xumer.dos import CR, in_page, memory_chunk
 from xumer.emubus import A, C, D, R, BusError, EmuBus, Timing
+from xumer.spec import SPEC
+
+IEC_PUBLIC = SPEC["iec"]["public"]
 
 UNITS = (10, 8, 9)
 ROUNDS = 102
@@ -143,6 +146,28 @@ def test_atn_phases_back_to_back_need_the_gap(roms):
     for unit in UNITS:
         assert alone(roms, Timing(atn_gap_us=0), unit) is not None
         assert alone(roms, Timing(), unit) is None
+
+
+def bit_edges(edges):
+    """(CLK released times, bit periods) from a receive's edges, eight bits a byte."""
+    bits = [edges[i : i + 16] for i in range(0, len(edges), 16)]
+    valid = [b[k + 1] - b[k] for b in bits for k in range(0, 16, 2)]
+    periods = [b[k + 2] - b[k] for b in bits for k in range(0, 14, 2)]
+    return valid, periods
+
+
+def test_listener_edge_latency(roms):
+    """docs/spec/iec.md#byte-sequences: every drive's talker holds CLK released
+    longer than the public t_v_min that bounds the receive section's edge
+    latency; a listener spending over half a bit period per edge loses bits."""
+    for unit in UNITS:
+        bus = EmuBus.build(roms, models={unit: emubus.MODELS[unit]})
+        assert memory_read(bus, unit, 0x8000, 16) == expected(bus, unit, 0x8000, 16)
+        valid, periods = bit_edges(bus.edges)
+        assert min(valid) > IEC_PUBLIC["t_v_min"]
+        assert alone(roms, Timing(edge_gap_us=IEC_PUBLIC["t_v_min"]), unit) is None
+        slow = alone(roms, Timing(edge_gap_us=0.6 * min(periods)), unit)
+        assert slow is not None and "frame" in slow
 
 
 def test_bit_setup_below_the_drives_first_poll_fails():

@@ -34,7 +34,13 @@ act-write offsets against `ready_to_clk`, `eoi_talker_resume` and
 checks, then per bit DATA released from the CLK assertion to the DATA
 write, the DATA set-up of `talker_data_setup_us`, data valid, and CLK held
 between `talker_bit_setup_us` and `talker_bit_hold_max_us`, and that wait
-and byte stay under half a wrap of fine time. For the transport sections in
+and byte stay under half a wrap of fine time; for the byte receive its
+sample period, the longest path from one sample to the next (through an edge
+included) under `t_v_min`, so every CLK edge and the DATA it carries are
+sampled within the shortest data valid time traced or not, the sample to
+timestamp and sample to frame ack offsets against `listener_frame_ack`, the
+17 edges loaded, a wait limit that keeps each stamp within one wrap of the
+one before, and its longest path. For the transport sections in
 `fast.S` it checks the go and SYNC wait (poll period, detection to the first
 write, the slice and grace counts loaded); for XB the burst offsets, byte
 loop period, bank hand-off and longest path against `[derived.xb.f16]`; for

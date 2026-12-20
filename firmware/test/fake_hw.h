@@ -115,6 +115,7 @@ typedef struct {
   uint32_t fine;
   unsigned waits;
   unsigned sends;
+  unsigned recvs;
   uint8_t wait_lost;
   uint8_t out_pos;
   fake_dev_t dev;

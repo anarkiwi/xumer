@@ -424,6 +424,55 @@ def check_iecsend(section, code, points, consts, spec, report):
     )
 
 
+IECRECV_EDGES = 17
+WRAP_CLOCKS = 65536
+
+
+def check_iecrecv(section, code, points, consts, spec, report):
+    """The byte receive: every CLK edge's sample, the frame ack and the byte's bounds.
+
+    An edge is seen by the next sample, which reads DATA too: the longest
+    sample-to-sample path bounds both against the shortest talker data valid
+    time. Trace writes come after the section, so the bound holds traced or not.
+    """
+    iec, per_us = spec["iec"], CLOCKS_PER_MS // 1000
+    sample, stamp, ack = points["sample"], points["stamp"], points["ack"]
+    report.exact(
+        section,
+        "release write -> start stamp read",
+        consts["xc_iecrecv_release_offset"],
+        ending(paths(code, points["release"], {points["start"]}), points["start"]),
+    )
+    around = paths(code, sample, {sample})
+    idle = [c for end, c, trail in around if end == sample and stamp not in trail]
+    most = spec["trace"]["active_sample_max_clocks"]
+    report.row(section, "sample period", f"<= {most}", sorted(set(idle)), max(idle) <= most)
+    gaps = ending(around, sample) + ending(paths(code, points["start"], {sample}), sample)
+    valid = spec["iec"]["public"]["t_v_min"] * per_us
+    for name in ("CLK edge -> its sample, traced or not", "CLK released -> DATA sample"):
+        report.row(section, name, f"< {valid}", max(gaps), max(gaps) < valid)
+    report.exact(
+        section,
+        "sample -> timestamp read",
+        consts["xc_iecrecv_stamp_offset"],
+        ending(paths(code, sample, {stamp, sample}), stamp),
+    )
+    acting = ending(paths(code, sample, {ack, sample}), ack)
+    report.exact(section, "sample -> frame ack write", consts["xc_iecrecv_act_clocks"], acting)
+    frame = iec["listener_frame_ack_max_us"] * per_us
+    report.row(section, "8th bit -> frame ack", f"<= {frame}", max(acting), max(acting) <= frame)
+    edges = loads_before(code, points["release"], "r21")
+    report.row(section, "edges loaded", [IECRECV_EDGES], edges, edges == [IECRECV_EDGES])
+    span = consts["xc_iecrecv_limit_max"] + max(gaps)
+    report.row(section, "edge to edge under a wrap", f"< {WRAP_CLOCKS}", span, span < WRAP_CLOCKS)
+    longest = max(c for _, c, _ in paths(code, points["enter"], {points["release"]}))
+    longest += span + iec["listener_byte_max_us"] * per_us + IECRECV_EDGES * max(gaps)
+    longest += max(c for end, c, _ in paths(code, stamp, {sample}) if end is None)
+    report.row(
+        section, "longest path", f"<= {limit_clocks(spec)}", longest, longest <= limit_clocks(spec)
+    )
+
+
 DETECTS = (("detect", "found"), ("detect1", "found1"), ("detect2", "found2"))
 SYNC_POINTS = {"enter", "exit", "go", "wait", "retract", *(p for pair in DETECTS for p in pair)}
 SLICE_ROUND = 257
@@ -689,6 +738,10 @@ RULES = {
     "sniff": (check_sniff, {"enter", "exit", "sync", "loop", "sample", "stamp", "bank"}),
     "release": (check_release, {"enter", "exit", "release", "loop", "sample"}),
     "iecwait": (check_iecwait, {"enter", "exit", "start", "loop", "sample", "stamp", "act"}),
+    "iecrecv": (
+        check_iecrecv,
+        {"enter", "exit", "release", "start", "next", "loop", "sample", "stamp", "ack"},
+    ),
     "iecsend": (
         check_iecsend,
         {"enter", "exit", "start", "loop", "sample", "stamp", "act", "data", "release", "assert"},

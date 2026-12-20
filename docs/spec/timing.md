@@ -259,6 +259,7 @@ and in CI.
 | sniff | loop period; event or overflow → next sample | =, = | `sniff_sample_max_clocks`, `sniff_after_event_max_clocks` |
 | iec | ready seen → CLK asserted; 8th bit → frame ack; EOI ack → CLK | ≤ (in clocks) | `[iec]` maxima × 16 |
 | iecsend | CLK asserted (DATA released) → DATA write; DATA write → CLK release; CLK release → CLK assertion; CLK held per bit, from the first bit's CLK assertion (the wait's act) or the previous bit's release → assertion | =, =, =, between | `talker_bit_setup_us` × 16, `talker_data_setup_us` × 16, `talker_data_valid_us` × 16; `talker_bit_setup_us` × 16 and `talker_bit_hold_max_us` × 16 |
+| iecrecv | sample → next sample, in the idle loop or through an edge (a CLK edge to the sample that sees it, which reads DATA too; trace records are written after the section, so traced or not); sample → frame ack write; release write → start stamp; sample → stamp | <, ≤, =, = | `[iec.public] t_v_min` × 16 (under every drive talker's CLK release on the emulated drives), `listener_frame_ack_max_us` × 16, the section's constants |
 
 ### Rules
 

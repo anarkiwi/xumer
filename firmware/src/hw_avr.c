@@ -32,6 +32,20 @@ _Static_assert(offsetof(xu_iecwait_t, met) == XU_IECWAIT_MET, "layout");
 _Static_assert(offsetof(xu_iecwait_t, stamp) == XU_IECWAIT_STAMP, "layout");
 _Static_assert(offsetof(xu_iecwait_t, edges) == XU_IECWAIT_EDGES, "layout");
 _Static_assert(offsetof(xu_iecsend_t, byte) == XU_IECSEND_BYTE, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, first_limit) == XU_IECRECV_FIRST_LIMIT,
+               "layout");
+_Static_assert(offsetof(xu_iecrecv_t, limit) == XU_IECRECV_LIMIT, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, left) == XU_IECRECV_LEFT, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, pending) == XU_IECRECV_PENDING, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, byte) == XU_IECRECV_BYTE, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, sample) == XU_IECRECV_SAMPLE, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, start) == XU_IECRECV_START, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, first) == XU_IECRECV_FIRST, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, data) == XU_IECRECV_DATA, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, exit) == XU_IECRECV_EXIT, "layout");
+_Static_assert(offsetof(xu_iecrecv_t, stamps) == XU_IECRECV_STAMPS, "layout");
+_Static_assert(XU_IECRECV_EDGES == XU_RECV_EDGES, "edge counts agree");
+#define RECV_LEFT_MAX 0xFFFFFFUL
 _Static_assert(offsetof(xu_iecsend_t, clk) == XU_IECSEND_CLK, "layout");
 
 static xu_clock_t clock;
@@ -184,6 +198,70 @@ void xu_hw_wait(xu_wait_t *w) {
   w->lost = 0;
   w->lines = 0;
   w->t = 0;
+#endif
+}
+
+#if XU_IMAGE_HAS_LINES
+/* Fine time on from base to the 16-bit stamp, which is under a wrap later. */
+static uint32_t unwrap(uint32_t base, uint16_t stamp) {
+  return base + (uint16_t)(stamp - (uint16_t)base);
+}
+
+/* Fine time after a section that may have spanned several wraps, from the
+ * fine time of its last stamp. */
+static void fine_after(uint32_t last) {
+  TIFR1 = 1 << TOV1;
+  fine.wraps = last >> 16;
+  if (TCNT1 < (uint16_t)last) {
+    fine.wraps++;
+  }
+}
+#endif
+
+void xu_hw_recv_byte(xu_recv_t *r) {
+#if XU_IMAGE_HAS_LINES
+  xu_iecrecv_t a;
+  a.release = xu_portd_from_outputs(r->release);
+  a.ack = xu_portd_from_outputs(r->ack);
+  a.first_limit = r->first_limit > XU_IECRECV_LIMIT_MAX ? XU_IECRECV_LIMIT_MAX
+                                                        : r->first_limit;
+  a.limit = r->limit > XU_IECRECV_LIMIT_MAX ? XU_IECRECV_LIMIT_MAX : r->limit;
+  uint32_t left = r->left > RECV_LEFT_MAX ? RECV_LEFT_MAX : r->left;
+  a.left[0] = (uint8_t)left;
+  a.left[1] = (uint8_t)(left >> 8);
+  a.left[2] = (uint8_t)(left >> 16);
+  a.stamps = r->gap;
+  wdt_reset();
+  uint32_t base = xu_hw_fine_now();
+  uint8_t met = xu_iec_recv_byte(&a);
+  uint8_t count = (uint8_t)(XU_RECV_EDGES - a.pending);
+  uint32_t start = unwrap(base, a.start);
+  r->t_release = start - XU_IECRECV_RELEASE_OFFSET;
+  uint32_t last = start;
+  if (count) {
+    last = unwrap(start, a.first);
+    r->t = last - XU_IECRECV_STAMP_OFFSET;
+    uint16_t prev = a.first;
+    for (uint8_t i = 0; i + 1 < count; i++) {
+      uint16_t stamp = r->gap[i];
+      r->gap[i] = (uint16_t)(stamp - prev);
+      last += r->gap[i];
+      prev = stamp;
+    }
+  }
+  fine_after(unwrap(last, a.exit));
+  r->count = count;
+  r->byte = a.byte;
+  r->lines = xu_lines_from_pins(a.sample, (uint8_t)~0);
+  r->data = count > 1 ? (uint32_t)(a.data >> (XU_RECV_EDGES - count)) << 1 : 0;
+  outputs_now = met ? r->ack : r->release;
+#else
+  r->count = 0;
+  r->byte = 0;
+  r->lines = 0;
+  r->data = 0;
+  r->t_release = 0;
+  r->t = 0;
 #endif
 }
 
