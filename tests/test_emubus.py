@@ -9,7 +9,7 @@ from fixturecache import Cache, Manifest
 from vagrant_moses.roms import DRIVE_ROMS
 
 from xumer import emubus
-from xumer.dos import CR, MR_CHUNK, in_page, memory_chunk
+from xumer.dos import CR, MR_CHUNK, in_page, memory_read_chunk
 from xumer.emubus import A, C, D, R, BusError, EmuBus, Timing
 from xumer.spec import SPEC
 
@@ -73,12 +73,13 @@ def memory_read(bus, dev, addr, count):
 
 
 def read_memory(bus, dev, addr, count):
-    """Dos.read_memory's chunks (memory_chunk) as M-R each; every reply ends in CR."""
+    """Dos.read_memory's chunks (memory_read_chunk) as M-R each; every reply ends in CR."""
     out = b""
     while len(out) < count:
         at = addr + len(out)
-        reply = memory_read(bus, dev, at, memory_chunk(at, min(MR_CHUNK, count - len(out))))
-        assert reply[-1] == CR
+        size = memory_read_chunk(at, min(MR_CHUNK, count - len(out)))
+        reply = memory_read(bus, dev, at, size)
+        assert len(reply) == size + 1 and reply[-1] == CR
         out += reply[:-1]
     return out
 
@@ -264,6 +265,15 @@ def test_restore_shared_bus(roms):
     assert (bus.t, bus.talks, bus.edges, bus.out, bus.frame) == expected_end
     with pytest.raises(ValueError, match="another bus"):
         EmuBus.build(roms, models={8: "1571"}).load(checkpoint)
+
+
+def test_cr_address_page(roms):
+    bus = EmuBus.build(roms)
+    drive = bus.drives[9]
+    address = 0x0CFE
+    data = bytes(range(8))
+    drive.write(address, data)
+    assert read_memory(bus, 9, address, len(data)) == data
 
 
 def test_full_page_memory_read(roms):

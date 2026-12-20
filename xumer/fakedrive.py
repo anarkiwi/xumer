@@ -398,7 +398,7 @@ class FakeDrive:  # pylint: disable=too-many-instance-attributes
         self.commands.append(bytes(cmd))
         if cmd.startswith(b"M-R") and len(cmd) >= 5:
             addr = cmd[3] | cmd[4] << 8
-            count = cmd[5] if len(cmd) > 5 and cmd[5] != CR else 1
+            count = cmd[5] if len(cmd) > 5 and CR not in cmd[4:6] else 1
             self.reads += 1
             self.reply = self.memory[page_wrapped(addr, count)].tobytes() + b"\r"
             return
