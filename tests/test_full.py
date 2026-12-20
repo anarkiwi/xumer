@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from tests.helpers import full_board, identify_bytes
-from xumer.adapter import Adapter, unpowered
+from xumer.adapter import RESET_ATTEMPTS, Adapter, unpowered
 from xumer.constants import ALL_LINES, Caps, Lines, Op, Status
 from xumer.errors import BusBusy, NotSupported, ProtocolError, ResetFailed, XumerTimeout
 from xumer.fake import FakeBackend
@@ -153,10 +153,12 @@ def test_reset_bus_follows_the_boot(clock, full):
         full.iec.stick = [Lines.CLK | Lines.DATA]
         result = adapter.reset_bus()
         assert result.attempts == 2 and result.failed == ((1, Lines.CLK | Lines.DATA),)
-        full.iec.stick = [Lines.CLK | Lines.DATA] * 3
-        with pytest.raises(ResetFailed, match="did not start in 3 attempts, CLK|DATA held") as hung:
+        full.iec.stick = [Lines.CLK | Lines.DATA] * RESET_ATTEMPTS
+        with pytest.raises(
+            ResetFailed, match="did not start in 10 attempts, CLK|DATA held"
+        ) as hung:
             adapter.reset_bus()
-        assert [attempt for attempt, _ in hung.value.failed] == [1, 2, 3]
+        assert [attempt for attempt, _ in hung.value.failed] == list(range(1, 11))
         assert hung.value.lines == Lines.CLK | Lines.DATA
         full.iec.held = Lines.DATA
         with pytest.raises(ResetFailed, match="not done within 2 s, DATA held"):

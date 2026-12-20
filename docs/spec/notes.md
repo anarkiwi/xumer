@@ -731,7 +731,7 @@ Raised while implementing fast_open, fast_close and XB.
      The spec digest in the identify block is SHA-256 over the whole
      `spec/xumer.toml`, so any change to that file changes the firmware
      image. The reset constants therefore live in `xumer/adapter.py`, not in
-     the toml: `RESET_BOOT_CLK_MS` = 500 and `RESET_ATTEMPTS` = 3. The
+     the toml: `RESET_BOOT_CLK_MS` = 500 and `RESET_ATTEMPTS` = 10. The
      firmware is unchanged; the host issues `bus_reset` with `settle_ms` 0
      and then two `lines_wait`.
      - **Bounds and milestones** come from the adapter's own waits (the
@@ -752,7 +752,7 @@ Raised while implementing fast_open, fast_close and XB.
      - **2.1's sniff:** the sniff follows a no-settle reset. When it ends
        with CLK or DATA held, the attempt is recorded and a reset by state
        recovers the drives before the no-settle reset and sniff run again,
-       up to three times.
+       up to `RESET_ATTEMPTS` times.
      - **Docs:** host-api.md's `reset_bus` signature now shows the 500 ms
        default and no `timeout` argument.
 126. **How step 2.12 tells a weak sector from a bus fault.** dos.py had no

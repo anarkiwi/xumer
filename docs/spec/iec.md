@@ -49,7 +49,7 @@ The host library's `reset_bus` follows the boot on the lines instead of
 waiting out one long bound. Measured on a 1541, a 1571 and a 1581 together
 (all JiffyDOS), every boot that succeeds shows the same sequence after RESET
 is released: CLK and DATA held, CLK released at 83 ms, DATA released at
-1.03 s. A boot that fails (seen on the 1541, about one reset in three, at
+1.03 s. A boot that fails (seen on the 1541, one reset in five to one in three, at
 every hold from 100 ms to 2 s) shows CLK and DATA held with no change; the
 next reset recovers it.
 
@@ -66,7 +66,7 @@ next reset recovers it.
 4. The result reports the attempts made, the time of each milestone from
    the release of RESET, and the final lines.
 
-Step 1 is repeated at most three times (a host constant, RESET_ATTEMPTS). If no attempt passes
+Step 1 is repeated at most ten times (a host constant, RESET_ATTEMPTS); with failures independent at the measured rate (8 of 40 resets in one run), ten attempts all failing is below one in a million. If no attempt passes
 step 2, `reset_bus` fails naming the held lines. With no powered drive, CLK
 and DATA read released at step 2 and the boot counts as done at once.
 

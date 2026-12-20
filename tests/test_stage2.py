@@ -9,6 +9,7 @@ import pytest
 
 from tests.helpers import BUILD_A, BUILD_B, drive_board, full_data, write_hex
 from xumer import cli
+from xumer.adapter import RESET_ATTEMPTS
 from xumer.constants import Lines
 from xumer.errors import DriveError, XumerTimeout
 from xumer.fake import FakeBackend
@@ -445,17 +446,17 @@ def test_stage2_retries_a_reset_that_leaves_a_drive_held(clock, board, full_hex,
     assert passed_record(tmp_path / "art", 2, BUILD_A, "2.12 read_d64") == path
 
 
-def test_stage2_fails_after_three_hung_boots(clock, board, full_hex, tmp_path):
+def test_stage2_fails_after_ten_hung_boots(clock, board, full_hex, tmp_path):
     stage1_record(tmp_path / "art", BUILD_A)
-    board.iec.stick = [Lines.CLK | Lines.DATA] * 3
+    board.iec.stick = [Lines.CLK | Lines.DATA] * RESET_ATTEMPTS
     stage, lines = make(clock, FakeBackend(clock, [board]), full_hex, tmp_path)
     assert not stage.run()
     attempts = [line["step"] for line in lines if line["result"] == "retried"]
-    assert attempts == [f"2.1 bus reset: reset attempt {n}" for n in (1, 2, 3)]
+    assert attempts == [f"2.1 bus reset: reset attempt {n}" for n in range(1, 11)]
     failed = next(line for line in lines if line["result"] == "fail")
     assert failed["step"] == "2.1 bus reset"
     assert failed["values"] == {
-        "error": "bus reset: boot did not start in 3 attempts, CLK|DATA held",
+        "error": "bus reset: boot did not start in 10 attempts, CLK|DATA held",
         "type": "ResetFailed",
     }
     assert lines[-1]["step"] == "recovery after 2.1 bus reset"
