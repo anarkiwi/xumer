@@ -10,10 +10,11 @@ US = CLOCK_HZ // 1_000_000
 TOLERANCE = TRACE["active_sample_max_clocks"]
 ATN, CLK, DATA = int(Lines.ATN), int(Lines.CLK), int(Lines.DATA)
 BITS = 8
-# name: (constant, minimum (True) or maximum (False))
+# name: (constant, minimum (True), maximum (False) or both (None))
 RULES = {
     "talker_bit_setup": ("talker_bit_setup_us", True),
     "talker_bit_hold": ("talker_bit_hold_max_us", False),
+    "talker_data_setup": ("talker_data_setup_us", None),
     "talker_data_valid": ("talker_data_valid_us", True),
     "between_bytes": ("between_bytes_us", True),
     "frame_to_atn_release": ("frame_to_atn_release_us", True),
@@ -39,14 +40,17 @@ class Rule:
     def add(self, clocks, where):
         """Record one observation in clocks; a problem if it breaks the limit beyond tolerance."""
         limit = self.limit_us * US
-        bad = clocks < limit - TOLERANCE if self.minimum else clocks > limit + TOLERANCE
+        bad = (self.minimum is not False and clocks < limit - TOLERANCE) or (
+            not self.minimum and clocks > limit + TOLERANCE
+        )
         self.seen.append(clocks / US)
         if bad:
             self.problems.append(f"{where}: {clocks / US:.2f} us")
 
     def as_dict(self):
         """JSON-friendly result."""
-        out = {"limit_us": self.limit_us, "kind": "min" if self.minimum else "max"}
+        kind = {True: "min", False: "max", None: "exact"}[self.minimum]
+        out = {"limit_us": self.limit_us, "kind": kind}
         out["count"] = len(self.seen)
         if self.seen:
             out["observed_us"] = [round(min(self.seen), 2), round(max(self.seen), 2)]
@@ -141,14 +145,15 @@ class Analysis:
             self.rules["ready_to_clk"].add(int(edges.t[response[0]] - edges.t[free]), where)
         for bit, release in enumerate(releases[1:]):
             release = int(release)
-            setup_from = edges.last_output_change(release)
-            self.rules["talker_bit_setup"].add(
-                int(edges.t[release] - edges.t[setup_from]), f"{where} bit {bit}"
-            )
             held = asserts[asserts < release]
             if held.size:
-                self.rules["talker_bit_hold"].add(
-                    int(edges.t[release] - edges.t[held[-1]]), f"{where} bit {bit}"
+                hold = int(edges.t[release] - edges.t[int(held[-1])])
+                self.rules["talker_bit_setup"].add(hold, f"{where} bit {bit}")
+                self.rules["talker_bit_hold"].add(hold, f"{where} bit {bit}")
+            if edges.outputs[release] & DATA:
+                written = edges.last_output_change(release)
+                self.rules["talker_data_setup"].add(
+                    int(edges.t[release] - edges.t[written]), f"{where} bit {bit}"
                 )
             back = asserts[asserts > release]
             if back.size:

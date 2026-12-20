@@ -259,9 +259,11 @@ def test_cyclecheck_iecsend_bounds_every_bit_hold():
     lines, failures = check_iecsend()
     assert not failures
     assert "iecsend | sample -> act write | = 17 | [17] | ok" in lines
-    assert "iecsend | DATA write -> CLK released | = 1120 | [1120] | ok" in lines
+    assert "iecsend | CLK asserted -> DATA write, DATA released | = 1050 | [1050] | ok" in lines
+    assert "iecsend | DATA write -> CLK released | = 80 | [80] | ok" in lines
     assert "iecsend | CLK held, every bit as traced | = 1130 | [1130] | ok" in lines
     assert "iecsend | CLK held per bit | 1120 to 1440 | [1130] | ok" in lines
+    assert "iecsend | DATA released from CLK asserted | >= hold - 80 | [1050] | ok" in lines
 
 
 def test_cyclecheck_iecsend_catches_changes(monkeypatch):
@@ -270,18 +272,28 @@ def test_cyclecheck_iecsend_catches_changes(monkeypatch):
         return IECSEND.replace(old, new)
 
     long_setup = changed(
-        "45ec:\t25 e7       \tldi\tr18, 0x75", "45ec:\t25 e7       \tldi\tr18, 0xE3"
+        "4604:\t2a e1       \tldi\tr18, 0x1A", "4604:\t2a e1       \tldi\tr18, 0x8A"
     )
     assert failing(check_iecsend(long_setup)) == {
         "DATA write -> CLK released",
         "CLK held, every bit as traced",
         "CLK held per bit",
+        "DATA released from CLK asserted",
     }
     bits = changed("ldi\tr25, 0x08", "ldi\tr25, 0x09")
     assert failing(check_iecsend(bits)) == {"bits loaded"}
-    assert failing(check_iecsend(xc_iecsend_hold_clocks=1129)) == {"CLK held, every bit as traced"}
-    assert failing(check_iecsend(xc_iecsend_gap_clocks=9)) == {"CLK asserted -> next DATA write"}
+    assert failing(check_iecsend(xc_iecsend_hold_clocks=1129)) == {
+        "CLK asserted -> DATA write, DATA released",
+        "CLK held, every bit as traced",
+    }
     assert "wait and byte under half a wrap" in failing(check_iecsend(xc_iecsend_limit_max=0x7000))
+    monkeypatch.setitem(spec.SPEC["iec"], "talker_data_setup_us", 4)
+    assert failing(check_iecsend()) == {
+        "CLK asserted -> DATA write, DATA released",
+        "DATA write -> CLK released",
+        "DATA released from CLK asserted",
+    }
+    monkeypatch.setitem(spec.SPEC["iec"], "talker_data_setup_us", 5)
     monkeypatch.setitem(spec.SPEC["iec"], "talker_bit_hold_max_us", 70)
     assert failing(check_iecsend()) == {"CLK held per bit"}
 

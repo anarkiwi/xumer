@@ -169,6 +169,7 @@ maximum. Notes 4 and 5 override where they ask for more.
 | atn_response_max_us | 1000 | wait for DATA after asserting ATN, else `no_device` | T_AT |
 | talker_bit_setup_us | 70 | DATA set to CLK release | T_S typical |
 | talker_bit_hold_max_us | 90 | CLK asserted to CLK released, for every bit the adapter sends, under ATN or not | below every JiffyDOS drive's host-detection wait with margin (see [JiffyDOS detection](#jiffydos-detection)) |
+| talker_data_setup_us | 5 | a bit's DATA written to its CLK release, at least and at most this (± one poll); DATA is released while CLK is asserted until then | listeners sample DATA released (ready-for-data done, no EOI) after CLK is asserted; DATA must not change early in the hold |
 | talker_data_valid_us | 60 | CLK released time per bit | T_V typical is 20, but note 4 asks 60 µs of a talker other than the computer, which the adapter is |
 | between_bytes_us | 200 | frame handshake to next ready | 2 × T_BB |
 | frame_to_atn_release_us | 40 | last frame handshake to ATN release | 2 × T_R |
@@ -199,6 +200,15 @@ host. Read from the drives' ROMs on the test bench (JiffyDOS 5.0 1541,
 | 1571 at 1 MHz | about 192 µs | loop $B140–$B151, check at $B3A8, last bit only |
 | 1571 at 2 MHz | about 96 µs | the same loop at twice the clock |
 | 1581 | about 195 µs | loop $E03B–$E046, X = $1A, 15 cycles a pass at 2 MHz; check from $E05C |
+
+Each bit runs: CLK asserted with DATA released; DATA written to the
+bit's value `talker_data_setup_us` before CLK is released; CLK released
+for `talker_data_valid_us`; CLK asserted and DATA released together, which
+starts the next bit. DATA never changes in the first part of the hold:
+every listener is still waiting to see DATA released (all listeners
+ready), and a drive whose poll loop misses a short release loses the
+byte. Found at stage 2 on hardware: writing bit 0's DATA together with
+the first CLK assertion gave a frame error on every drive.
 
 So every bit the adapter sends keeps CLK asserted for at least
 `talker_bit_setup_us` and at most `talker_bit_hold_max_us` (CLK asserted to

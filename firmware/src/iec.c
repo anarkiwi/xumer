@@ -499,13 +499,13 @@ static uint8_t send_byte(xu_engine_t *e, uint8_t atn, uint32_t clocks) {
   uint8_t was = e->outputs;
   uint8_t clk = (uint8_t)(atn | CLK);
   uint32_t t = w.t + XU_IECSEND_ACT_CLOCKS;
+  wrote(e, was, clk, t);
   for (uint8_t i = 0; i < BITS; i++) {
     uint8_t held = (uint8_t)(clk | (((s->byte >> i) & 1) ? 0 : DATA));
-    wrote(e, was, held, i ? t + XU_IECSEND_GAP_CLOCKS : t);
+    wrote(e, clk, held, t + XU_IECSEND_FREE_CLOCKS);
     wrote(e, held, (uint8_t)(held & ~CLK), t + XU_IECSEND_HOLD_CLOCKS);
     t += XU_IECSEND_PERIOD_CLOCKS;
     wrote(e, (uint8_t)(held & ~CLK), clk, t);
-    was = clk;
   }
   e->outputs = clk;
   return 1;

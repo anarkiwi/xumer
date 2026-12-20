@@ -31,8 +31,9 @@ release_time the first poll, the poll period and the counted bound; and for
 the IEC wait loop its sample period, the sample to timestamp and sample to
 act-write offsets against `ready_to_clk`, `eoi_talker_resume` and
 `listener_frame_ack`, and its longest path; for the byte send the same wait
-checks, then DATA set-up, data valid, the gap between bits and CLK held per
-bit between `talker_bit_setup_us` and `talker_bit_hold_max_us`, and that wait
+checks, then per bit DATA released from the CLK assertion to the DATA
+write, the DATA set-up of `talker_data_setup_us`, data valid, and CLK held
+between `talker_bit_setup_us` and `talker_bit_hold_max_us`, and that wait
 and byte stay under half a wrap of fine time. For the transport sections in
 `fast.S` it checks the go and SYNC wait (poll period, detection to the first
 write, the slice and grace counts loaded); for XB the burst offsets, byte
