@@ -1041,3 +1041,35 @@ Raised while implementing fast_open, fast_close and XB.
        EDGE times come from the schedule, so the hold check of an
        active trace checks the schedule, not the bus. A sniff trace or a
        scope measures the bus.
+134. **DATA released through the start of every sent bit.** Implements
+     `talker_data_setup_us` and corrects note 133's point (2), which put
+     a bit's DATA out with its CLK assertion: every drive then gave
+     `frame` on its first command.
+     - **Section.** Each bit of xu_iec_send_byte: CLK asserted with DATA
+       released (the wait's act for the first bit), DATA written to the
+       bit's value 80 clocks before the CLK release, CLK released for 960
+       clocks, then CLK asserted with DATA released, which starts the next
+       bit or ends the byte.
+     - **Cycle checker.** CLK assertion to DATA write, DATA released:
+       1050 clocks on every bit, bit 0 included, against hold − set-up
+       (1130 − 80). DATA write to CLK release: 80 (5 µs). CLK held per
+       bit, minimum and maximum: 1130 and 1130 clocks (70.625 µs), against
+       1120 to 1440. Wait and byte: at most 29086 clocks. 15 timed
+       sections, 0 failures.
+     - **Build.** Commit dbdbb5619d867f8ac255d76c3e2f1d2464cc9b6c (the
+       build id), not dirty: full.hex sha256
+       5a38905a48384e1fb4c7b6db4d15570f23604a97a456fa2e84539c23b74cd986,
+       minimal.hex sha256
+       284c5adaa302e8f0dd3ee406e2c755199eb3225ff7793071004ba204016f1d0c.
+       The commit adding this note changes only the build id.
+     - **Tests.** The fake_hw listener can see DATA released (every
+       listener ready) only 50 µs after releasing it. With the schedule of
+       note 133 it lost the LISTEN byte; with this one it gets every byte.
+       The traced write's edges show DATA released at each CLK assertion
+       and written 1050 clocks after it. The active trace analysis checks
+       `talker_data_setup_us` both ways, and the hold against
+       `talker_bit_setup_us` and `talker_bit_hold_max_us`.
+     - **Read as ambiguous.** The `talker_bit_setup_us` row in iec.md
+       still says "DATA set to CLK release". The section and the trace
+       analysis read it as the least CLK hold, as JiffyDOS detection
+       says, and `talker_data_setup_us` as the DATA set-up.
