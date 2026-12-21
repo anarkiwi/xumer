@@ -8,9 +8,11 @@
 #include <avr/pgmspace.h>
 #define XU_PROGMEM PROGMEM
 #define XU_PGM_BYTE(addr) pgm_read_byte(addr)
+#define XU_PGM_DWORD(addr) pgm_read_dword(addr)
 #else
 #define XU_PROGMEM
 #define XU_PGM_BYTE(addr) (*(const uint8_t *)(addr))
+#define XU_PGM_DWORD(addr) (*(const uint32_t *)(addr))
 #endif
 
 #define XU_LE16(v) (uint8_t)((v) & 0xFF), (uint8_t)(((v) >> 8) & 0xFF)

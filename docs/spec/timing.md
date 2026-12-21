@@ -317,6 +317,18 @@ SRAM. The reported bound is a static estimate. It can include
 mutually exclusive branches and excludes compiler helpers absent from the
 GCC call graph.
 
+The build log and `cyclecheck.txt` list SRAM symbols by address and size.
+The checker requires an empty `.data` load range, including any read-only
+tables copied into SRAM at startup. Command descriptors live in program
+memory and use flash reads on AVR.
+
+`firmware/memory.toml` caps the largest reachable frame and total stack,
+records the deepest call path and sets a minimum reserve for each image.
+The reserve is available stack minus the estimated longest chain. The
+limits preserve the headroom of the reviewed build for unmodelled calls.
+Any change to the deepest path requires review even if the stack shrinks.
+Check the symbol list and GCC frame reports before changing a budget.
+
 Packet staging, IEC operations with trace state, and fast transfers share
 one workspace. A decoded command owns its parameters before the engine
 reuses the packet storage. The fast burst and stream state must coexist

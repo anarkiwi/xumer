@@ -1,0 +1,17 @@
+max_frame = 78
+
+[minimal]
+max_stack = 266
+min_reserve = 472
+path = [
+    "main", "xu_engine_poll", "xu_line_run", "send_byte", "settle", "wait_raw",
+    "trace_edge", "trace_time", "trace_put", "xu_engine_put_record", "xu_put32",
+]
+
+[full]
+max_stack = 289
+min_reserve = 192
+path = [
+    "main", "xu_engine_poll", "xu_line_run", "send_byte", "settle", "wait_raw",
+    "xu_hw_wait", "wait_store", "xu_lines_from_pins",
+]

@@ -595,13 +595,72 @@ edge: { sourcename: "main" targetname: "sample" }
     code = cyclecheck.parse_disassembly(
         "  100:\t0f 93  \tpush\tr16\n  102:\t0f 91  \tpop\tr16\n  104:\t08 95  \tret\n"
     )
-    row, fits = cyclecheck.check_stack(tmp_path, addresses, code)
-    assert fits and "89/89" in row and "main -> wait -> sample" in row
+    budget = {"max_stack": 89, "min_reserve": 0, "path": ["main", "wait", "sample"]}
+    budgets = {"max_frame": 74, tmp_path.name: budget}
+    result = cyclecheck.check_stack(tmp_path, addresses, code, budgets)
+    assert not result.failures and "89/89" in result.rows[0]
+    budget["max_stack"] = 88
+    assert "total bytes" in cyclecheck.check_stack(tmp_path, addresses, code, budgets).failures[0]
+    budget["max_stack"] = 89
+    budget["min_reserve"] = 1
+    assert "reserve" in cyclecheck.check_stack(tmp_path, addresses, code, budgets).failures[0]
+    budget["min_reserve"] = 0
     addresses["_end"] += 1
-    assert not cyclecheck.check_stack(tmp_path, addresses, code)[1]
+    assert cyclecheck.check_stack(tmp_path, addresses, code, budgets).failures
+    addresses["_end"] -= 1
+    budgets["max_frame"] = 73
+    budget["path"] = ["main", "sample"]
+    frame, path = cyclecheck.check_stack(tmp_path, addresses, code, budgets).failures
+    assert "74 (src/iec.c:wait)" in frame
+    assert "main -> wait -> sample" in path
     del addresses["sample"]
     with pytest.raises(cyclecheck.CheckError, match="sample"):
-        cyclecheck.check_stack(tmp_path, addresses, code)
+        cyclecheck.check_stack(tmp_path, addresses, code, budgets)
+
+
+def test_memory_report(tmp_path, capsys):
+    listing = """00000010 00000002 T main
+00000020 A __data_load_start
+00000020 A __data_load_end
+000004ff W __stack
+00800100 A __DATA_REGION_ORIGIN__
+00800100 00000004 b state
+00800104 B _end
+"""
+    nm = tool_script(tmp_path / "nm", listing)
+    objdump = tool_script(tmp_path / "objdump", "")
+    report = tmp_path / "report.txt"
+    budgets = tmp_path / "memory.toml"
+    budgets.write_text(
+        'max_frame = 2\n[full]\nmax_stack = 2\nmin_reserve = 1018\npath = ["main"]\n'
+    )
+    argv = [
+        str(tmp_path / "full.elf"),
+        "--spec",
+        str(gen_spec.ROOT / "spec/xumer.toml"),
+        "--stack",
+        str(budgets),
+        "--report",
+        str(report),
+        "--nm",
+        nm,
+        "--objdump",
+        objdump,
+    ]
+    assert cyclecheck.main(argv) == 1
+    assert "missing GCC stack reports" in capsys.readouterr().err
+    graph = tmp_path / "full"
+    graph.mkdir()
+    (graph / "main.ci").write_text(r'node: { title: "main" label: "main\n2 bytes (static)" }')
+    assert cyclecheck.main(argv) == 0
+    assert "4 bytes state" in report.read_text()
+    assert "2 bytes main" not in report.read_text()
+    initialized = listing.replace("00000020 A __data_load_end", "00000024 A __data_load_end")
+    for kind in ("r", "d"):
+        tool_script(tmp_path / "nm", initialized.replace("b state", f"{kind} table"))
+        assert cyclecheck.main(argv) == 1
+        assert ".data bytes" in capsys.readouterr().err
+        assert "4 bytes table" in report.read_text()
 
 
 @pytest.mark.parametrize("ops", [("push",), ("pop", "push")])
