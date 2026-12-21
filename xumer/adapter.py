@@ -250,6 +250,13 @@ def make_backend(backend=None, record=None, replay=None):
 class Adapter:  # pylint: disable=too-many-public-methods
     """An open xumer adapter."""
 
+    retry_resets = True
+
+    @property
+    def reset_attempts(self):
+        """Maximum pulses per reset request, including the initial pulse."""
+        return RESET_ATTEMPTS if self.retry_resets else 1
+
     def __init__(  # pylint: disable=too-many-arguments
         self, handle, identity, *, on_close=None, timeout=CONTROL_TIMEOUT_S, raw=False, clock=None
     ):
@@ -725,7 +732,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
             return ResetResult(None, self._release_reset(hold_ms))
         self.need(Caps.raw)
         failed = []
-        for attempt in range(1, RESET_ATTEMPTS + 1):
+        for attempt in range(1, self.reset_attempts + 1):
             lines = self._release_reset(hold_ms)
             if unpowered(lines):
                 return ResetResult(0.0, lines, attempt, 0.0, tuple(failed))
@@ -734,9 +741,10 @@ class Adapter:  # pylint: disable=too-many-public-methods
                 break
             failed.append((attempt, lines))
         else:
+            attempts = f"{len(failed)} attempts" if len(failed) > 1 else "1 attempt"
             held = line_names(lines & (Lines.CLK | Lines.DATA))
             raise ResetFailed(
-                f"bus reset: boot did not start in {RESET_ATTEMPTS} attempts, {held} held",
+                f"bus reset: boot did not start in {attempts}, {held} held",
                 lines=lines,
                 failed=tuple(failed),
             )

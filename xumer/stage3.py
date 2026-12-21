@@ -79,8 +79,9 @@ class Stage3(Stage2):
         except XumerError as err:
             try:
                 self.adapter.abort()
-                self.settled_reset(f"device {info.device} recovery")
-                self.adapter.dos.status(info.device)
+                if not self.config.planned_resets_only:
+                    self.settled_reset(f"device {info.device} recovery")
+                    self.adapter.dos.status(info.device)
             except XumerError:
                 pass
             raise StepFailed(f"device {info.device}: {err}") from err

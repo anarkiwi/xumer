@@ -12,7 +12,7 @@ from vagrant_moses.images.sector import SectorError
 import tqdm
 
 from xumer import iectiming, safety
-from xumer.adapter import RESET_ATTEMPTS, Adapter, unpowered
+from xumer.adapter import Adapter, unpowered
 from xumer.constants import IEC, ImageKind, Lines, line_names
 from xumer.dos import LOAD_SA, SECTOR_BYTES, TALKER_RELEASE_S, d64_locations
 from xumer.errors import (
@@ -118,6 +118,7 @@ class Stage2Config:
     no_reset: bool = False
     sniff_s: float = STAGE2_SNIFF_S
     roms: dict | None = None
+    planned_resets_only: bool = False
 
 
 class Stage2(Stage):  # pylint: disable=too-many-public-methods
@@ -184,6 +185,9 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             if not held or unpowered(state.bus):
                 return
             values = {"held": line_names(held)}
+            if self.config.planned_resets_only:
+                self.record(step, "held", values)
+                return
             if held & Lines.CLK and self.untalk_clears():
                 self.record(step, RECOVERED, {**values, "cleared_by": "UNTALK"})
                 return
@@ -223,6 +227,8 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         self.adapter = Adapter.open(
             self.config.serial, backend=self.counting, raw=True, clock=self.clock
         )
+        if self.config.planned_resets_only:
+            self.adapter.retry_resets = False
         self.adapter.on_event = self.event
         if self.config.roms is not None:
             self.adapter.dos.roms = self.config.roms
@@ -231,6 +237,8 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         bus = self.adapter.lines()
         if unpowered(bus):
             raise StepFailed(f"{UNPOWERED_REASON}: stage {self.number} needs powered drives")
+        if self.config.planned_resets_only and bus & HUNG:
+            raise StepFailed(f"initial bus held: {line_names(bus & HUNG)}")
         return {"lines": line_names(bus), "build_id": self.adapter.identity.build_id}
 
     def bus_reset(self):
@@ -240,7 +248,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
         """
         result = self.settled_reset("2.1 bus reset")
         boot = Lines.CLK | Lines.DATA
-        for attempt in range(1, RESET_ATTEMPTS + 1):
+        for attempt in range(1, self.adapter.reset_attempts + 1):
             self.adapter.reset_bus(settle=None)
             trace = self.adapter.sniff(self.config.sniff_s)
             _, lines, _ = trace.edges
@@ -252,7 +260,7 @@ class Stage2(Stage):  # pylint: disable=too-many-public-methods
             held = line_names(Lines(int(lines[-1])) & boot)
             error = f"{held} still held at the sniff's end: {summary}"
             self._attempt_failed("2.1 bus reset (sniff)", attempt, lines[-1], error)
-            if attempt == RESET_ATTEMPTS:
+            if attempt == self.adapter.reset_attempts:
                 raise StepFailed(error)
             self.settled_reset("2.1 bus reset (sniff)")
         self.adapter.wait_lines(Lines.CLK | Lines.DATA, Lines(0), timeout=LONG_WAIT_S)

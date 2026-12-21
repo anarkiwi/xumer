@@ -585,3 +585,29 @@ def test_stage2_records_both_reads_dos_codes(clock, full_hex, tmp_path, monkeypa
         {"track": 5, "sector": 14, "codes": [23, 0]},
         {"track": 26, "sector": 4, "codes": [27, 27]},
     ]
+
+
+@pytest.mark.parametrize("before", [0, 1, 2, 3])
+def test_planned_resets_stop_on_first_failed_pulse(clock, board, full_hex, tmp_path, before):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board.iec.stick = [Lines(0)] * before + [Lines.CLK, Lines.DATA]
+    stage, records = make(
+        clock, FakeBackend(clock, [board]), full_hex, tmp_path, planned_resets_only=True
+    )
+    assert not stage.run()
+    assert board.iec.stick == [Lines.DATA]
+    assert [r["step"].split()[0] for r in records if r["result"] == "fail"] == [
+        ("2.1", "2.1", "2.3", "2.11")[before]
+    ]
+
+
+def test_planned_resets_refuse_a_held_bus(clock, board, full_hex, tmp_path):
+    stage1_record(tmp_path / "art", BUILD_A)
+    board.iec.hung = Lines.DATA
+    board.iec.stick = [Lines.CLK]
+    stage, records = make(
+        clock, FakeBackend(clock, [board]), full_hex, tmp_path, planned_resets_only=True
+    )
+    assert not stage.run()
+    assert board.iec.stick == [Lines.CLK]
+    assert any("initial bus held" in str(r["values"]) for r in records)

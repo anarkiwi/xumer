@@ -129,6 +129,20 @@ serves, and a step with no such drive on the bus is recorded as skipped. In
 tests, `xumer.fakemonitor.MonitorHub` models the drive code on FakeAdapter;
 a drive it does not model records its steps as not run.
 
+### Limiting drive resets
+
+Pass `--planned-resets-only` to both stages 2 and 3 to stop on an initially
+held bus, a failed boot or a failed reset trace. The verifier releases its
+outputs on failure and suppresses recovery resets. The normal retry policy
+still applies when this flag is omitted.
+
+Stage 2 requests two resets for step 2.1 (settling and sniffing), one for
+the power-up status in 2.3 and one after the RESET loopback in 2.11.
+The loopback also asserts RESET directly and measures its release with
+a short pulse. Stage 3 requests one reset to identify the drives. This
+gives seven RESET assertions across the two stages. Adding `--no-reset`
+to stage 2 skips only the RESET loopback and its follow-up reset.
+
 ### Where to run `xumer verify`
 
 `verify` runs the v14 enter and check commands and `dfu-programmer` itself,
