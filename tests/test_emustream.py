@@ -36,10 +36,10 @@ def fixture_machine(request):
     return request.param()
 
 
-@pytest.fixture(name="boot", params=[8, 9], scope="module")
+@pytest.fixture(name="boot", params=[(8, 8), (9, 9), (10, 8), (10, 9)], scope="module")
 def fixture_boot(request, machine):
-    unit = request.param
-    bus = EmuBus.build(machine, models={unit: MODELS[unit], **MODELS})
+    leader, unit = request.param
+    bus = EmuBus.build(machine, models={leader: MODELS[leader], **MODELS})
     bus.drives[unit].insert(media(unit))
     return bus, unit, bus.save()
 

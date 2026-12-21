@@ -27,7 +27,7 @@
   },
   {
    "file": "monitor_s4.bin",
-   "sha256": "739164ee33fe13bebf07d0bdcc7193dc497c15955fab8c808b7a830b648510c4",
+   "sha256": "85b0e66be1817d979940a509b9866b3f50b867c516926a954aa5b7edb87de35b",
    "size": 751,
    "model": "1571",
    "transport": "srq",
@@ -52,7 +52,7 @@
   },
   {
    "file": "monitor_s4_1581.bin",
-   "sha256": "5f4d400a516f3b942b7420ea202e5beaa5e06c63d5f07eba8c0f28bd6573d45e",
+   "sha256": "6a0cb349c6fd0864a315db0e282a3fb60c4a15c9b97fd863fb09cf8eb140e493",
    "size": 641,
    "model": "1581",
    "transport": "srq",

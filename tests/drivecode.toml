@@ -1,4 +1,4 @@
 [fixtures.nybulah]
 filename = "nybulah.tar.gz"
-sha256 = "91fbc8ccebb55ec7c402eb1aa80baba9fbaa21ce521464d7c5ff92c5d0fb2967"
-sources = ["https://codeload.github.com/anarkiwi/nybulah/tar.gz/f8095bca09d1039b12ed985d7607d84627c0b7d4"]
+sha256 = "09bd708d29320d8c03db45f8b6b8d7c2942f849ac3edf1474ec6869007b31918"
+sources = ["https://codeload.github.com/anarkiwi/nybulah/tar.gz/5ee274f87e5c07a75c6c88645f1f1284ff497b39"]
