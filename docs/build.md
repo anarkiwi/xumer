@@ -226,6 +226,36 @@ bus = EmuBus.build(roms, reset_circuits={8: ResetCircuit(4700, 47, rising=1.7)})
 Use `FIXTURECACHE_OFFLINE=1 pytest -o addopts= -v tests/test_emureset.py`
 for pulse, timing, timeout and checkpoint tests.
 
+### First DOS command after reset
+
+`profile` runs a virtual RESET on an existing emulated bus and restores the
+original checkpoint on return. Use one bus with all the drives and a second
+with a peer omitted to measure how long a shared TALK takes.
+
+```python
+from xumer.emuboot import profile
+
+result = profile(bus, duration_us=5_000_000, gaps_us=(0, 804))
+print(result.cpu_release_us, result.clk_us, result.idle_us)
+for unit, events in result.changes.items():
+    print(unit, events)
+for transaction in result.transactions:
+    print(transaction)
+```
+
+Times are microseconds from RESET release. CPU release follows each board's
+reset circuit. The passive run samples local CLK, DATA and motor control
+every `sample_us` and records changes. Shorter pulses can fall between samples.
+Motor control indicates the drive command, not measured spindle motion.
+The shared CLK and idle times use the bus edge detector.
+
+Each probe starts from the same idle checkpoint plus the requested gap.
+The first received bit and the completed DOS reply establish observable
+service times. A busy peer can delay either. A motor transition alone cannot
+establish DOS readiness. Pass `command(bus, unit)` returning bytes to try
+another transaction. The observation duration limits the passive recording
+and idle wait. Commands use their normal protocol timeouts.
+
 ### Portable firmware and USB recovery
 
 Run `FIXTURECACHE_OFFLINE=1 pytest -o addopts= -v tests/test_portable.py`
