@@ -55,12 +55,12 @@ ADD --checksum=sha256:6bb3102e7e8f56c1d593cbf0682586b5b8c9faf56c1ff850cc063504c5
     /tmp/dc.tar.gz
 RUN tar -xzf /tmp/dc.tar.gz -C /opt dc
 
-FROM debian:trixie-slim AS stream-code
-RUN apt-get update && apt-get install -y --no-install-recommends cc65 make
-ADD --checksum=sha256:71138ed7a7d9be184a346f620a15c2588d4f3e38500e16bbf9ece2b856fe030c \
-    https://codeload.github.com/anarkiwi/nybulah/tar.gz/c8c4ae3358ffe6cc73503821ac9cbdfcdddedd0b \
-    /tmp/nybulah.tar.gz
-RUN mkdir /dc && tar xzf /tmp/nybulah.tar.gz --strip-components=1 nybulah-c8c4ae3358ffe6cc73503821ac9cbdfcdddedd0b/drive \
+FROM deps AS stream-code
+RUN apt-get update && apt-get install -y --no-install-recommends cc65
+COPY tests/drivecode.toml ./
+RUN fixturecache fetch drivecode.toml && fixturecache verify drivecode.toml
+RUN --network=none mkdir /dc \
+    && tar xzf "$(fixturecache path drivecode.toml nybulah)" --strip-components=1 --wildcards '*/drive/*' \
     && make -C drive OUT=/dc /dc/monitor_xb.bin /dc/monitor_s4.bin /dc/stream_1571.bin /dc/mfmstream_1581.bin
 
 FROM fixtures AS check
