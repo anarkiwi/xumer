@@ -481,6 +481,7 @@ class Stage1Config:
     round_trips: int = 3
     no_reset: bool = False
     sniff_s: float = SNIFF_IDLE_S
+    drives_off: bool = False
 
 
 def passed_record(artifacts, number, build_id, last):
@@ -563,18 +564,21 @@ class Stage1(Stage):
         seen = {}
 
         def check(adapter, point):
-            outputs = adapter.line_state().outputs
+            state = adapter.line_state()
+            outputs = state.outputs
             seen[point] = int(outputs)
             if outputs:
-                raise StepFailed(f"outputs 0x{int(outputs):02x} {point}: no drive may be connected")
+                raise StepFailed(f"outputs 0x{int(outputs):02x} {point}: keep drives powered off")
+            if self.config.drives_off and not unpowered(state.bus):
+                raise StepFailed(f"expected an unpowered IEC bus {point}")
+            return state.bus
 
         with self.open() as adapter:
             check(adapter, "after start")
             adapter.reboot()
         self._wait_app()
         with self.open() as adapter:
-            check(adapter, "after reboot")
-            bus = adapter.lines()
+            bus = check(adapter, "after reboot")
             try:
                 adapter.wait_lines(ALL_LINES, ALL_LINES & ~bus, timeout=WAIT_TIMEOUT_S)
             except XumerTimeout:
@@ -597,7 +601,7 @@ class Stage1(Stage):
             adapter.set_lines(assert_=ALL_LINES)
             adapter.abort()
             check(adapter, "after lines_set of every line and abort")
-        return seen
+        return {"drives_off": self.config.drives_off, "outputs": seen}
 
     def run_selftest(self):
         """1.3: xumer selftest passes; without a powered drive only what needs no pull-ups."""
@@ -695,7 +699,7 @@ class Stage1(Stage):
         out = [
             ("1.0 stage 0 record", self.prerequisite),
             ("1.1 flash full image", self.flash_full),
-            ("1.1a outputs released, no drive", self.outputs_released),
+            ("1.1a outputs released", self.outputs_released),
         ]
         out += [
             (f"1.2 round trip {n}", self.round_trip) for n in range(1, self.config.round_trips + 1)
