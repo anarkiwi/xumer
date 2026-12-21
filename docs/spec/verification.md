@@ -283,3 +283,32 @@ Without a second adapter record the ATN hold as unobserved.
   report and SHA256SUMS as build artifacts of the tag. xumer is not
   distributed as a product: its USB ID is not allocated
   ([usb](usb.md#the-id-is-not-allocated)).
+
+## Xumer 0.1.0 hardware verification
+
+The host and both firmware images used commit
+`53b727727f38d1d484c57941e8060647c47d688b` on a ZoomFloppy.
+The full image SHA-256 was
+`a332fcb9e2af5a03a37c08494c250756c98ffa901fc9adaa2f76a975ba3b368f`
+and the minimal image SHA-256 was
+`ae9d8151a2f1a3a4ca43c51c9cd089a20c78fb2c27f09d0a0be830841c8dae2c`.
+
+| Unit | Drive with expansion RAM | JiffyDOS | ROM SHA-256 |
+|---|---|---|---|
+| 8 | 1571 | 6.0 | `4c0277542ec3d4cc93ece8a5c5dcc2a3fedafd3521a3be06f5d2d9ffbde85355` |
+| 9 | 1581 | 6.0 | `ed5fd5b75b204c7134b6294584b80cd2b68611393549f68d0b21c5b9d1818525` |
+| 10 | 1541-II | 5.0 | `d4e5033a856fbbe5995443b6692f745a12495d42366757699d8b9fb135a51b96` |
+
+| Stage | Result and scope |
+|---|---|
+| 0 | Recovery, minimal image verification and guarded boot passed. |
+| 1 | Full image, echo, timer, abort and reboot passed with drives off. Checks requiring pull-ups ran in stage 2. |
+| 2 | Powered IEC, drive identification, directory and header reads, RAM, execution, safety, timing and loopback passed. The disks listed no PRG files. Two D64 reads on unit 8 had seven repeatable sector errors and one unstable sector at track 5 sector 14. |
+| 3 | XB on unit 10, SRQ on units 8 and 9, 1571 track 18, 1581 sector IDs, stream stop and timeout recovery passed with the drive programs from nybulah PR 110. |
+
+Stage 2 spanned multiple sessions after boot timeouts with CLK and DATA
+held. The continuation verified steps 2.0 through 2.2 by replaying the
+original USB recording, then ran 2.3 through 2.12 live. The verifier used
+a local wrapper limiting settled resets to three attempts with three seconds
+between retries. Stage 3 needed one retry. The intermittent startup failure
+remains unexplained. No disk writes were tested.
