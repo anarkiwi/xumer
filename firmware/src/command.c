@@ -3,6 +3,16 @@
 #include "bus.h"
 
 #define HEADER_BYTES XU_USB_COMMAND_HEADER_BYTES
+
+_Static_assert(HEADER_BYTES == 16 + sizeof(uint32_t),
+               "header ends with timeout");
+_Static_assert(HEADER_BYTES + XU_USB_PARAMS_MAX_BYTES <= XU_USB_BANK_BYTES,
+               "command must fit one OUT bank");
+_Static_assert(XU_USB_STATUS_BYTES == 12 + sizeof(uint32_t),
+               "status ends with detail");
+_Static_assert(XU_USB_STATUS_BYTES <= XU_USB_BANK_BYTES,
+               "status must fit one IN bank");
+
 #define TAKES_OUT 1
 #define GIVES_IN 2
 #define TRACEABLE 4

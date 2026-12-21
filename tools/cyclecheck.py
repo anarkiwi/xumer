@@ -800,6 +800,8 @@ def leaf_stack(name, addresses, code):
         ):
             raise CheckError(f"unknown stack use in {name}")
         depth += (ins.mnemonic == "push") - (ins.mnemonic == "pop")
+        if depth < 2 or (ins.mnemonic == "ret" and depth != 2):
+            raise CheckError(f"unbalanced stack in {name} at 0x{pc:x}")
         todo.extend((dest, depth) for dest, _ in successors(ins, code))
     return max(seen.values())
 

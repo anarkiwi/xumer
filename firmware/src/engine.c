@@ -18,6 +18,8 @@ enum {
 
 _Static_assert(1000000UL % XU_TICKS_PER_S == 0, "whole us per tick");
 _Static_assert(XU_TICKS_PER_S % 1000UL == 0, "whole ticks per ms");
+_Static_assert(RECORD == sizeof(uint32_t), "trace records are 32 bits");
+_Static_assert(BANK == 8 * RECORD, "sniff bank position uses three bits");
 
 static void set_outputs(xu_engine_t *e, uint8_t outputs) {
   e->outputs = outputs;

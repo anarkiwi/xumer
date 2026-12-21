@@ -602,3 +602,11 @@ edge: { sourcename: "main" targetname: "sample" }
     del addresses["sample"]
     with pytest.raises(cyclecheck.CheckError, match="sample"):
         cyclecheck.check_stack(tmp_path, addresses, code)
+
+
+@pytest.mark.parametrize("ops", [("push",), ("pop", "push")])
+def test_leaf_preserves_return_address(ops):
+    listing = "".join(f"  {2*i:x}:\t0f 93  \t{op}\tr16\n" for i, op in enumerate(ops))
+    listing += f"  {2*len(ops):x}:\t08 95  \tret\n"
+    with pytest.raises(cyclecheck.CheckError, match="unbalanced stack in sample"):
+        cyclecheck.leaf_stack("sample", {"sample": 0}, cyclecheck.parse_disassembly(listing))
