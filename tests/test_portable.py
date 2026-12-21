@@ -9,7 +9,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
 from tests.portable import LIBRARY, PortableBoard
 from tests.test_emubus import ROM_SETS, UNITS, stock_roms
-from xumer.adapter import RESET_BOOT_CLK_MS
+from xumer.adapter import FLAG_TRACE, RESET_BOOT_CLK_MS, TRACE_BYTES
 from xumer.constants import ALL_LINES, BANK_BYTES, EP_IN, EP_OUT, TIMING, USB, Lines, Op, Status
 from xumer.emubus import EmuBus
 from xumer.emureset import REFERENCE
@@ -160,3 +160,34 @@ class Commands(RuleBasedStateMachine):
 
 TestCommands = Commands.TestCase
 TestCommands.settings = settings(deadline=None, derandomize=True)
+
+
+@pytest.mark.parametrize("polling", [True, False])
+def test_talk_abort_and_bulk_banks(monkeypatch, polling):
+    """Control requests still run when the configured-state gate stops bulk service."""
+    params = bytes([8, 15])
+    payload = bytes(range(65))
+    with PortableBoard.connect() as adapter:
+        talk = adapter.send(Op.iec_talk, params=params, timeout=30)
+        if not polling:
+            monkeypatch.setattr(adapter.handle.device, "poll", lambda: adapter.clock.sleep(0.001))
+        aborted = adapter.abort()
+        assert aborted.was_running and aborted.tag == talk.tag
+        for _ in range(USB["banks"]):
+            if polling:
+                raw, status = adapter.command(
+                    Op.iec_talk, params=params, flags=FLAG_TRACE, in_len=TRACE_BYTES, timeout=30
+                )
+                assert status.code == Status.no_device and raw
+            else:
+                with pytest.raises(XumerTimeout, match="no status"):
+                    adapter.command(
+                        Op.iec_talk, params=params, flags=FLAG_TRACE, in_len=TRACE_BYTES, timeout=30
+                    )
+            assert not adapter.abort().was_running
+            assert adapter.line_state().outputs == 0
+        if polling:
+            assert adapter.echo(payload) == payload
+        else:
+            with pytest.raises(XumerTimeout, match="OUT banks full"):
+                adapter.echo(payload)

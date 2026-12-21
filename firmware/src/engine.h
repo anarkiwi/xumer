@@ -113,11 +113,20 @@ typedef struct {
   uint8_t role;
   uint8_t bus_ended;
   uint32_t bus_end;
-  xu_trace_t trace;
-  xu_iec_t iec;
-  uint8_t burst[XU_BUDGETS_BURST_BYTES];
-  uint8_t staged;
-  xu_stream_t stream;
+  /* Packet staging, traced line operations and fast transports are exclusive.
+   */
+  union {
+    uint8_t packet[XU_USB_BANK_BYTES];
+    struct {
+      xu_trace_t trace;
+      xu_iec_t iec;
+    };
+    struct {
+      uint8_t burst[XU_BUDGETS_BURST_BYTES];
+      uint8_t staged;
+      xu_stream_t stream;
+    };
+  };
   uint8_t status[XU_USB_STATUS_BYTES];
 } xu_engine_t;
 

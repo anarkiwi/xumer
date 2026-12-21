@@ -296,3 +296,25 @@ hardware timers, never by counting loop iterations. The exceptions are
 counted waits inside timed sections whose bound the checker verifies: the
 slice (poll count × checked loop period ≥ `slice_ms`, within 1 %) and
 `next_polls`.
+
+### AVR stack budget
+
+The firmware build runs `cyclecheck.py --stack` on both images. For each
+image the available stack is the space from the linker's `_end` through
+`__stack`, inclusive. This accounts for the aligned sniff table, initialized
+data, zeroed storage and persistent boot state. The USB service loop runs
+with interrupts off and does not allocate from the heap.
+
+The checker follows GCC's `-fcallgraph-info=su` edges from `main` and sums
+static frame sizes, which include AVR return addresses. For assembly leaves
+it follows linked instructions and counts register pushes. It rejects
+recursive paths, missing frames and a longest path exceeding available
+SRAM. The reported bound is a static estimate. It can include
+mutually exclusive branches and excludes compiler helpers absent from the
+GCC call graph.
+
+Packet staging, IEC operations with trace state, and fast transfers share
+one workspace. A decoded command owns its parameters before the engine
+reuses the packet storage. The fast burst and stream state must coexist
+while emitting a stream tail. Line settling calls the underlying wait
+directly so it never nests two wait buffers.
