@@ -493,3 +493,13 @@ def test_stage3_finds_models_after_a_reset(clock, setup, tmp_path):
         "9": (None, "1581"),
         "10": (None, "1541"),
     }
+
+
+def test_planned_resets_do_not_pulse_after_a_monitor_fault(clock, setup, tmp_path):
+    board, hub, hex_path, code_dir = setup
+    hub.corrupt = 10
+    board.iec.stick = [Lines(0), Lines.CLK]
+    stage, records = make(clock, board, hex_path, code_dir, tmp_path, planned_resets_only=True)
+    assert not stage.run()
+    assert board.iec.stick == [Lines.CLK]
+    assert any(r["step"] == "3.1 XB (1541)" and r["result"] == "fail" for r in records)

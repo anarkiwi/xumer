@@ -136,6 +136,11 @@ def _verify_parser(sub, common):
     verify.add_argument("--v14-check", help="command that exits 0 when v14 is seen")
     verify.add_argument("--dfu-programmer", default="dfu-programmer")
     verify.add_argument("--no-reset", action="store_true", help="stages 1, 2: no RESET loopback")
+    verify.add_argument(
+        "--planned-resets-only",
+        action="store_true",
+        help="stages 2, 3: stop on a held bus, no reset retries or recovery pulses",
+    )
     verify.add_argument("--artifacts", type=pathlib.Path, default=pathlib.Path("artifacts"))
     verify.add_argument("--no-progress", action="store_true")
 
@@ -405,6 +410,7 @@ def cmd_verify(args, backend, out, clock):
             artifacts=args.artifacts,
             serial=args.serial,
             drives=drives,
+            planned_resets_only=args.planned_resets_only,
             no_reset=args.no_reset,
             **extra,
         )
