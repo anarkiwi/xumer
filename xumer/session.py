@@ -67,6 +67,8 @@ class Recorder:
         }
         if isinstance(result, BaseException):
             line["error"] = _error_name(result)
+            if isinstance(result, errors.XumerTimeout) and result.partial:
+                line["partial"] = result.partial.hex()
         elif isinstance(result, int):
             line["result"] = result
         else:
@@ -290,6 +292,10 @@ class ReplayHandle(Handle):
     def _result(self, kind, request, payload):
         record = self._replay.take(kind, self.info.ident, request, payload)
         if "error" in record:
+            if "partial" in record and record["error"] == "XumerTimeout":
+                raise errors.XumerTimeout(
+                    f"replayed: {kind} {request}", bytes.fromhex(record["partial"])
+                )
             _raise_named(record["error"], f"{kind} {request}")
         result = record["result"]
         return result if isinstance(result, int) else bytes.fromhex(result)

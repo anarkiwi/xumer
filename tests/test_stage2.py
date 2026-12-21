@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 
+import numpy as np
 import pytest
 
 from tests.helpers import BUILD_A, BUILD_B, drive_board, full_data, write_hex
@@ -611,3 +612,36 @@ def test_planned_resets_refuse_a_held_bus(clock, board, full_hex, tmp_path):
     assert not stage.run()
     assert board.iec.stick == [Lines.CLK]
     assert any("initial bus held" in str(r["values"]) for r in records)
+
+
+@pytest.mark.parametrize("partial", [b"", bytes.fromhex("00000040 10006300 ff")])
+def test_active_timeout_replay(clock, board, tmp_path, monkeypatch, partial):
+    read = board.device.bulk_in
+
+    def interrupted(endpoint, length, timeout):
+        if length == 65536:
+            raise XumerTimeout(partial=partial)
+        return read(endpoint, length, timeout)
+
+    monkeypatch.setattr(board.device, "bulk_in", interrupted)
+    session = tmp_path / "capture.jsonl"
+    saved = tmp_path / "trace.npz"
+    argv = ["--json", "trace", "--active", "--out", str(saved), "--", "status", "8"]
+    backend = FakeBackend(clock, [board])
+    for capture in (True, False):
+        out = io.StringIO()
+        if capture:
+            args = [*argv[:2], "--record", str(session), *argv[2:]]
+        else:
+            backend = ReplayBackend(session)
+            args = argv
+        assert cli.main(args, backend=backend, clock=clock, stdout=out) == cli.FAILED
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert lines[0]["op"] == "iec_talk" and lines[0]["incomplete"]
+        assert not lines[-2]["timing"]["ok"]
+        assert "no status" in lines[-1]["error"]
+        with np.load(saved) as trace:
+            assert trace["incomplete_0"]
+            assert np.asarray(trace["records_0"]).tobytes() == partial[:8]
+            assert np.asarray(trace["events_0"])["outputs"].tolist() == ([3] if partial else [])
+        saved.unlink()

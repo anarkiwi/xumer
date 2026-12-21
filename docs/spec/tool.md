@@ -117,3 +117,12 @@ logged-in user (`TAG+="uaccess"`) and group `plugdev` access to:
   does not open other devices that use the same testing ID (the rule is
   generated from the toml);
 - the DFU bootloader 03eb:2ff0, needed by `flash`.
+
+### Incomplete active traces
+
+If USB times out during an active capture, the command fails and the timing
+report marks the capture incomplete. The NPZ file contains complete records
+and decoded events received before the timeout, with `incomplete_N` set
+for that operation. An empty array means no complete records were available.
+The USB session preserves any partial input as hex in the timeout record's
+`partial` field, including bytes short of a complete record.

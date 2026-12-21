@@ -90,6 +90,7 @@ class TraceLog:
 
     ops: list = dataclasses.field(default_factory=list)
     budget: int = TRACE_BYTES
+    incomplete: tuple[Op, tracing.Trace] | None = None
 
     def summary(self):
         """JSON-friendly summary of each op's trace."""
@@ -537,7 +538,11 @@ class Adapter:  # pylint: disable=too-many-public-methods
             if out:
                 self.handle.bulk_out(EP_OUT, bytes(out), self.left(pending))
             if in_len:
-                data = self.handle.bulk_in(EP_IN, in_len, self.left(pending))
+                try:
+                    data = self.handle.bulk_in(EP_IN, in_len, self.left(pending))
+                except XumerTimeout as err:
+                    data = err.partial
+                    raise
                 data, status = self._in_status(pending, data, len(data) < in_len)
             else:
                 status = self.receive_status(pending)
@@ -627,9 +632,20 @@ class Adapter:  # pylint: disable=too-many-public-methods
         log = self._trace
         if log is None:
             return self.run(op, flags=flags, params=params, out=out, in_len=in_len, timeout=timeout)
-        raw, status = self.command(
-            op, flags=flags | FLAG_TRACE, params=params, out=out, in_len=log.budget, timeout=timeout
-        )
+        try:
+            raw, status = self.command(
+                op,
+                flags=flags | FLAG_TRACE,
+                params=params,
+                out=out,
+                in_len=log.budget,
+                timeout=timeout,
+            )
+        except XumerTimeout as err:
+            size = len(err.partial)
+            complete = size - size % TRACE["record_bytes"]
+            log.incomplete = (Op(op), tracing.parse(err.partial[:complete], active=True))
+            raise
         trace = tracing.parse(raw, status=status, active=True)
         log.ops.append(trace)
         data = trace.data_bytes(from_bus=True)[:in_len] if in_len else b""
