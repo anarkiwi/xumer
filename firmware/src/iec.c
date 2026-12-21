@@ -171,9 +171,6 @@ static uint32_t out(xu_engine_t *e, uint8_t outputs) {
   return t;
 }
 
-static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
-                    uint32_t clocks);
-
 static uint32_t since(uint32_t t) { return xu_hw_fine_now() - t; }
 
 /* Trace the edges a wait saw and keep its last sample. */
@@ -188,22 +185,10 @@ static void waited(xu_engine_t *e, const xu_wait_t *w) {
   e->iec.t_seen = w->t;
 }
 
-static void settle(xu_engine_t *e, uint8_t mask) {
-  if (!(e->iec.rising & mask)) {
-    return;
-  }
-  e->iec.rising = 0;
-  int32_t left = (int32_t)(e->iec.t_rise - xu_hw_fine_now());
-  if (left > 0) {
-    wait(e, 0, 0, NONE, (uint32_t)left);
-  }
-}
-
 /* Wait up to clocks for (lines & mask) == value, in waits of at most
  * XU_WAIT_LIMIT_MAX; act is written at the match. */
-static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
-                    uint32_t clocks) {
-  settle(e, mask);
+static uint8_t wait_raw(xu_engine_t *e, uint8_t mask, uint8_t value,
+                        uint8_t act, uint32_t clocks) {
   uint32_t start = xu_hw_fine_now();
   uint32_t left = clocks;
   xu_wait_t w;
@@ -225,6 +210,23 @@ static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
     trace_edge(e, w.t + XU_IECWAIT_ACT_CLOCKS, (uint8_t)(w.lines | act), act);
   }
   return w.met;
+}
+
+static void settle(xu_engine_t *e, uint8_t mask) {
+  if (!(e->iec.rising & mask)) {
+    return;
+  }
+  e->iec.rising = 0;
+  int32_t left = (int32_t)(e->iec.t_rise - xu_hw_fine_now());
+  if (left > 0) {
+    wait_raw(e, 0, 0, NONE, (uint32_t)left);
+  }
+}
+
+static uint8_t wait(xu_engine_t *e, uint8_t mask, uint8_t value, uint8_t act,
+                    uint32_t clocks) {
+  settle(e, mask);
+  return wait_raw(e, mask, value, act, clocks);
 }
 
 static void delay_to(xu_engine_t *e, uint32_t t) {

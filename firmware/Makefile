@@ -28,7 +28,7 @@ DEFS := -DF_CPU=$(CPU_HZ)UL -DF_USB=$(CPU_HZ)UL -DARCH=ARCH_AVR8 \
 	-DBOARD=BOARD_NONE -DUSE_LUFA_CONFIG_HEADER
 INCS := -Isrc -Igen -I$(BUILD) -I$(LUFA_PATH)/..
 AVR_CFLAGS := -mmcu=$(MCU) -Os -std=gnu11 -ffunction-sections -fdata-sections \
-	-fshort-enums -fno-strict-aliasing $(DEFS) $(INCS)
+	-fshort-enums -fno-strict-aliasing -fcallgraph-info=su $(DEFS) $(INCS)
 WARN := -Wall -Wextra -Werror
 AVR_LDFLAGS := -mmcu=$(MCU) -Wl,--gc-sections \
 	-Wl,--defsym=__TEXT_REGION_LENGTH__=$(APP_MAX)
@@ -85,7 +85,7 @@ $(BUILD)/%.hex: $(BUILD)/%.elf
 	sha256sum $@
 
 $(BUILD)/cyclecheck.txt: $(BUILD)/minimal.elf $(BUILD)/full.elf
-	$(PYTHON) ../tools/cyclecheck.py $^ --spec ../spec/xumer.toml --report $@ \
+	$(PYTHON) ../tools/cyclecheck.py $^ --spec ../spec/xumer.toml --stack --report $@ \
 		--nm $(NM) --objdump $(OBJDUMP)
 
 portcheck: $(BUILD)/minimal.elf $(BUILD)/full.elf

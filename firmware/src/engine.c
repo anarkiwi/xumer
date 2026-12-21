@@ -98,7 +98,6 @@ void xu_engine_put_record(xu_engine_t *e, uint32_t record) {
 }
 
 static void run_echo(xu_engine_t *e, uint32_t now) {
-  uint8_t buf[BANK];
   if (e->out_left == 0) {
     e->count = e->in_sent;
     finish(e, XU_STATUS_OK);
@@ -113,7 +112,7 @@ static void run_echo(xu_engine_t *e, uint32_t now) {
   if (forward && !xu_hw_in_free()) {
     return;
   }
-  int16_t n = xu_hw_out_packet(buf);
+  int16_t n = xu_hw_out_packet(e->packet);
   if (n < 0) {
     return;
   }
@@ -122,7 +121,7 @@ static void run_echo(xu_engine_t *e, uint32_t now) {
   uint32_t room = e->cmd.in_len - e->in_sent;
   uint8_t m = (uint8_t)(take < room ? take : room);
   if (forward && m) {
-    xu_hw_in_put(buf, m);
+    xu_hw_in_put(e->packet, m);
     xu_hw_in_commit();
     e->in_sent += m;
   }
@@ -231,12 +230,11 @@ static uint8_t dropped(xu_engine_t *e, uint8_t decoded, uint8_t n) {
 }
 
 static void start(xu_engine_t *e, uint32_t now) {
-  uint8_t buf[BANK];
-  int16_t n = xu_hw_out_packet(buf);
+  int16_t n = xu_hw_out_packet(e->packet);
   if (n < 0) {
     return;
   }
-  uint8_t decoded = xu_cmd_decode(buf, (uint8_t)n, &e->cmd);
+  uint8_t decoded = xu_cmd_decode(e->packet, (uint8_t)n, &e->cmd);
   if (dropped(e, decoded, (uint8_t)n)) {
     return;
   }
@@ -264,9 +262,8 @@ static void start(xu_engine_t *e, uint32_t now) {
 }
 
 static void discard(xu_engine_t *e, uint32_t now) {
-  uint8_t buf[BANK];
   if (e->out_left) {
-    int16_t n = xu_hw_out_packet(buf);
+    int16_t n = xu_hw_out_packet(e->packet);
     if (n > 0) {
       e->out_left = (uint32_t)n >= e->out_left ? 0 : e->out_left - (uint32_t)n;
     }

@@ -7,6 +7,7 @@ constraints. Writes the constraint table and exits 1 on any failure.
 
 import argparse
 import dataclasses
+import graphlib
 import pathlib
 import re
 import subprocess
@@ -778,6 +779,74 @@ def check(sections, addresses=None, consts=None, code=None, spec=None):
     return [HEADER, *report.rows], report.failures
 
 
+def leaf_stack(name, addresses, code):
+    """Count pushes in a linked assembly leaf, including the AVR return address."""
+    if name not in addresses:
+        raise CheckError(f"missing stack information for {name}")
+    todo = [(addresses[name], 2)]
+    seen = {}
+    while todo:
+        pc, depth = todo.pop()
+        if pc in seen:
+            if seen[pc] != depth:
+                raise CheckError(f"unbalanced stack in {name}")
+            continue
+        seen[pc] = depth
+        ins = code[pc]
+        if (
+            ins.mnemonic in CALLS
+            or ins.mnemonic in ("ijmp", "reti")
+            or (ins.mnemonic == "out" and ins.operands.startswith(("0x3d,", "0x3e,")))
+        ):
+            raise CheckError(f"unknown stack use in {name}")
+        depth += (ins.mnemonic == "push") - (ins.mnemonic == "pop")
+        todo.extend((dest, depth) for dest, _ in successors(ins, code))
+    return max(seen.values())
+
+
+def reachable(calls):
+    """Call graph reachable from main, excluding unlinked library functions."""
+    graph = {}
+    pending = ["main"]
+    while pending:
+        name = pending.pop()
+        if name not in graph:
+            graph[name] = calls.get(name, ())
+            pending.extend(graph[name])
+    return graph
+
+
+def stack_path(directory, addresses, code):
+    """Longest chain of GCC static frames from main, including assembly leaves."""
+    frames, calls = {}, {}
+    for path in directory.rglob("*.ci"):
+        text = path.read_text(encoding="utf-8")
+        for name, size in re.findall(
+            r'node: \{ title: "([^"]+)" .*?\\n(\d+) bytes \(static\)', text
+        ):
+            frames[name] = int(size)
+        for caller, callee in re.findall(r'sourcename: "([^"]+)" targetname: "([^"]+)"', text):
+            calls.setdefault(caller, set()).add(callee)
+    if "main" not in frames:
+        raise CheckError(f"missing GCC stack reports under {directory}")
+    deepest = {}
+    for name in graphlib.TopologicalSorter(reachable(calls)).static_order():
+        if name in frames:
+            children = (deepest[child] for child in calls.get(name, ()))
+            size, path = max(children, default=(0, ()))
+            deepest[name] = size + frames[name], (name.rsplit(":", 1)[-1], *path)
+        else:
+            deepest[name] = leaf_stack(name, addresses, code), (name,)
+    return deepest["main"]
+
+
+def check_stack(directory, addresses, code):
+    """Check downward stack growth against the first free byte after .noinit."""
+    free = addresses["__stack"] + 1 - (addresses["_end"] & 0xFFFF)
+    size, path = stack_path(directory, addresses, code)
+    return f"stack {size}/{free} bytes: {' -> '.join(path)}", size <= free
+
+
 def load_elf(elf, nm, objdump):
     """(sections, label addresses, constants, code) of one ELF."""
     listing = subprocess.run([nm, str(elf)], capture_output=True, text=True, check=True).stdout
@@ -798,6 +867,7 @@ def main(argv=None):
     parser.add_argument("elf", type=pathlib.Path, nargs="+")
     parser.add_argument("--spec", type=pathlib.Path, required=True)
     parser.add_argument("--report", type=pathlib.Path, required=True)
+    parser.add_argument("--stack", action="store_true")
     parser.add_argument("--nm", default="avr-nm")
     parser.add_argument("--objdump", default="avr-objdump")
     args = parser.parse_args(argv)
@@ -806,6 +876,14 @@ def main(argv=None):
     for elf in args.elf:
         sections, addresses, consts, code = load_elf(elf, args.nm, args.objdump)
         rows, bad = check(sections, addresses, consts, code, spec)
+        if args.stack:
+            try:
+                row, fits = check_stack(elf.with_suffix(""), addresses, code)
+            except (CheckError, graphlib.CycleError) as error:
+                row, fits = f"stack check failed: {error}", False
+            rows.append(row)
+            if not fits:
+                bad.append(row)
         lines += [f"# {elf.name}", *rows]
         failures += [f"{elf.name}: {failure}" for failure in bad]
         count += len(sections)

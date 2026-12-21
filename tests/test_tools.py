@@ -579,3 +579,26 @@ def test_cyclecheck_stream_catches_changes():
         "4826:\t90 ed       \tldi\tr25, 0xD0", "4826:\t90 ed       \tldi\tr25, 0xD3"
     )
     assert failing(check_timed(gap, STREAM_NM)) == {"fall polls x period"}
+
+
+def test_stack_budget(tmp_path):
+    graph = tmp_path / "engine.ci"
+    report = r"""node: { title: "main" label: "main\nsrc/main.c:1:1\n12 bytes (static)" }
+node: { title: "src/iec.c:wait" label: "wait\nsrc/iec.c:1:1\n74 bytes (static)" }
+edge: { sourcename: "unused" targetname: "unlinked" }
+edge: { sourcename: "main" targetname: "src/iec.c:wait" }
+edge: { sourcename: "src/iec.c:wait" targetname: "sample" }
+edge: { sourcename: "main" targetname: "sample" }
+"""
+    graph.write_text(report)
+    addresses = {"__stack": 0x4FF, "_end": 0x8004A7, "sample": 0x100}
+    code = cyclecheck.parse_disassembly(
+        "  100:\t0f 93  \tpush\tr16\n  102:\t0f 91  \tpop\tr16\n  104:\t08 95  \tret\n"
+    )
+    row, fits = cyclecheck.check_stack(tmp_path, addresses, code)
+    assert fits and "89/89" in row and "main -> wait -> sample" in row
+    addresses["_end"] += 1
+    assert not cyclecheck.check_stack(tmp_path, addresses, code)[1]
+    del addresses["sample"]
+    with pytest.raises(cyclecheck.CheckError, match="sample"):
+        cyclecheck.check_stack(tmp_path, addresses, code)

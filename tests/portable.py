@@ -46,7 +46,7 @@ class PortableApp(FakeApp):  # pylint: disable=too-many-instance-attributes
 
     @property
     def caps(self):
-        return Caps.raw | Caps.echo | Caps.iec | Caps.bus_reset
+        return Caps.raw | Caps.echo | Caps.iec | Caps.bus_reset | Caps.trace_active
 
     def __init__(self, board, identify, reset_cause):
         super().__init__(board, identify, reset_cause)
