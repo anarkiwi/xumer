@@ -27,6 +27,7 @@ _Static_assert(XU_FINE_CLOCKS_PER_TICK == XU_TIMER_DIVIDER,
 #define FINE_HALF 0x8000U
 
 _Static_assert(XU_IECWAIT_EDGE_MAX == XU_WAIT_EDGES, "edge buffers agree");
+_Static_assert(offsetof(xu_iecwait_t, room) == XU_IECWAIT_ROOM, "layout");
 _Static_assert(offsetof(xu_iecwait_t, limit) == XU_IECWAIT_LIMIT, "layout");
 _Static_assert(offsetof(xu_iecwait_t, start) == XU_IECWAIT_START, "layout");
 _Static_assert(offsetof(xu_iecwait_t, sample) == XU_IECWAIT_SAMPLE, "layout");
@@ -172,14 +173,18 @@ static void wait_store(xu_wait_t *w, const xu_iecwait_t *a, uint32_t base,
       after = 0x10000UL;
     }
   }
-  w->count = (uint8_t)(XU_WAIT_EDGES - a->room);
-  for (uint8_t i = 0; i < w->count; i++) {
-    uint16_t stamp = (uint16_t)(a->edges[i][0] | (a->edges[i][1] << 8));
+  w->lost = a->room > XU_WAIT_EDGES;
+  w->count = w->lost ? 0 : (uint8_t)(XU_WAIT_EDGES - a->room);
+  for (uint8_t i = 0; i < XU_WAIT_EDGES; i++) {
+    if (i == w->count) {
+      break;
+    }
+    uint16_t stamp =
+        (uint16_t)(a->edges[i][0] | ((uint16_t)a->edges[i][1] << 8));
     w->edge[i].t =
         base + stamp - XU_IECWAIT_STAMP_OFFSET + (stamp < a->start ? after : 0);
     w->edge[i].lines = xu_lines_from_pins(a->edges[i][2], a->edges[i][2]);
   }
-  w->lost = 0;
   w->met = met;
   w->lines = xu_lines_from_pins(a->sample, a->sample);
   if (met) {
@@ -243,7 +248,8 @@ void xu_hw_recv_byte(xu_recv_t *r) {
   wdt_reset();
   uint32_t base = xu_hw_fine_now();
   uint8_t met = xu_iec_recv_byte(&a);
-  uint8_t count = (uint8_t)(XU_RECV_EDGES - a.pending);
+  uint8_t count =
+      a.pending > XU_RECV_EDGES ? 0 : (uint8_t)(XU_RECV_EDGES - a.pending);
   uint32_t start = unwrap(base, a.start);
   r->t_release = start - XU_IECRECV_RELEASE_OFFSET;
   uint32_t last = start;

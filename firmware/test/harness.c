@@ -16,7 +16,9 @@ void command(uint8_t op, uint8_t flags, const uint8_t *params, uint8_t plen,
   xu_put32(b + 8, out_len);
   xu_put32(b + 12, in_len);
   xu_put32(b + 16, timeout_ms);
-  memcpy(b + 20, params, plen);
+  if (plen) {
+    memcpy(b + 20, params, plen);
+  }
   fake_send(b, (uint8_t)(20 + plen));
 }
 

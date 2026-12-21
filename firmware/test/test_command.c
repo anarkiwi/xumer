@@ -141,6 +141,8 @@ static void test_verdict(void) {
   xu_session_t ok = {1, 1};
   uint32_t full = (uint32_t)XU_CAPS_FULL_IMAGE_MASK;
   uint32_t all = 0x7FF;
+  c.op = 0xFF;
+  CHECK_EQ(xu_cmd_verdict(&c, XU_STATUS_OK, &ok, all), XU_STATUS_BAD_REQUEST);
   c.op = 0x01;
   CHECK_EQ(xu_cmd_verdict(&c, 0x00, &none, full), 0x09);
   CHECK_EQ(xu_cmd_verdict(&c, 0x04, &none, full), 0x09);

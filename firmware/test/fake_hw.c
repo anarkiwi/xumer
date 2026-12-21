@@ -50,7 +50,9 @@ void fake_reset(void) {
 
 void fake_send(const uint8_t *data, uint8_t len) {
   fake_packet_t *p = &fake.out[(fake.out_head + fake.out_count) % FAKE_PACKETS];
-  memcpy(p->data, data, len);
+  if (len) {
+    memcpy(p->data, data, len);
+  }
   p->len = len;
   fake.out_count++;
 }
@@ -65,7 +67,9 @@ void fake_device(uint8_t addr, const uint8_t *tx, unsigned n_tx) {
   memset(&fake.dev, 0, sizeof(fake.dev));
   fake.dev.present = 1;
   fake.dev.addr = addr;
-  memcpy(fake.dev.tx, tx, n_tx);
+  if (n_tx) {
+    memcpy(fake.dev.tx, tx, n_tx);
+  }
   fake.dev.n_tx = n_tx;
 }
 

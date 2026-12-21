@@ -181,6 +181,9 @@ uint8_t xu_cmd_verdict(const xu_cmd_t *cmd, uint8_t decoded,
     return decoded;
   }
   const xu_op_info_t *info = op_info(cmd->op);
+  if (!info) {
+    return XU_STATUS_BAD_REQUEST;
+  }
   if (!(info->caps & caps)) {
     return XU_STATUS_NOT_SUPPORTED;
   }
