@@ -173,3 +173,15 @@ def test_queued_cancel_is_bounded():
     with pytest.raises(errors.XumerTimeout):
         handle.bulk_in_queued(0x82, [8, 8, 8], 16, inflight=3, timeout=1.0)
     assert wire.now <= 1.0 + 2 * RETURN_WAIT_S + 0.2 and len(handle.lost) == 3
+
+
+@pytest.mark.parametrize("status", [USB1.TRANSFER_TIMED_OUT, USB1.TRANSFER_CANCELLED])
+def test_incomplete_bulk_input(status):
+    wire = Wire(replies=[(status, b"prefix"), (status, b"out")])
+    handle = LibusbHandle(USB1, DeviceInfo(1, 2, 3, 4), wire, wire, wire.clock)
+    with pytest.raises(errors.XumerTimeout) as incoming:
+        handle.bulk_in(0x83, 65536, 1.0)
+    assert incoming.value.partial == b"prefix"
+    with pytest.raises(errors.XumerTimeout) as outgoing:
+        handle.bulk_out(4, b"out", 1.0)
+    assert not outgoing.value.partial

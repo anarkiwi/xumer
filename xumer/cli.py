@@ -329,11 +329,19 @@ def cmd_trace_active(args, backend, out, clock):
                 failed, dev = err, int(args.op[1])
     analysis = iectiming.analyse(log.ops, [Op(trace.status.op).name for trace in log.ops])
     arrays = {}
-    for index, trace in enumerate(log.ops):
-        name = Op(trace.status.op).name
+    captures = [(Op(trace.status.op), trace) for trace in log.ops]
+    if log.incomplete:
+        captures.append(log.incomplete)
+        analysis.problems.append(f"{log.incomplete[0].name}: incomplete trace (USB timeout)")
+    for index, (op, trace) in enumerate(captures):
+        name = op.name
         events = trace.events(device=dev)
         arrays[f"records_{index}"], arrays[f"events_{index}"] = trace.records, events
-        out.emit({"op": name, **trace.summary()}, f"{name}: {trace.summary()}")
+        summary = trace.summary()
+        if trace.status is None:
+            summary["incomplete"] = True
+            arrays[f"incomplete_{index}"] = True
+        out.emit({"op": name, **summary}, f"{name}: {summary}")
         if args.out is None:
             for event in events:
                 fields = {key: event[key].item() for key in events.dtype.names}

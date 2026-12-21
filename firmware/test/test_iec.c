@@ -244,6 +244,44 @@ static unsigned records(unsigned first, uint32_t *out, unsigned max) {
 
 #define KIND_OF(r) ((r) >> 30)
 
+static void test_status_address(void) {
+  uint8_t p[] = {8, 15};
+  const uint32_t ms = 30000;
+  for (unsigned held = 0; held <= 1; held++) {
+    for (unsigned active = 0; active <= 1; active++) {
+      setup(HARNESS_FULL);
+      fake.lines = held ? DATA : 0;
+      command(XU_OPS_IEC_TALK, active ? TRACE : 0, p, sizeof p, 0,
+              active ? 65536UL : 0, ms);
+      unsigned polls = run_timed(ms * 2);
+      CHECK(polls);
+      if (!polls) {
+        return;
+      }
+      CHECK_EQ(op_status(), held ? XU_STATUS_TIMEOUT : XU_STATUS_NO_DEVICE);
+      CHECK_EQ(fake.outputs, 0);
+      if (active) {
+        uint32_t r[FAKE_PACKETS * XU_USB_BANK_BYTES / XU_TRACE_RECORD_BYTES];
+        unsigned n = records(0, r, sizeof r / sizeof *r);
+        CHECK_EQ(engine.in_sent, n * sizeof *r);
+        CHECK(n >= 3);
+        if (n < 3) {
+          return;
+        }
+        CHECK_EQ(KIND_OF(r[n - 1]), XU_TRACE_KIND_END);
+        unsigned times = 0;
+        for (unsigned i = 0; i < n; i++) {
+          if (KIND_OF(r[i]) == XU_TRACE_KIND_TIME) {
+            CHECK_EQ(r[i] & 0x3FFFFFFF, times);
+            times++;
+          }
+        }
+        CHECK_EQ(times, held ? 1 + (ms * 1000UL * XU_CLOCKS_PER_US >> 16) : 1);
+      }
+    }
+  }
+}
+
 static void test_traced(void) {
   static const uint8_t bytes[] = "AB";
   uint32_t r[512];
@@ -896,6 +934,7 @@ void test_iec(void) {
   test_open_close();
   test_atn();
   test_failures();
+  test_status_address();
   test_traced();
   test_trace_end_waits();
 }

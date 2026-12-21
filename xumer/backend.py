@@ -191,7 +191,7 @@ class LibusbHandle(Handle):
         return transfer, self._clock() + timeout
 
     def bulk_in(self, endpoint, length, timeout):
-        return self._completed(*self._submit(endpoint, length, timeout))
+        return self._completed(*self._submit(endpoint, length, timeout), keep_partial=True)
 
     def bulk_out(self, endpoint, data, timeout):
         return len(self._completed(*self._submit(endpoint, bytes(data), timeout)))
@@ -246,7 +246,7 @@ class LibusbHandle(Handle):
         except self._usb1.USBError:
             pass
 
-    def _completed(self, transfer, due):
+    def _completed(self, transfer, due, *, keep_partial=False):
         """The bytes of a submitted transfer once it completes; raises for a failed one.
 
         libusb ends the transfer at due. Should it not, the transfer is
@@ -262,7 +262,10 @@ class LibusbHandle(Handle):
         if status == usb1.TRANSFER_COMPLETED:
             return bytes(transfer.getBuffer()[: transfer.getActualLength()])
         if status in (usb1.TRANSFER_TIMED_OUT, usb1.TRANSFER_CANCELLED):
-            raise XumerTimeout(f"{ident}: timeout")
+            partial = (
+                bytes(transfer.getBuffer()[: transfer.getActualLength()]) if keep_partial else b""
+            )
+            raise XumerTimeout(f"{ident}: timeout", partial=partial)
         if status == usb1.TRANSFER_NO_DEVICE:
             raise Disconnected(f"{ident}: device left the bus")
         if status == usb1.TRANSFER_STALL:
