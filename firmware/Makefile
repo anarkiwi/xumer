@@ -30,6 +30,7 @@ INCS := -Isrc -Igen -I$(BUILD) -I$(LUFA_PATH)/..
 AVR_CFLAGS := -mmcu=$(MCU) -Os -std=gnu11 -ffunction-sections -fdata-sections \
 	-fshort-enums -fno-strict-aliasing -fcallgraph-info=su $(DEFS) $(INCS)
 WARN := -Wall -Wextra -Werror
+AVR_WARN := $(WARN) -fanalyzer -Wdangling-pointer=2 -Wuse-after-free=3 -Warray-bounds=2
 AVR_LDFLAGS := -mmcu=$(MCU) -Wl,--gc-sections \
 	-Wl,--defsym=__TEXT_REGION_LENGTH__=$(APP_MAX)
 FULL_LDFLAGS := -Wl,--section-start=.sniff_table=$(SNIFF_TABLE) \
@@ -41,7 +42,7 @@ MIN_OBJ := $(call objs,minimal)
 FULL_OBJ := $(call objs,full) $(BUILD)/full/timed.o $(BUILD)/full/fast_timed.o
 HEADERS := $(BUILD)/buildinfo.h gen/xumer_spec.h $(wildcard src/*.h)
 
-.PHONY: all clean test portcheck
+.PHONY: all clean test sanitize portcheck
 all: $(BUILD)/minimal.hex $(BUILD)/full.hex $(BUILD)/cyclecheck.txt portcheck
 
 $(BUILD)/buildinfo.h: FORCE
@@ -58,11 +59,11 @@ $(BUILD)/full/lufa/%.o: $(LUFA_PATH)/%.c src/LUFAConfig.h
 
 $(BUILD)/minimal/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(dir $@)
-	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_MINIMAL $(WARN) -c $< -o $@
+	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_MINIMAL $(AVR_WARN) -c $< -o $@
 
 $(BUILD)/full/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(dir $@)
-	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_FULL $(WARN) -c $< -o $@
+	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_FULL $(AVR_WARN) -c $< -o $@
 
 $(BUILD)/full/timed.o: src/timed.S $(HEADERS)
 	@mkdir -p $(dir $@)
@@ -96,13 +97,22 @@ portcheck: $(BUILD)/minimal.elf $(BUILD)/full.elf
 
 HOST_CC ?= gcc
 HOST_BUILD := build/host
-HOST_CFLAGS := -std=gnu11 -O0 -g --coverage $(WARN) -I$(CURDIR)/test \
+HOST_CFLAGS := -std=gnu11 -g $(WARN) -I$(CURDIR)/test \
 	-I$(CURDIR)/src -I$(CURDIR)/gen -DXU_IMAGE_FULL
 
-$(HOST_BUILD)/unit: $(PORTABLE) $(wildcard test/*.c test/*.h src/*.h) gen/xumer_spec.h
-	@mkdir -p $(dir $@)
-	cd $(HOST_BUILD) && $(HOST_CC) $(HOST_CFLAGS) \
-		$(addprefix $(CURDIR)/,$(PORTABLE) $(wildcard test/*.c)) -o unit
+UNIT_SRC := $(PORTABLE) $(wildcard test/*.c)
+$(HOST_BUILD)/unit: UNIT_FLAGS := -O0 --coverage
+$(HOST_BUILD)/sanitized: UNIT_FLAGS := -O1 -fno-omit-frame-pointer -no-pie \
+	-fsanitize=address,undefined,bounds-strict -fsanitize-address-use-after-scope \
+	-fno-sanitize-recover=all
+
+$(HOST_BUILD)/unit $(HOST_BUILD)/sanitized: $(UNIT_SRC) $(wildcard test/*.h src/*.h) gen/xumer_spec.h Makefile
+	@mkdir -p $(@D)
+	cd $(@D) && $(HOST_CC) $(HOST_CFLAGS) $(UNIT_FLAGS) \
+		$(addprefix $(CURDIR)/,$(UNIT_SRC)) -o $(@F)
+
+sanitize: $(HOST_BUILD)/sanitized
+	ASAN_OPTIONS=detect_stack_use_after_return=1 UBSAN_OPTIONS=print_stacktrace=1 $<
 
 test: $(HOST_BUILD)/unit
 	rm -f $(HOST_BUILD)/*.gcda

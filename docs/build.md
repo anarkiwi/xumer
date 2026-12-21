@@ -76,6 +76,14 @@ of traced ops with edge times in microseconds.
 
 ## Tests and lint
 
+Both AVR images use GCC static analysis and treat diagnostics as errors,
+including dangling pointer, use-after-free and array bounds warnings.
+The [stack check](spec/timing.md#avr-stack-budget) uses the linked SRAM layout.
+CI also runs the portable firmware tests with AddressSanitizer and
+UndefinedBehaviorSanitizer, including stack lifetime and strict bounds
+checks. These instrument executed host C paths. The AVR assembly, hardware
+registers and LUFA callbacks run outside that sanitizer coverage.
+
 `docker build --target check .` runs everything CI runs: the spec check,
 generator check, black, pylint, `pysayme check --behaviour`, clang-format
 (LLVM), the firmware unit tests on the host with a coverage gate, the built
@@ -85,6 +93,7 @@ Locally, with `pip install -r requirements-dev.txt` and `pip install -e .`:
 
 ```sh
 pytest                       # host tests including the native engine (gcc + make)
+make -C firmware sanitize    # instrumented portable firmware tests
 make -C firmware test        # portable firmware modules, gcc + gcovr
 ```
 
