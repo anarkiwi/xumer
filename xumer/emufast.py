@@ -112,10 +112,11 @@ class EmuFast:
     def _transfer(self, n, data, timeout):
         writing = data is not None
         head, body, tail = _program(self.xb, self.mhz, writing)
-        end = self.drive.now_us + timeout * 1e6
-        out = bytearray()
         start = self.drive.now_us
+        end = start + timeout * 1e6
+        out = bytearray()
         for at in range(0, n, BURST):
+            start = max(start, self.drive.now_us, self.drive.settled_us)
             count = min(n - at, BURST)
             prev = None
             for program, size, index in ((head, 1, at), (body, count - 1, at + 1), (tail, 1, 0)):

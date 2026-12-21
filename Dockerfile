@@ -61,7 +61,7 @@ COPY tests/drivecode.toml ./
 RUN fixturecache fetch drivecode.toml && fixturecache verify drivecode.toml
 RUN --network=none mkdir /dc \
     && tar xzf "$(fixturecache path drivecode.toml nybulah)" --strip-components=1 --wildcards '*/drive/*' \
-    && make -C drive OUT=/dc /dc/monitor_xb.bin /dc/monitor_s4.bin /dc/stream_1571.bin /dc/mfmstream_1581.bin
+    && make -C drive OUT=/dc /dc/monitor_xb.bin /dc/monitor_s4.bin /dc/monitor_s4_1581.bin /dc/stream_1571.bin /dc/mfmstream_1581.bin
 
 FROM fixtures AS check
 COPY --from=drivecode /opt/dc /opt/legacy

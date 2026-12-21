@@ -225,8 +225,8 @@ and the assembly fast transports.
 
 The Docker check uses the v0.4.1 drive-code export as the negative control.
 It uses pyfixturecache to verify the nybulah source pinned in
-`tests/drivecode.toml`, builds the four changed programs with cc65, keeps
-the five unchanged programs, and validates the result with the export's
+`tests/drivecode.toml`, builds the five changed programs with cc65, keeps
+the four unchanged programs, and validates the result with the export's
 `tests/drivecode.json`. When updating the pin, regenerate that file from
 the new `nybulah drivecode` export. No ROM or executable bytes are tracked.
 
@@ -237,6 +237,10 @@ also reproduce the peer failure. Both manifests are verified at load time.
 ```sh
 FIXTURECACHE_OFFLINE=1 pytest -o addopts= -v tests/test_emustream.py
 ```
+
+Each capture runs with its target leading the simulation and again with
+the 1541 leading. The host begins each burst after the selected drive and
+the shared bus have reached the next available transfer time.
 
 The emulated monitor is placed in RAM directly and started through DOS
 M-E. Host programs sample DATA and CLK at the SRQ offsets. A capture either
