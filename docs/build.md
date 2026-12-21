@@ -224,7 +224,8 @@ and the assembly fast transports.
 ### Mixed-drive capture tests
 
 The Docker check uses the v0.4.1 drive-code export as the negative control.
-It builds the four changed programs from nybulah c8c4ae3 with cc65, keeps
+It uses pyfixturecache to verify the nybulah source pinned in
+`tests/drivecode.toml`, builds the four changed programs with cc65, keeps
 the five unchanged programs, and validates the result with the export's
 `tests/drivecode.json`. When updating the pin, regenerate that file from
 the new `nybulah drivecode` export. No ROM or executable bytes are tracked.
