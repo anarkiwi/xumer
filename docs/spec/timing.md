@@ -304,6 +304,10 @@ image the available stack is the space from the linker's `_end` through
 `__stack`, inclusive. This accounts for the aligned sniff table, initialized
 data, zeroed storage and persistent boot state. The USB service loop runs
 with interrupts off and does not allocate from the heap.
+The linker rejects AVR libc heap functions and checks that the full image
+reserves a page-aligned 256-byte sniff table in SRAM before `.data`.
+Firmware C builds reject variable-length arrays and explicit `alloca`.
+Static assertions check USB packet sizes, trace packing and stream layout.
 
 The checker follows GCC's `-fcallgraph-info=su` edges from `main` and sums
 static frame sizes, which include AVR return addresses. For assembly leaves

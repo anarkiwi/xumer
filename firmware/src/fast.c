@@ -20,6 +20,19 @@ _Static_assert(offsetof(xu_stream_t, meta) == XU_STREAM_ST_META, "meta");
 _Static_assert(offsetof(xu_stream_t, last) == XU_STREAM_ST_LAST, "last");
 
 #define PAYLOAD XU_STREAM_PAYLOAD_BYTES
+
+_Static_assert(BURST <= UINT8_MAX, "burst lengths must fit uint8_t");
+_Static_assert(PAYLOAD < 64 && PAYLOAD <= 8 * XU_STREAM_BITMAP_BYTES,
+               "payload needs one bitmap bit per byte and a 64-bit mask");
+_Static_assert(XU_STREAM_BITMAP_BYTES <= sizeof(uint64_t),
+               "stream bitmap must fit uint64_t");
+_Static_assert(PAYLOAD <= XU_STREAM_BITMAP_OFFSET &&
+                   XU_STREAM_BITMAP_OFFSET + XU_STREAM_BITMAP_BYTES <=
+                       XU_STREAM_SEQ_OFFSET &&
+                   XU_STREAM_SEQ_OFFSET < XU_STREAM_TAG_OFFSET &&
+                   XU_STREAM_TAG_OFFSET < BURST,
+               "stream fields must fit without overlap");
+
 #define BITMAP_MASK ((1ULL << PAYLOAD) - 1)
 #define US_TICKS(us) (((us) * (XU_TICKS_PER_S / 1000UL) + 999UL) / 1000UL)
 

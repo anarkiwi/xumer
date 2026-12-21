@@ -30,7 +30,8 @@ INCS := -Isrc -Igen -I$(BUILD) -I$(LUFA_PATH)/..
 AVR_CFLAGS := -mmcu=$(MCU) -Os -std=gnu11 -ffunction-sections -fdata-sections \
 	-fshort-enums -fno-strict-aliasing -fcallgraph-info=su $(DEFS) $(INCS)
 WARN := -Wall -Wextra -Werror
-AVR_WARN := $(WARN) -fanalyzer -Wdangling-pointer=2 -Wuse-after-free=3 -Warray-bounds=2
+AVR_WARN := $(WARN) -Wvla -Walloca -Wstringop-overflow=3 -fanalyzer \
+	-Wdangling-pointer=2 -Wuse-after-free=3 -Warray-bounds=2
 AVR_LDFLAGS := -mmcu=$(MCU) -Wl,--gc-sections \
 	-Wl,--defsym=__TEXT_REGION_LENGTH__=$(APP_MAX)
 FULL_LDFLAGS := -Wl,--section-start=.sniff_table=$(SNIFF_TABLE) \
@@ -40,8 +41,9 @@ objs = $(patsubst src/%.c,$(BUILD)/$(1)/%.o,$(AVR_SRC)) \
 	$(patsubst $(LUFA_PATH)/%.c,$(BUILD)/$(1)/lufa/%.o,$(LUFA_SRC))
 MIN_OBJ := $(call objs,minimal)
 FULL_OBJ := $(call objs,full) $(BUILD)/full/timed.o $(BUILD)/full/fast_timed.o
-HEADERS := $(BUILD)/buildinfo.h gen/xumer_spec.h $(wildcard src/*.h)
+HEADERS := Makefile $(BUILD)/buildinfo.h gen/xumer_spec.h $(wildcard src/*.h)
 
+.DELETE_ON_ERROR:
 .PHONY: all clean test sanitize portcheck
 all: $(BUILD)/minimal.hex $(BUILD)/full.hex $(BUILD)/cyclecheck.txt portcheck
 
@@ -73,11 +75,11 @@ $(BUILD)/full/fast_timed.o: src/fast.S $(HEADERS)
 	@mkdir -p $(dir $@)
 	avr-gcc $(AVR_CFLAGS) -DXU_IMAGE_FULL -c $< -o $@
 
-$(BUILD)/minimal.elf: $(MIN_OBJ)
+$(BUILD)/minimal.elf: $(MIN_OBJ) memory.ld
 	avr-gcc $(AVR_LDFLAGS) $^ -o $@
 	avr-size $@
 
-$(BUILD)/full.elf: $(FULL_OBJ)
+$(BUILD)/full.elf: $(FULL_OBJ) memory.ld sniff.ld
 	avr-gcc $(AVR_LDFLAGS) $(FULL_LDFLAGS) $^ -o $@
 	avr-size $@
 
@@ -85,8 +87,8 @@ $(BUILD)/%.hex: $(BUILD)/%.elf
 	avr-objcopy -O ihex -R .eeprom -R .fuse -R .lock -R .signature $< $@
 	sha256sum $@
 
-$(BUILD)/cyclecheck.txt: $(BUILD)/minimal.elf $(BUILD)/full.elf
-	$(PYTHON) ../tools/cyclecheck.py $^ --spec ../spec/xumer.toml --stack --report $@ \
+$(BUILD)/cyclecheck.txt: $(BUILD)/minimal.elf $(BUILD)/full.elf ../tools/cyclecheck.py ../spec/xumer.toml
+	$(PYTHON) ../tools/cyclecheck.py $(filter %.elf,$^) --spec ../spec/xumer.toml --stack --report $@ \
 		--nm $(NM) --objdump $(OBJDUMP)
 
 portcheck: $(BUILD)/minimal.elf $(BUILD)/full.elf
