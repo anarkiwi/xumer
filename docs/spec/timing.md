@@ -317,7 +317,7 @@ SRAM. The reported bound is a static estimate. It can include
 mutually exclusive branches and excludes compiler helpers absent from the
 GCC call graph.
 
-The build log and `cyclecheck.txt` list SRAM symbols by address and size.
+The build log and the cycle report list SRAM symbols by address and size.
 The checker requires an empty `.data` load range, including any read-only
 tables copied into SRAM at startup. Command descriptors live in program
 memory and use flash reads on AVR.

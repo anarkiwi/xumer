@@ -75,7 +75,13 @@ class Adapter:
 - `close` aborts a running command, releases every line and releases the
   interface.
 - One process owns an adapter at a time. A claimed interface raises
-  `Busy`.
+  `Busy`. The client allows one outstanding bulk command per adapter.
+  A second send raises `Busy` until the status arrives or the caller aborts.
+  Use `resync()` after an uncertain transfer to abort and drain stale packets.
+- Bulk transfers require compatible endpoint sizes from identify. The client
+  checks the unsigned 32-bit lengths and requires enough banks for a timed
+  burst. One-shot echo is limited to the advertised bank capacity. Use
+  `echo()` for longer payloads, which alternate writes and reads.
 - Each method that needs a capability raises `NotSupported` if the bit is
   clear, before sending anything.
 
@@ -286,7 +292,7 @@ listen may already have reached the bus. Secondary 1 includes ATN bytes
 | `SafetyRefused` | `XumerError`, `PermissionError` | safety rules |
 | `Disconnected` | `XumerError` | the device left the bus (watchdog, unplug, reboot) |
 | `InBootloader` | `XumerError` | only 03eb:2ff0 found |
-| `Busy` | `XumerError` | interface claimed elsewhere |
+| `Busy` | `XumerError` | interface claimed elsewhere or command pending |
 | `ProtocolError` | `XumerError` | bad magic, tag mismatch, malformed reply |
 | `Stalled` | `ProtocolError` | the device answered a request with a STALL |
 | `AdapterNotFound` | `XumerError`, `LookupError` | no xumer adapter and no bootloader found, or several adapters and no `serial` |
