@@ -132,8 +132,12 @@ The guard requirement is met by 0.6; 0.6b was not needed. Rerun with
 
 ### Stage 1: identify, selftest, lines (full image)
 
-Stage 1 starts with no drive connected (step 1.1a), then runs with or
-without a powered drive. The board has no pull-ups
+For step 1.1a, disconnect IEC or leave all connected drives powered off.
+The test checks the adapter's output flags. The bus levels alone cannot
+distinguish an unplugged cable from connected, unpowered drives. Use
+`--drives-off` to record the latter setup and require the no-pull-ups
+pattern before exercising the outputs. Keep those drives off throughout
+stage 1. The board has no pull-ups
 ([hardware](hardware.md#no-pull-ups-on-the-board)), so steps marked
 "powered drive" need at least one powered drive on the bus. Without one
 they are recorded as skipped with the reason "bus unpowered: no pull-ups",
@@ -142,7 +146,7 @@ which does not fail the stage; stage 2 runs them unconditionally.
 | Step | Pass when |
 |---|---|
 | 1.1 flash full image | as 0.3; identify shows image kind full and every capability bit of the build |
-| 1.1a outputs released, no drive | run before any drive is connected. The adapter's outputs byte from `lines` reads 0: right after 1.1's start, before any other command; after `xumer reset --adapter --reboot`; after a lines_wait that times out; after an abort of a lines_wait; after a request answered with `bad_request`; and after lines_set asserting every line followed by abort. A nonzero byte at any point fails the stage, and no drive is connected until 1.1a passes |
+| 1.1a outputs released | run before any drive is powered. The adapter's outputs byte from `lines` reads 0: right after 1.1's start, before any other command; after `xumer reset --adapter --reboot`; after a lines_wait that times out; after an abort of a lines_wait; after a request answered with `bad_request`; and after lines_set asserting every line followed by abort. A nonzero byte at any point fails the stage, and no drive is powered until 1.1a passes |
 | 1.2 DFU round trip | as 0.4 with the full image |
 | 1.3 selftest | `xumer selftest` exits 0 ([tool](tool.md#selftest)). Without a powered drive it reports "bus unpowered: no pull-ups" and runs only the checks that need no pull-ups |
 | 1.4 lines | with all outputs released, `xumer lines` reads the five lines. Without a powered drive: ATN, CLK and DATA read asserted, and SRQ and RESET are recorded. With one: every line reads released |

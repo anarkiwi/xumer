@@ -114,8 +114,10 @@ xumer verify --stage 3 --hex artifacts/firmware/full.hex --drives 8,9,10 \
 `xumer verify` writes a JSON lines record and a recorded USB session to
 `artifacts/`. Stage 1 needs a passing stage 0 record of the same build id in
 `--artifacts`: run stage 0 with the minimal image built from the same commit
-first. Run stage 1 with no drive connected, as step 1.1a requires; without a
-powered drive the steps that need pull-ups are recorded as skipped.
+first. Disconnect IEC for step 1.1a or leave the drives connected and
+powered off for stage 1 and add `--drives-off`. This records the setup and
+checks for an unpowered bus. Checks requiring pull-ups are skipped on an
+unpowered bus.
 Stage 2 needs a passing stage 1 record of the same build id, the full image
 of that build running, and powered drives with readable DOS disks;
 `--drives` lists their device numbers (without it, devices 8-30 are

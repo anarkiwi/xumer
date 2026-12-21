@@ -54,13 +54,13 @@ def by_step(lines):
 
 def test_stage1_unpowered(clock, minimal_board, full_hex, tmp_path):
     stage0_record(tmp_path / "art", BUILD_A)
-    st, lines = make(clock, minimal_board, full_hex, tmp_path)
+    st, lines = make(clock, minimal_board, full_hex, tmp_path, drives_off=True)
     assert st.run()
     steps = by_step(lines)
     assert list(steps) == [
         "1.0 stage 0 record",
         "1.1 flash full image",
-        "1.1a outputs released, no drive",
+        "1.1a outputs released",
         "1.2 round trip 1",
         "1.3 selftest",
         "1.4 lines",
@@ -70,8 +70,10 @@ def test_stage1_unpowered(clock, minimal_board, full_hex, tmp_path):
         "1.8 reboot and boot-loop",
     ]
     assert steps["1.1 flash full image"]["values"]["identity"]["image_kind"] == "full"
-    assert set(steps["1.1a outputs released, no drive"]["values"].values()) == {0}
-    assert len(steps["1.1a outputs released, no drive"]["values"]) == 6
+    values = steps["1.1a outputs released"]["values"]
+    assert values["drives_off"]
+    assert set(values["outputs"].values()) == {0}
+    assert len(values["outputs"]) == 6
     assert steps["1.4 lines"]["values"]["ATN"] and not steps["1.4 lines"]["values"]["SRQ"]
     assert steps["1.5 loopback"] | {"time": 0} == steps["1.5 loopback"] | {
         "result": "skipped",
@@ -104,13 +106,19 @@ def test_needs_a_passing_stage0(clock, minimal_board, full_hex, tmp_path):
     assert len(lines) == 1 and "no passing stage 0 record" in lines[0]["values"]["error"]
 
 
-def test_outputs_left_asserted_stop_the_stage(clock, minimal_board, full_hex, tmp_path):
+@pytest.mark.parametrize(
+    "powered, error",
+    [(True, "expected an unpowered IEC bus"), (False, "outputs 0x1f after bad_request")],
+)
+def test_output_checks_stop_the_stage(clock, minimal_board, full_hex, tmp_path, powered, error):
     stage0_record(tmp_path / "art", BUILD_A)
-    minimal_board.faults.add("keep_outputs")
-    st, lines = make(clock, minimal_board, full_hex, tmp_path)
+    minimal_board.iec.powered = powered
+    if not powered:
+        minimal_board.faults.add("keep_outputs")
+    st, lines = make(clock, minimal_board, full_hex, tmp_path, drives_off=True)
     assert not st.run()
-    assert lines[-1]["step"] == "1.1a outputs released, no drive"
-    assert "outputs 0x1f after bad_request" in lines[-1]["values"]["error"]
+    assert lines[-1]["step"] == "1.1a outputs released"
+    assert error in lines[-1]["values"]["error"]
 
 
 def test_failing_steps(clock, minimal_board, full_hex, tmp_path):

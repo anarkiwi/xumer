@@ -135,6 +135,9 @@ def _verify_parser(sub, common):
     verify.add_argument("--v14-enter", help="command that enters DFU from v14")
     verify.add_argument("--v14-check", help="command that exits 0 when v14 is seen")
     verify.add_argument("--dfu-programmer", default="dfu-programmer")
+    verify.add_argument(
+        "--drives-off", action="store_true", help="stage 1: IEC connected, all drives powered off"
+    )
     verify.add_argument("--no-reset", action="store_true", help="stages 1, 2: no RESET loopback")
     verify.add_argument(
         "--planned-resets-only",
@@ -373,6 +376,8 @@ def cmd_verify(args, backend, out, clock):
         out.emit(line, f"{line['step']}: {line['result']} {json.dumps(line['values'])}")
 
     progress = not args.no_progress
+    if args.drives_off and args.stage != 1:
+        raise ValueError("--drives-off requires stage 1")
     if args.stage == 0:
         missing = [
             flag
@@ -398,7 +403,11 @@ def cmd_verify(args, backend, out, clock):
         stage = Stage0(config, backend, clock, report=report, progress=progress)
     elif args.stage == 1:
         config = Stage1Config(
-            hex=args.hex, artifacts=args.artifacts, serial=args.serial, no_reset=args.no_reset
+            hex=args.hex,
+            artifacts=args.artifacts,
+            serial=args.serial,
+            no_reset=args.no_reset,
+            drives_off=args.drives_off,
         )
         stage = Stage1(config, backend, clock, report=report, progress=progress)
     else:
