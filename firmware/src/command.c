@@ -1,6 +1,7 @@
 #include "command.h"
 
 #include "bus.h"
+#include "xu_platform.h"
 
 #define HEADER_BYTES XU_USB_COMMAND_HEADER_BYTES
 
@@ -33,7 +34,7 @@ typedef struct {
   uint32_t caps;
 } xu_op_info_t;
 
-static const xu_op_info_t op_table[] = {
+static const xu_op_info_t op_table[] XU_PROGMEM = {
     {XU_OPS_ECHO, 0, TAKES_OUT | GIVES_IN, CAP(ECHO)},
     {XU_OPS_BUS_RESET, 4, TRACEABLE, CAP(BUS_RESET)},
     {XU_OPS_LINES_SET, 2, TRACEABLE, CAP(RAW)},
@@ -84,7 +85,7 @@ uint8_t xu_version_matches(uint16_t w_value) {
 
 static const xu_op_info_t *op_info(uint8_t op) {
   for (uint8_t i = 0; i < OP_COUNT; i++) {
-    if (op_table[i].op == op) {
+    if (XU_PGM_BYTE(&op_table[i].op) == op) {
       return &op_table[i];
     }
   }
@@ -168,11 +169,12 @@ uint8_t xu_cmd_decode(const uint8_t *buf, uint8_t len, xu_cmd_t *cmd) {
        !(c.flags & XU_FLAG(TRACE)))) {
     return XU_STATUS_BAD_REQUEST;
   }
-  if (c.plen != info->plen || (c.out_len && !(info->dirs & TAKES_OUT)) ||
+  if (c.plen != XU_PGM_BYTE(&info->plen) ||
+      (c.out_len && !(XU_PGM_BYTE(&info->dirs) & TAKES_OUT)) ||
       !params_ok(&c)) {
     return XU_STATUS_BAD_REQUEST;
   }
-  if ((c.flags & XU_FLAG(TRACE)) && (info->dirs & TRACEABLE) &&
+  if ((c.flags & XU_FLAG(TRACE)) && (XU_PGM_BYTE(&info->dirs) & TRACEABLE) &&
       c.in_len < SNIFF_IN_MIN) {
     return XU_STATUS_BAD_REQUEST;
   }
@@ -194,11 +196,12 @@ uint8_t xu_cmd_verdict(const xu_cmd_t *cmd, uint8_t decoded,
   if (!info) {
     return XU_STATUS_BAD_REQUEST;
   }
-  if (!(info->caps & caps)) {
+  if (!(XU_PGM_DWORD(&info->caps) & caps)) {
     return XU_STATUS_NOT_SUPPORTED;
   }
   if ((cmd->flags & XU_FLAG(TRACE)) &&
-      (!(info->dirs & TRACEABLE) || !(caps & CAP(TRACE_ACTIVE)))) {
+      (!(XU_PGM_BYTE(&info->dirs) & TRACEABLE) ||
+       !(caps & CAP(TRACE_ACTIVE)))) {
     return XU_STATUS_NOT_SUPPORTED;
   }
   uint8_t clk2 = (cmd->flags & XU_FLAG(CLK2)) != 0;

@@ -2,8 +2,8 @@
 
 import contextlib
 import dataclasses
-import itertools
 import struct
+import threading
 import time
 import warnings
 
@@ -11,6 +11,7 @@ from xumer.backend import LibusbBackend
 from xumer.constants import (
     ABORT_REPLY_BYTES,
     BANK_BYTES,
+    BUDGETS,
     CLAIM_POLL_S,
     CLAIM_RETRY_S,
     CLOCK_HZ,
@@ -34,6 +35,7 @@ from xumer.constants import (
     TIMEOUT_MIN_MS,
     TRACE,
     UNPOWERED,
+    USB,
     VENDOR_IN,
     VENDOR_OUT,
     VID,
@@ -65,7 +67,6 @@ from xumer import trace as tracing
 
 COMMAND = struct.Struct("<HBBHBBIII")
 LINES_REPLY_BYTES = 2
-ECHO_CHUNK = 2 * BANK_BYTES
 SNIFF_READ = 2 * BANK_BYTES
 SNIFF_MARGIN_S = 1.0
 RESET_MARGIN_S = 1.0
@@ -268,10 +269,11 @@ class Adapter:  # pylint: disable=too-many-public-methods
         self.raw = raw
         self.clock = clock or SystemClock()
         self._on_close = on_close
-        self._tags = itertools.count(1)
+        self._commands = 0
         self._open = True
         self.on_event = None
-        self._used = False
+        self._pending = None
+        self._command_slot = threading.Lock()
         self.stale = 0
         self._trace = None
         self._iec = None
@@ -355,7 +357,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
             return
         self._open = False
         try:
-            if self._used:
+            if self._commands:
                 self.abort()
         except XumerError:
             pass
@@ -382,6 +384,8 @@ class Adapter:  # pylint: disable=too-many-public-methods
         if result.was_running:
             for endpoint in (EP_IN, EP_OUT):
                 self.handle.clear_halt(endpoint, self.timeout)
+        with self._command_slot:
+            self._pending = None
         return result
 
     def _management_out(self, name, magic):
@@ -395,19 +399,47 @@ class Adapter:  # pylint: disable=too-many-public-methods
         """Enter the DFU bootloader."""
         self._management_out("enter_dfu", "dfu_magic")
 
+    def _bank_capacity(self):
+        """Bytes available for one lockstep exchange on both endpoints."""
+        incoming, outgoing, count = self.identity.banks
+        if (incoming, outgoing) != (BANK_BYTES, BANK_BYTES) or not 1 <= count <= USB["banks"]:
+            raise NotSupported(
+                f"unsupported bulk banks {self.identity.banks}", identity=self.identity
+            )
+        return count * BANK_BYTES
+
     def send(self, op, *, flags=0, params=b"", out_len=0, in_len=0, timeout=None):
         """Send a command header; the caller moves the data and reads the status."""
+        capacity = self._bank_capacity()
+        if (
+            op in (Op.xb_read, Op.xb_write, Op.srq_read, Op.srq_write, Op.srq_stream)
+            and capacity < BUDGETS["burst_bytes"]
+        ):
+            raise NotSupported("timed bursts need two banks", identity=self.identity)
+        if not 0 <= in_len <= 0xFFFFFFFF or not 0 <= out_len <= 0xFFFFFFFF:
+            raise ValueError("bulk lengths must fit unsigned 32-bit fields")
         if len(params) > PARAMS_MAX:
             raise ValueError(f"at most {PARAMS_MAX} parameter bytes")
         timeout = COMMAND_TIMEOUT_S if timeout is None else timeout
         timeout_ms = min(TIMEOUT_MAX_MS, max(TIMEOUT_MIN_MS, int(round(timeout * 1000))))
-        tag = next(self._tags) & 0xFFFF
-        header = COMMAND.pack(
-            COMMAND_MAGIC, op, flags, tag, len(params), 0, out_len, in_len, timeout_ms
-        )
-        self._used = True
-        self.handle.bulk_out(EP_OUT, header + bytes(params), self.timeout)
+        with self._command_slot:
+            if self._pending is not None:
+                raise Busy("command pending, read its status or resync before sending another")
+            tag = (self._commands + 1) & 0xFFFF
+            header = COMMAND.pack(
+                COMMAND_MAGIC, op, flags, tag, len(params), 0, out_len, in_len, timeout_ms
+            )
+            packet = header + bytes(params)
+            self._commands += 1
+            self._pending = tag
+        self.handle.bulk_out(EP_OUT, packet, self.timeout)
         return Pending(op, tag, self.clock.monotonic() + timeout + self.timeout)
+
+    def _complete(self, pending):
+        with self._command_slot:
+            if self._pending != pending.tag:
+                raise ProtocolError(f"command tag {pending.tag} is no longer pending")
+            self._pending = None
 
     def left(self, pending):
         """Seconds left until a sent command's status is overdue; XumerTimeout once it is."""
@@ -439,6 +471,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
                 f"status for op 0x{status.op:02x} tag {status.tag}, "
                 f"sent 0x{pending.op:02x} tag {pending.tag}"
             )
+        self._complete(pending)
         return status
 
     def receive_in(self, pending, in_len, *, chunk, progress=None):
@@ -472,6 +505,7 @@ class Adapter:  # pylint: disable=too-many-public-methods
         """
         status = _trailing_status(pending, data) if short and after is None else None
         if status is not None:
+            self._complete(pending)
             data = data[:-STATUS_BYTES]
         if status is None:
             status = self.receive_status(pending, after)
@@ -530,6 +564,8 @@ class Adapter:  # pylint: disable=too-many-public-methods
 
     def command(self, op, *, flags=0, params=b"", out=b"", in_len=0, timeout=None):
         """Run one bulk command; returns (IN data, status block)."""
+        if op == Op.echo and min(len(out), in_len) > self._bank_capacity():
+            raise ValueError("echo exceeds bank capacity, use echo() for lockstep transfers")
         pending = self.send(
             op, flags=flags, params=params, out_len=len(out), in_len=in_len, timeout=timeout
         )
@@ -655,11 +691,12 @@ class Adapter:  # pylint: disable=too-many-public-methods
         """Send data and read it back, OUT and IN in lockstep so any size fits the banks."""
         self.need(Caps.echo)
         data = bytes(data)
+        capacity = self._bank_capacity()
         pending = self.send(Op.echo, out_len=len(data), in_len=len(data), timeout=timeout)
         got = bytearray()
         try:
-            for start in range(0, len(data), ECHO_CHUNK):
-                chunk = data[start : start + ECHO_CHUNK]
+            for start in range(0, len(data), capacity):
+                chunk = data[start : start + capacity]
                 self.handle.bulk_out(EP_OUT, chunk, self.left(pending))
                 got += self.handle.bulk_in(EP_IN, len(chunk), self.left(pending))
             status = self.receive_status(pending)

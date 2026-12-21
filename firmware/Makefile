@@ -87,8 +87,8 @@ $(BUILD)/%.hex: $(BUILD)/%.elf
 	avr-objcopy -O ihex -R .eeprom -R .fuse -R .lock -R .signature $< $@
 	sha256sum $@
 
-$(BUILD)/cyclecheck.txt: $(BUILD)/minimal.elf $(BUILD)/full.elf ../tools/cyclecheck.py ../spec/xumer.toml
-	$(PYTHON) ../tools/cyclecheck.py $(filter %.elf,$^) --spec ../spec/xumer.toml --stack --report $@ \
+$(BUILD)/cyclecheck.txt: $(BUILD)/minimal.elf $(BUILD)/full.elf ../tools/cyclecheck.py ../spec/xumer.toml memory.toml
+	$(PYTHON) ../tools/cyclecheck.py $(filter %.elf,$^) --spec ../spec/xumer.toml --stack memory.toml --report $@ \
 		--nm $(NM) --objdump $(OBJDUMP)
 
 portcheck: $(BUILD)/minimal.elf $(BUILD)/full.elf

@@ -708,3 +708,4 @@ xt_iecrecv_exit:
   .global xu_sniff_table
 xu_sniff_table:
   .skip 256
+  .size xu_sniff_table, . - xu_sniff_table

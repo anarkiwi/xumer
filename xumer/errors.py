@@ -47,7 +47,7 @@ class InBootloader(XumerError):
 
 
 class Busy(XumerError):
-    """The interface is claimed elsewhere."""
+    """The interface is claimed elsewhere or a bulk command is pending."""
 
 
 class ProtocolError(XumerError):

@@ -260,3 +260,33 @@ def test_status_after_abort_of_a_wait_that_follows_a_status(clock, full):
         assert adapter.abort().was_running
         assert adapter.set_lines(assert_=Lines.ATN) & Lines.ATN
         assert adapter.echo(b"next") == b"next"
+
+
+def test_echo_uses_advertised_banks(clock, full, monkeypatch):
+    with opened(clock, full) as adapter:
+        device = full.present()
+        block = bytearray(device.identify_block)
+        block[58] = 1
+        device.identify_block = bytes(block)
+        adapter.identify()
+        with pytest.raises(NotSupported, match="two banks"):
+            adapter.send(Op.srq_stream, in_len=128)
+        data = bytes(range(65))
+        with pytest.raises(ValueError, match="capacity"):
+            adapter.command(Op.echo, out=data, in_len=len(data))
+        writes = []
+        original = adapter.handle.bulk_out
+
+        def record(endpoint, packet, timeout):
+            writes.append(len(packet))
+            return original(endpoint, packet, timeout)
+
+        monkeypatch.setattr(adapter.handle, "bulk_out", record)
+        assert adapter.echo(data) == data
+        assert writes[1:] == [32, 32, 1]
+        block[58] = 0
+        device.identify_block = bytes(block)
+        adapter.identify()
+        with pytest.raises(NotSupported, match="banks"):
+            adapter.send(Op.echo)
+        assert len(writes) == 4

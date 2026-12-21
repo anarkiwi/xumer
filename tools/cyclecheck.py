@@ -84,8 +84,8 @@ def symbols(nm_output):
     out = []
     for line in nm_output.splitlines():
         parts = line.split()
-        if len(parts) == 3:
-            out.append((int(parts[0], 16), parts[2]))
+        if len(parts) in (3, 4):
+            out.append((int(parts[0], 16), parts[-1]))
     return out
 
 
@@ -832,26 +832,59 @@ def stack_path(directory, addresses, code):
     if "main" not in frames:
         raise CheckError(f"missing GCC stack reports under {directory}")
     deepest = {}
-    for name in graphlib.TopologicalSorter(reachable(calls)).static_order():
+    graph = reachable(calls)
+    for name in graphlib.TopologicalSorter(graph).static_order():
         if name in frames:
             children = (deepest[child] for child in calls.get(name, ()))
             size, path = max(children, default=(0, ()))
             deepest[name] = size + frames[name], (name.rsplit(":", 1)[-1], *path)
         else:
-            deepest[name] = leaf_stack(name, addresses, code), (name,)
-    return deepest["main"]
+            frames[name] = leaf_stack(name, addresses, code)
+            deepest[name] = frames[name], (name,)
+    return *deepest["main"], max((frames[name], name) for name in graph)
 
 
-def check_stack(directory, addresses, code):
-    """Check downward stack growth against the first free byte after .noinit."""
+def check_stack(directory, addresses, code, budgets):
+    """Check reachable frames, call path and remaining SRAM after .noinit."""
+    budget = budgets[directory.name]
     free = addresses["__stack"] + 1 - (addresses["_end"] & 0xFFFF)
-    size, path = stack_path(directory, addresses, code)
-    return f"stack {size}/{free} bytes: {' -> '.join(path)}", size <= free
+    size, path, (frame, owner) = stack_path(directory, addresses, code)
+    reserve = free - size
+    report = Report()
+    report.rows.append(f"stack {size}/{free} bytes: {' -> '.join(path)}")
+    cap = budget["max_stack"]
+    report.row("stack", "total bytes", f"<= {cap}", size, size <= cap)
+    limit = budgets["max_frame"]
+    report.row("stack", "largest frame", f"<= {limit}", f"{frame} ({owner})", frame <= limit)
+    minimum = budget["min_reserve"]
+    report.row("stack", "reserve", f">= {minimum}", reserve, reserve >= minimum)
+    expected = budget["path"]
+    if list(path) != expected:
+        report.row("stack", "deepest path", " -> ".join(expected), " -> ".join(path), False)
+    return report
+
+
+def check_sram(listing, addresses):
+    """Account for named SRAM objects and all initialized bytes, including padding."""
+    report = Report()
+    origin = addresses["__DATA_REGION_ORIGIN__"]
+    end = addresses["_end"]
+    report.rows.append(f"static SRAM: {end - origin} bytes")
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) == 4 and origin <= int(parts[0], 16) < end:
+            address, size, kind, name = parts
+            report.rows.append(f"  {address} {kind} {int(size, 16):4} bytes {name}")
+    initialized = addresses["__data_load_end"] - addresses["__data_load_start"]
+    report.row("SRAM", ".data bytes", 0, initialized, initialized == 0)
+    return report
 
 
 def load_elf(elf, nm, objdump):
-    """(sections, label addresses, constants, code) of one ELF."""
-    listing = subprocess.run([nm, str(elf)], capture_output=True, text=True, check=True).stdout
+    """Timed sections, addresses, constants, code and sized symbols of one ELF."""
+    listing = subprocess.run(
+        [nm, "-nS", str(elf)], capture_output=True, text=True, check=True
+    ).stdout
     found = symbols(listing)
     addresses = {name: address for address, name in found}
     consts = {name: address for address, name in found if CONSTANT.match(name)}
@@ -860,7 +893,20 @@ def load_elf(elf, nm, objdump):
     disassembly = subprocess.run(
         [objdump, "-d", "-z", str(elf)], capture_output=True, text=True, check=True
     ).stdout
-    return timed_sections(addresses), addresses, consts, parse_disassembly(disassembly)
+    return timed_sections(addresses), addresses, consts, parse_disassembly(disassembly), listing
+
+
+def check_memory(directory, addresses, code, listing, budgets):
+    """Collect memory diagnostics for the build log and cycle report."""
+    report = Report()
+    try:
+        report = check_sram(listing, addresses)
+        stack = check_stack(directory, addresses, code, budgets)
+        report.rows.extend(stack.rows)
+        report.failures.extend(stack.failures)
+    except (CheckError, graphlib.CycleError, KeyError) as error:
+        report.row("memory", "analysis", "checkable", repr(error), False)
+    return report
 
 
 def main(argv=None):
@@ -869,23 +915,26 @@ def main(argv=None):
     parser.add_argument("elf", type=pathlib.Path, nargs="+")
     parser.add_argument("--spec", type=pathlib.Path, required=True)
     parser.add_argument("--report", type=pathlib.Path, required=True)
-    parser.add_argument("--stack", action="store_true")
+    parser.add_argument(
+        "--stack",
+        type=pathlib.Path,
+        nargs="?",
+        const=pathlib.Path(__file__).resolve().parents[1] / "firmware/memory.toml",
+    )
     parser.add_argument("--nm", default="avr-nm")
     parser.add_argument("--objdump", default="avr-objdump")
     args = parser.parse_args(argv)
     spec = tomllib.loads(args.spec.read_text(encoding="utf-8"))
+    budgets = tomllib.loads(args.stack.read_text(encoding="utf-8")) if args.stack else {}
     lines, failures, count = [], [], 0
     for elf in args.elf:
-        sections, addresses, consts, code = load_elf(elf, args.nm, args.objdump)
+        sections, addresses, consts, code, listing = load_elf(elf, args.nm, args.objdump)
         rows, bad = check(sections, addresses, consts, code, spec)
         if args.stack:
-            try:
-                row, fits = check_stack(elf.with_suffix(""), addresses, code)
-            except (CheckError, graphlib.CycleError) as error:
-                row, fits = f"stack check failed: {error}", False
-            rows.append(row)
-            if not fits:
-                bad.append(row)
+            memory = check_memory(elf.with_suffix(""), addresses, code, listing, budgets)
+            rows.extend(memory.rows)
+            bad.extend(memory.failures)
+            print(f"{elf.name}: " + "\n".join(memory.rows))
         lines += [f"# {elf.name}", *rows]
         failures += [f"{elf.name}: {failure}" for failure in bad]
         count += len(sections)

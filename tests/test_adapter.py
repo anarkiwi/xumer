@@ -210,3 +210,22 @@ def test_claim_busy_at_the_bound_raises(backend, board, clock):
         Adapter.open(backend=backend, clock=clock)
     assert clock.now - start == pytest.approx(CLAIM_RETRY_S, abs=CLAIM_POLL_S)
     assert all(handle.closed for handle in backend.opened)
+
+
+def test_command_slot(backend):
+    with Adapter.open(backend=backend) as adapter:
+        pending = adapter.send(Op.echo)
+        with pytest.raises(Busy, match="pending"):
+            adapter.send(Op.echo)
+        assert adapter.receive_status(pending).tag == pending.tag
+        assert adapter.command(Op.echo)[1].op == Op.echo
+
+
+@pytest.mark.parametrize("length", [-1, 1 << 32])
+def test_bulk_length_limits(backend, length):
+    with Adapter.open(backend=backend) as adapter:
+        with pytest.raises(ValueError, match="32-bit"):
+            adapter.send(Op.echo, in_len=length)
+        with pytest.raises(ValueError, match="32-bit"):
+            adapter.send(Op.echo, out_len=length)
+        assert adapter.command(Op.echo)[1].tag == 1
