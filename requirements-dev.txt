@@ -3,7 +3,7 @@ black==26.12.0
 clang-format==23.1.8
 gcovr==8.9
 pylint==4.2.1
-pysayme==0.11.0
+pysayme==0.15.0
 pytest==9.2.0
 pytest-cov==7.1.0
 pytest-xdist==3.9.0
