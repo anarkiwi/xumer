@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.10
 
 # AVR toolchain: Alpine's packages, pinned by version and SHA-256.
-FROM alpine:3.25.1@sha256:5cae533270ab7301a6d13ec3c452b0c9e5b5072dd042cd66a03b3d870b7ee0f1 AS avr-toolchain
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS avr-toolchain
 COPY firmware/toolchain.sha256 /tmp/toolchain.sha256
 RUN apk add --no-cache make python3 \
     && mkdir /tmp/apk && cd /tmp/apk \
