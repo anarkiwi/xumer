@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.10
 
 # AVR toolchain: Alpine's packages, pinned by version and SHA-256.
-FROM alpine:3.25.1@sha256:5cae533270ab7301a6d13ec3c452b0c9e5b5072dd042cd66a03b3d870b7ee0f1 AS avr-toolchain
+FROM alpine:3.25.1 AS avr-toolchain
 COPY firmware/toolchain.sha256 /tmp/toolchain.sha256
 RUN apk add --no-cache make python3 \
     && mkdir /tmp/apk && cd /tmp/apk \
@@ -10,10 +10,10 @@ RUN apk add --no-cache make python3 \
     && apk add --no-cache /tmp/apk/*.apk \
     && rm -rf /tmp/apk
 
-# LUFA-210130 (MIT), pinned by commit and archive SHA-256.
+# LUFA-210130 (MIT), pinned by release and archive SHA-256.
 FROM avr-toolchain AS lufa
-ADD --checksum=sha256:a4ce3da15ee73e4938ef171c8dadd4c621207453ff142911821b8a6d63505357 \
-    https://github.com/abcminiuser/lufa/archive/fa2cc3e1c3abab7c971506bd86ca4e28ecc7d288.tar.gz \
+ADD --checksum=sha256:9b56921d59a50099cc6a8026248380a10ff518c8d02b547d6e617f71e6038f57 \
+    https://github.com/abcminiuser/lufa/archive/refs/tags/LUFA-210130.tar.gz \
     /tmp/lufa.tar.gz
 RUN mkdir /opt/lufa \
     && tar xzf /tmp/lufa.tar.gz -C /opt/lufa --strip-components=1 \
