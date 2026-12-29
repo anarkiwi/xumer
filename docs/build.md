@@ -4,7 +4,7 @@
 
 The toolchain is pinned in the `Dockerfile`: Alpine's `gcc-avr` 16.2.0,
 `avr-libc` 2.3.1 and `binutils-avr` 2.45.1, checked against
-`firmware/toolchain.sha256`, and LUFA-210130 (commit `fa2cc3e`) checked by
+`firmware/toolchain.sha256`, and LUFA-210130 checked by
 archive SHA-256.
 
 ```sh
