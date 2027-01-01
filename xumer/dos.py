@@ -7,6 +7,7 @@ import re
 import struct
 
 import numpy as np
+from retrochipmap import cbm1541, cbm1571, cbm1581
 from vagrant_moses.images.d64 import D64, track_offsets, write_d64
 from vagrant_moses.images.gcr import sectors_per_track
 from vagrant_moses.images.sector import SectorError
@@ -59,11 +60,15 @@ SPLAT = b"*"
 LOCK = b"<"
 IO_RULES = {
     "1541": lambda a: (a < 0x8000) & ((a & 0x1800) != 0),
-    "1571": lambda a: (a >= 0x0800) & (a < 0x8000),
-    "1581": lambda a: (a >= 0x2000) & (a < 0x8000),
+    "1571": lambda a: (a >= cbm1571.RAM_END) & (a < cbm1571.ROM_BASE),
+    "1581": lambda a: (a >= cbm1581.RAM_END) & (a < cbm1581.ROM_BASE),
 }
-RAM_END = {"1541": 0x0800, "1571": 0x0800, "1581": 0x2000}
-WRITE_PROTECT = {"1541": (0x1C00, 4), "1571": (0x1C00, 4), "1581": (0x4001, 6)}
+RAM_END = {"1541": cbm1541.RAM_END, "1571": cbm1571.RAM_END, "1581": cbm1581.RAM_END}
+WRITE_PROTECT = {
+    "1541": (cbm1541.VIA2_PB, cbm1541.VIA2_PB_WPRT.bit_length() - 1),
+    "1571": (cbm1571.VIA2_PB, cbm1571.VIA2_PB_WPRT.bit_length() - 1),
+    "1581": (cbm1581.CIA_PRB, cbm1581.CIA_PRB_WPRT.bit_length() - 1),
+}
 
 
 def drive_roms():
