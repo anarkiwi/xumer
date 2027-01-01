@@ -1,5 +1,5 @@
 libusb1==3.4.0
-numpy==2.5.5
+numpy==2.6.0
 retrochipmap==0.2.0
 tqdm==4.70.2
 vagrant-moses[images]==0.69.0
