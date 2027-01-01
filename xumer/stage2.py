@@ -8,6 +8,7 @@ import re
 import sys
 
 import numpy as np
+from retrochipmap import cbm1541, cbm1571, cbm1581
 from vagrant_moses.images.sector import SectorError
 import tqdm
 
@@ -54,7 +55,12 @@ RTS = b"\x60"
 HEADER_SECTORS = {"1581": ((40, 0), 0x04, 0x16)}
 HEADER_DEFAULT = ((18, 0), 0x90, 0xA2)
 HEADER_PAD = b"\xa0 "
-IO_PROBE = {"1541": 0x1800, "1571": 0x1800, "1581": 0x4000, None: 0x1800}
+IO_PROBE = {
+    "1541": cbm1541.VIA1_BASE,
+    "1571": cbm1571.VIA1_BASE,
+    "1581": cbm1581.CIA_BASE,
+    None: cbm1541.VIA1_BASE,
+}
 REFUSED_COMMANDS = (
     b"N0:XUMER,X1",
     b"S0:XUMER",

@@ -8,17 +8,20 @@ import dataclasses
 import struct
 
 import numpy as np
+from retrochipmap import cbm1571, cbm1581
 from vagrant_moses.images.gcr import speed_zone
 
 from xumer.constants import Lines
 from xumer.errors import InDataLost, TransferError, XumerError, XumerTimeout
 
 MONITOR_ADDRESS = 0x0500
-PORT_A_1571 = 0x1801
-CLOCK_SENSE_1571 = 0x180F
-CLOCK_BIT = 0x20
-PORT_B_1571 = 0x1C00
-PBSET_BITS = 0x6C
+PORT_A_1571 = cbm1571.VIA1_PA
+CLOCK_SENSE_1571 = cbm1571.VIA1_PANH
+CLOCK_BIT = cbm1571.VIA1_PA_2MHZ
+PORT_B_1571 = cbm1571.VIA2_PB
+PBSET_BITS = cbm1571.VIA2_PB_MOTOR | cbm1571.VIA2_PB_LED | cbm1571.VIA2_PB_DENSITY
+CA2_LOW = 0x0C
+RESTORED_1581 = cbm1581.CIA_PRA_SIDE | cbm1581.CIA_PRA_MOTOR | cbm1581.CIA_PRA_LED
 READY_S = 2.0
 TRANSFER_S = 2.0
 BLOCK_MAX = 0x2000
@@ -33,8 +36,10 @@ TRANSPORT = {"1541": "xb", "1571": "srq", "1581": "srq"}
 # without the registers whose read clears an interrupt flag (VIA ORA, T1C-L,
 # T2C-L; CIA ICR), DOS's zero page below the stream's save, and the mode flag.
 SNAPSHOT_1571 = tuple(
-    (base + at, n) for base in (0x1800, 0x1C00) for at, n in ((0, 1), (2, 2), (5, 3), (9, 7))
-) + ((0x4000, 13), (0x400E, 2), (0x0000, 0x60), (0x02AC, 1))
+    (base + at, n)
+    for base in (cbm1571.VIA1_BASE, cbm1571.VIA2_BASE)
+    for at, n in ((0, 1), (2, 2), (5, 3), (9, 7))
+) + ((cbm1571.CIA_BASE, 13), (cbm1571.CIA_CRA, 2), (0x0000, 0x60), (0x02AC, 1))
 
 
 class MonitorError(XumerError):
@@ -218,11 +223,11 @@ class Monitor:
         self.set_clock(1)
         zero_page = self.read(0x60, 0xA0)
         port_b = self.read(PORT_B_1571, 1)[0]
-        pcr = self.read(0x1C0C, 1)[0]
-        acr = self.read(0x180B, 1)[0]
-        self.write(0x180B, [acr & ~0x20 & 0xFF])
-        self.write(0x1808, [0xFF, 0xFF])
-        self.write(0x1C0C, [(pcr & 0xF1) | 0x0C])
+        pcr = self.read(cbm1571.VIA2_PCR, 1)[0]
+        acr = self.read(cbm1571.VIA1_ACR, 1)[0]
+        self.write(cbm1571.VIA1_ACR, [acr & ~cbm1571.VIA1_ACR_T2_PB6 & 0xFF])
+        self.write(cbm1571.VIA1_T2CL, [0xFF, 0xFF])
+        self.write(cbm1571.VIA2_PCR, [(pcr & ~cbm1571.VIA2_PCR_CA2 & 0xFF) | CA2_LOW])
         prep = self.code.find("1571", "prep")
         self._prep(prep, 0x0C | zone_1571(track) << 5)
         self.adapter.clock.sleep(0.5)
@@ -237,7 +242,7 @@ class Monitor:
         self.set_clock(1)
         self._prep(prep, port_b & PBSET_BITS)
         self.write(0x60, zero_page)
-        self.write(0x1C0C, [pcr])
+        self.write(cbm1571.VIA2_PCR, [pcr])
         self.write(PORT_A_1571, [port_a & ~CLOCK_BIT & 0xFF])
         return done
 
@@ -256,7 +261,7 @@ class Monitor:
         """The 1581 Read Address stream of ids IDs (drivecode.md#1581-stream); a StreamRun."""
         mfm = self.code.find("1581", "prep")
         self.load(mfm)
-        port_a = self.read(0x4000, 1)[0]
+        port_a = self.read(cbm1581.CIA_PRA, 1)[0]
         track = self.call(mfm.entries["sense"])[1]
         self._mfm(mfm, "motor", 1)
         self.adapter.clock.sleep(0.8)
@@ -274,6 +279,6 @@ class Monitor:
         self.load(mfm)
         self._mfm(mfm, "motor", 0)
         self._mfm(mfm, "settrk", track)
-        now = self.read(0x4000, 1)[0]
-        self.write(0x4000, [(now & ~0x45 & 0xFF) | (port_a & 0x45)])
+        now = self.read(cbm1581.CIA_PRA, 1)[0]
+        self.write(cbm1581.CIA_PRA, [(now & ~RESTORED_1581 & 0xFF) | (port_a & RESTORED_1581)])
         return done

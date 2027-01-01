@@ -10,6 +10,7 @@ import hashlib
 import re
 
 import numpy as np
+from retrochipmap import cbm1541
 from vagrant_moses.images.gcr import speed_zone
 from vagrant_moses.roms import Rom
 
@@ -261,11 +262,11 @@ def directory_listing(disk):
     return LOAD_ADDRESS.to_bytes(2, "little") + b"".join(lines) + b"\x00\x00"
 
 
-VIA2_PORT_B = 0x1C00
+VIA2_PORT_B = cbm1541.VIA2_PB
 DENSITY_SHIFT = 5
-DENSITY_MASK = 0x60
+DENSITY_MASK = cbm1541.VIA2_PB_DENSITY
 GCR_MODELS = ("1541", "1571")
-MOTOR_BIT = 0x04
+MOTOR_BIT = cbm1541.VIA2_PB_MOTOR
 MOTOR_DRIVE = 0x3E
 
 

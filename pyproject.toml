@@ -9,7 +9,7 @@ description = "Host library and tool for the xumer ZoomFloppy firmware"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["libusb1>=3.3", "numpy>=2.0", "tqdm>=4.66", "vagrant-moses[images]>=0.52.2"]
+dependencies = ["libusb1>=3.3", "numpy>=2.0", "retrochipmap>=0.2.0", "tqdm>=4.66", "vagrant-moses[images]>=0.52.2"]
 
 [project.urls]
 Source = "https://github.com/anarkiwi/xumer"
@@ -51,4 +51,4 @@ roots = ["tools", "tests", "xumer"]
 strict-roots = true
 strict-reasons = true
 vectorize = true
-dists = ["pytest", "numpy", "tqdm", "libusb1", "vagrant-moses", "pyfixturecache", "hypothesis"]
+dists = ["pytest", "numpy", "tqdm", "libusb1", "retrochipmap", "vagrant-moses", "pyfixturecache", "hypothesis"]
